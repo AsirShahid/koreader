@@ -50,7 +50,9 @@ function Updater.latest()
                         best = {
                             ok = true, version = version, tag = rel.tag_name,
                             url = asset.browser_download_url, bytes = asset.size,
-                            notes = type(rel.body) == "string" and rel.body:sub(1, 1500) or "",
+                            -- Release notes are Markdown; the dialog shows plain text.
+                            notes = type(rel.body) == "string"
+                                and rel.body:gsub("%*%*", ""):gsub("`", ""):gsub("\r", ""):sub(1, 1500) or "",
                         }
                     end
                 end
