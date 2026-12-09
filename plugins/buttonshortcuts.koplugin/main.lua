@@ -1,0 +1,436 @@
+--[[--
+Button shortcuts: assignable actions for long presses and a two-button combo on the physical buttons,
+plus a key tester.
+
+How it works
+  Key events from the device arrive in UIManager:sendEvent() as KeyPress / KeyRepeat / KeyRelease.
+  This plugin wraps UIManager.sendEvent once and looks at those three events only.
+  Everything else passes through untouched. A key is intercepted only when an action is assigned to it,
+  so with nothing assigned KOReader behaves exactly as stock.
+
+  Hold Home / Hold Menu / Hold Page back / Hold Page forward (only while the reader or file browser
+  is the top window):
+    press   -> swallowed, hold timer starts
+    held for the hold time -> action runs, the release is swallowed too
+    released early -> the original press is replayed, so the normal short press behavior happens
+                      (on release instead of on press).
+  Both page buttons (one page button pressed while the other is held, in any window):
+    the second press is swallowed and the action runs.
+    If the first key had no hold action, its press already went through and turned a page.
+    That page turn is undone (position restored) unless the key had already started repeating.
+    If the first key had a hold action, its press was still pending, so it is simply cancelled
+    and no page turn happens at all.
+  Page keys with no hold action are never delayed: a short press turns the page instantly.
+
+Settings are stored in G_reader_settings under "buttonshortcuts":
+  { hold_time = 0.7, undo_first_turn = true,
+    actions = { hold_home = <dispatcher table>, hold_menu = ..., hold_page_back = ...,
+                hold_page_fwd = ..., combo = ... } }
+The dispatcher tables are the same format gestures and profiles use.
+]]
+
+local Dispatcher = require("dispatcher")
+local Event = require("ui/event")
+local SpinWidget = require("ui/widget/spinwidget")
+local UIManager = require("ui/uimanager")
+local WidgetContainer = require("ui/widget/container/widgetcontainer")
+local ffiUtil = require("ffi/util")
+local logger = require("logger")
+local time = require("ui/time")
+local util = require("util")
+local _ = require("gettext")
+local T = ffiUtil.template
+
+local SETTING = "buttonshortcuts"
+local DEFAULT_HOLD_TIME = 0.7
+local STALE_MS = 15000 -- ignore a "held" key we have not heard about for this long (lost release)
+
+local DEFAULTS = {
+    hold_time = DEFAULT_HOLD_TIME,
+    undo_first_turn = true,
+    actions = {
+        combo = { full_refresh = true },
+    },
+}
+
+-- key name -> trigger used for its hold action
+local HOLD_TRIGGER = {
+    Home = "hold_home",
+    Menu = "hold_menu",
+    LPgBack = "hold_page_back",
+    RPgBack = "hold_page_back",
+    LPgFwd = "hold_page_fwd",
+    RPgFwd = "hold_page_fwd",
+}
+local PAGE_DIR = {
+    LPgBack = "back", RPgBack = "back",
+    LPgFwd = "fwd", RPgFwd = "fwd",
+}
+
+local Core = {
+    down = {},            -- key name -> state of keys currently held
+    tester_open = false,
+    bypass = false,       -- true while we run a dispatcher action (do not intercept our own events)
+}
+
+----------------------------------------------------------------------------------------------------
+-- Settings
+----------------------------------------------------------------------------------------------------
+
+local function getConf()
+    local conf = G_reader_settings:readSetting(SETTING)
+    if type(conf) ~= "table" then
+        conf = util.tableDeepCopy(DEFAULTS)
+        G_reader_settings:saveSetting(SETTING, conf)
+    end
+    if type(conf.actions) ~= "table" then conf.actions = {} end
+    if type(conf.hold_time) ~= "number" then conf.hold_time = DEFAULT_HOLD_TIME end
+    if conf.undo_first_turn == nil then conf.undo_first_turn = true end
+    return conf
+end
+
+local function hasAction(trigger)
+    local t = getConf().actions[trigger]
+    if type(t) ~= "table" then return false end
+    for k in pairs(t) do
+        if k ~= "settings" then return true end
+    end
+    return false
+end
+
+local function nowMs()
+    return time.to_ms(time.now())
+end
+
+----------------------------------------------------------------------------------------------------
+-- Window helpers
+----------------------------------------------------------------------------------------------------
+
+-- Is the reader or the file browser the topmost (non toast) window?
+local function topIsMain()
+    local stack = UIManager._window_stack
+    for i = #stack, 1, -1 do
+        local w = stack[i].widget
+        if not w.toast then
+            local ReaderUI = package.loaded["apps/reader/readerui"]
+            local FileManager = package.loaded["apps/filemanager/filemanager"]
+            return (ReaderUI ~= nil and w == ReaderUI.instance)
+                or (FileManager ~= nil and w == FileManager.instance)
+        end
+    end
+    return false
+end
+
+-- Remember where the view is, so a page turn can be undone.
+function Core.snapshot()
+    local ReaderUI = package.loaded["apps/reader/readerui"]
+    local FileManager = package.loaded["apps/filemanager/filemanager"]
+    local ui = ReaderUI and ReaderUI.instance
+    if ui and ui.document then
+        local mod = ui.rolling or ui.paging
+        if mod and mod.getBookLocation then
+            return { kind = "reader", mod = mod, loc = mod:getBookLocation() }
+        end
+    elseif FileManager and FileManager.instance and FileManager.instance.file_chooser then
+        local fc = FileManager.instance.file_chooser
+        return { kind = "fm", fc = fc, page = fc.page }
+    end
+end
+
+function Core.undo(snap)
+    if not snap then return end
+    if snap.kind == "reader" then
+        local now_loc = snap.mod:getBookLocation()
+        local same
+        if type(now_loc) == "table" then
+            same = util.tableEquals(now_loc, snap.loc)
+        else
+            same = now_loc == snap.loc
+        end
+        if not same and snap.loc then
+            if type(snap.loc) == "string" then
+                -- ReaderRolling: the location is a bare xpointer
+                snap.mod:onGotoXPointer(snap.loc)
+            else
+                -- ReaderPaging: the location is a view context table
+                snap.mod:onRestoreBookLocation(snap.loc)
+            end
+        end
+    elseif snap.kind == "fm" then
+        if snap.fc.page ~= snap.page and snap.page then
+            snap.fc:onGotoPage(snap.page)
+        end
+    end
+end
+
+----------------------------------------------------------------------------------------------------
+-- Running an action
+----------------------------------------------------------------------------------------------------
+
+function Core.execute(trigger)
+    local actions = getConf().actions[trigger]
+    if type(actions) ~= "table" then return end
+    -- "Full screen refresh" is delivered as an event that only the reader / file browser handle.
+    -- When a menu or dialog is on top, do the refresh directly so the combo works there too.
+    if actions.full_refresh and not topIsMain() then
+        UIManager:setDirty("all", "full")
+        actions = util.tableDeepCopy(actions)
+        actions.full_refresh = nil
+        local any = false
+        for k in pairs(actions) do
+            if k ~= "settings" then any = true break end
+        end
+        if not any then return end
+    end
+    Core.bypass = true
+    local ok, err = pcall(Dispatcher.execute, Dispatcher, actions)
+    Core.bypass = false
+    if not ok then
+        logger.err("buttonshortcuts: action failed for", trigger, err)
+    end
+end
+
+----------------------------------------------------------------------------------------------------
+-- Key handling
+----------------------------------------------------------------------------------------------------
+
+local function cancelTimer(st)
+    if st.timer then
+        UIManager:unschedule(st.timer)
+        st.timer = nil
+    end
+end
+
+-- Returns true when the event has been consumed.
+function Core.onKey(handler, event)
+    if Core.tester_open or Core.bypass then
+        return false
+    end
+    local key = event.args and event.args[1]
+    if type(key) ~= "table" or not key.key then
+        return false
+    end
+    local name = key.key
+    local trigger = HOLD_TRIGGER[name]
+    if not trigger then
+        return false
+    end
+    if key.modifiers then
+        for _mod, pressed in pairs(key.modifiers) do
+            if pressed then return false end
+        end
+    end
+
+    local now = nowMs()
+
+    if handler == "onKeyPress" then
+        local old = Core.down[name]
+        if old then cancelTimer(old) end
+        local st = { t0 = now, last = now, repeats = 0, key = key }
+        Core.down[name] = st
+
+        local dir = PAGE_DIR[name]
+        if dir and hasAction("combo") then
+            for other_name, other in pairs(Core.down) do
+                if other_name ~= name and PAGE_DIR[other_name] and PAGE_DIR[other_name] ~= dir
+                        and not other.combo and now - other.last <= STALE_MS then
+                    st.swallowed = true
+                    st.combo = true
+                    other.combo = true
+                    cancelTimer(other)
+                    if other.swallowed then
+                        other.discard = true -- its pending short press must not be replayed
+                    elseif other.snap and other.repeats == 0 and getConf().undo_first_turn then
+                        Core.undo(other.snap)
+                    end
+                    Core.execute("combo")
+                    return true
+                end
+            end
+        end
+
+        if hasAction(trigger) and topIsMain() then
+            st.swallowed = true
+            st.hold = true
+            st.timer = function()
+                st.timer = nil
+                st.fired = true
+                Core.execute(trigger)
+            end
+            UIManager:scheduleIn(getConf().hold_time, st.timer)
+            return true
+        end
+
+        if dir and hasAction("combo") and getConf().undo_first_turn and topIsMain() then
+            st.snap = Core.snapshot()
+        end
+        return false
+
+    elseif handler == "onKeyRepeat" then
+        local st = Core.down[name]
+        if not st then return false end
+        st.last = now
+        if st.swallowed or st.combo then
+            return true
+        end
+        st.repeats = st.repeats + 1
+        return false
+
+    elseif handler == "onKeyRelease" then
+        local st = Core.down[name]
+        Core.down[name] = nil
+        if not st then return false end
+        cancelTimer(st)
+        if st.swallowed then
+            if st.hold and not st.fired and not st.discard then
+                -- Short press: do what stock KOReader would have done, now.
+                local orig = Core.orig_sendEvent
+                orig(UIManager, Event:new("KeyPress", st.key))
+                orig(UIManager, event)
+            end
+            return true
+        end
+        return false
+    end
+    return false
+end
+
+function Core.install()
+    if Core.installed then return end
+    Core.installed = true
+    Dispatcher:init()
+    Core.orig_sendEvent = UIManager.sendEvent
+    UIManager.sendEvent = function(self, event)
+        local handler = event and event.handler
+        if handler == "onKeyPress" or handler == "onKeyRepeat" or handler == "onKeyRelease" then
+            local ok, consumed = pcall(Core.onKey, handler, event)
+            if not ok then
+                logger.err("buttonshortcuts: key handler error", consumed)
+            elseif consumed then
+                return
+            end
+        end
+        return Core.orig_sendEvent(self, event)
+    end
+end
+
+function Core.reset()
+    for _name, st in pairs(Core.down) do cancelTimer(st) end
+    Core.down = {}
+end
+
+----------------------------------------------------------------------------------------------------
+-- Plugin (menu)
+----------------------------------------------------------------------------------------------------
+
+local ButtonShortcuts = WidgetContainer:extend{
+    name = "buttonshortcuts",
+    is_doc_only = false,
+    Core = Core, -- exposed for tests
+}
+
+local TRIGGERS = {
+    { "hold_home", _("Hold Home") },
+    { "hold_menu", _("Hold Menu") },
+    { "hold_page_back", _("Hold Page back") },
+    { "hold_page_fwd", _("Hold Page forward") },
+    { "combo", _("Both page buttons") },
+}
+
+function ButtonShortcuts:init()
+    Core.install()
+    self.conf = getConf()
+    self.ui.menu:registerToMainMenu(self)
+end
+
+function ButtonShortcuts:onFlushSettings()
+    if self.updated then
+        G_reader_settings:saveSetting(SETTING, self.conf)
+        self.updated = nil
+    end
+end
+
+function ButtonShortcuts:addToMainMenu(menu_items)
+    menu_items.buttonshortcuts = {
+        text = _("Button shortcuts"),
+        sorting_hint = "tools",
+        sub_item_table = self:genMenu(),
+    }
+end
+
+function ButtonShortcuts:genMenu()
+    local items = {}
+    for _i, trig in ipairs(TRIGGERS) do
+        local id, title = trig[1], trig[2]
+        table.insert(items, {
+            text_func = function()
+                return T(_("%1: %2"), title, Dispatcher:menuTextFunc(self.conf.actions[id] or {}))
+            end,
+            sub_item_table_func = function()
+                local sub = {}
+                Dispatcher:addSubMenu(self, sub, self.conf.actions, id)
+                return sub
+            end,
+        })
+    end
+    items[#items].separator = true
+
+    table.insert(items, {
+        text_func = function()
+            return T(_("Hold time: %1 s"), string.format("%.1f", self.conf.hold_time))
+        end,
+        keep_menu_open = true,
+        callback = function(touchmenu_instance)
+            UIManager:show(SpinWidget:new{
+                title_text = _("Hold time"),
+                info_text = _("How long to hold Home, Menu or a page button before the hold action runs."),
+                value = self.conf.hold_time,
+                value_min = 0.5,
+                value_max = 1.5,
+                value_step = 0.1,
+                value_hold_step = 0.5,
+                precision = "%.1f",
+                default_value = DEFAULT_HOLD_TIME,
+                ok_text = _("Set"),
+                callback = function(spin)
+                    self.conf.hold_time = tonumber(string.format("%.1f", spin.value))
+                    self.updated = true
+                    if touchmenu_instance then touchmenu_instance:updateItems() end
+                end,
+            })
+        end,
+    })
+    table.insert(items, {
+        text = _("Undo first page turn on combo"),
+        help_text = _("When you press both page buttons, the first button has already turned a page. With this on, that page turn is undone before the action runs."),
+        checked_func = function() return self.conf.undo_first_turn end,
+        callback = function()
+            self.conf.undo_first_turn = not self.conf.undo_first_turn
+            self.updated = true
+        end,
+    })
+    table.insert(items, {
+        text = _("Key tester"),
+        help_text = _("Shows which key names your buttons send, and how long they were held."),
+        callback = function()
+            self:showKeyTester()
+        end,
+    })
+    return items
+end
+
+function ButtonShortcuts:showKeyTester()
+    local KeyTester = require("buttonshortcuts_keytester")
+    Core.reset()
+    Core.tester_open = true
+    local tester = KeyTester:new{
+        on_close = function()
+            Core.tester_open = false
+            Core.reset()
+        end,
+    }
+    UIManager:show(tester)
+    return tester
+end
+
+return ButtonShortcuts

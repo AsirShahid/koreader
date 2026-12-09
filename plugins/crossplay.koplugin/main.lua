@@ -1,0 +1,440 @@
+--[[--
+CrossPlay for KOReader.
+
+Brings the CrossPlay firmware's server features to KOReader:
+  * Sync Books: download every book on the reader-inbox shelf that is missing from the books folder.
+  * A check when Wi-Fi connects (in the library, never mid-book), asking before it downloads.
+  * One-time setup from crossplay-setup.lua (progress sync login, OPDS catalog, news feeds, settings).
+  * Updates for the fork's plugins from GitHub releases.
+
+Progress sync itself is KOReader's own Progress sync plugin pointed at the same server; the login it
+stores is the one Sync Books uses, so there is a single place to sign in.
+
+@module koplugin.crossplay
+]]
+
+local ConfirmBox = require("ui/widget/confirmbox")
+local DataStorage = require("datastorage")
+local Dispatcher = require("dispatcher")
+local InfoMessage = require("ui/widget/infomessage")
+local LuaSettings = require("luasettings")
+local NetworkMgr = require("ui/network/manager")
+local Trapper = require("ui/trapper")
+local UIManager = require("ui/uimanager")
+local WidgetContainer = require("ui/widget/container/widgetcontainer")
+local logger = require("logger")
+local util = require("util")
+local _ = require("gettext")
+local T = require("ffi/util").template
+
+local BookSync = require("crossplay_booksync")
+local Setup = require("crossplay_setup")
+local Updater = require("crossplay_updater")
+local VERSION = require("crossplay_version")
+
+local function defaultBooksDir()
+    local Device = require("device")
+    local home = Device.home_dir or G_reader_settings:readSetting("home_dir") or DataStorage:getDataDir()
+    return home:gsub("/+$", "") .. "/Books"
+end
+
+local DEFAULTS = {
+    scope = "all",          -- "all": the whole library; "shelf": the picks made in the Relay app
+    originals = true,       -- full-size originals instead of the X4's 1 MiB e-ink editions
+    on_wifi = "ask",        -- "ask", "download" or "off": what happens when Wi-Fi connects in the library
+    on_wifi_news = false,   -- also run News downloader then
+    check_every_hours = 6,
+}
+
+local CrossPlay = WidgetContainer:extend{
+    name = "crossplay",
+    is_doc_only = false,
+}
+
+function CrossPlay:init()
+    self.settings = G_reader_settings:readSetting("crossplay") or {}
+    for k, v in pairs(DEFAULTS) do
+        if self.settings[k] == nil then self.settings[k] = v end
+    end
+    if not self.settings.books_dir then self.settings.books_dir = defaultBooksDir() end
+    -- Apply a setup file now, synchronously: KOReader broadcasts NetworkConnected on the next tick
+    -- when Wi-Fi is already up, and the Wi-Fi check must see the configured settings, not defaults.
+    if Setup.pending() and not CrossPlay.setup_checked then
+        CrossPlay.setup_checked = true
+        self:runSetup()
+    end
+    self:onDispatcherRegisterActions()
+    self.ui.menu:registerToMainMenu(self)
+end
+
+function CrossPlay:save()
+    G_reader_settings:saveSetting("crossplay", self.settings)
+end
+
+function CrossPlay:onDispatcherRegisterActions()
+    Dispatcher:registerAction("crossplay_sync_books", {
+        category = "none", event = "CrossPlaySyncBooks", title = _("CrossPlay: sync books"), general = true,
+    })
+end
+
+--- The progress sync login (KOReader's Progress sync plugin), which the inbox also accepts.
+function CrossPlay:getCredentials()
+    local s
+    if self.ui.kosync and self.ui.kosync.settings then
+        s = self.ui.kosync.settings
+    else
+        s = LuaSettings:open(DataStorage:getSettingsDir() .. "/kosync.lua"):readSetting("settings") or {}
+    end
+    if not (s.custom_server and s.username and s.userkey) then
+        return nil, _("Sign in to your sync server first: open a book, then Tools > Progress sync > Custom sync server and Login.")
+    end
+    return {
+        server = s.custom_server:gsub("/+$", ""),
+        username = s.username,
+        userkey = s.userkey,
+    }
+end
+
+function CrossPlay:runSetup()
+    local done, err = Setup.apply(self.settings)
+    if not done then
+        UIManager:nextTick(function() UIManager:show(InfoMessage:new{ text = err }) end)
+        return
+    end
+    UIManager:nextTick(function() UIManager:show(ConfirmBox:new{
+        text = T(_("CrossPlay setup applied: %1.\n\nThe setup file was deleted because it held your login.\n\nRestart KOReader now so every plugin reads the new settings?"),
+            table.concat(done, ", ")),
+        ok_text = _("Restart"),
+        ok_callback = function() UIManager:restartKOReader() end,
+    }) end)
+end
+
+-- Sync Books ---------------------------------------------------------------
+
+function CrossPlay:onCrossPlaySyncBooks()
+    self:syncBooks(false)
+    return true
+end
+
+--- Entry point for both the menu (interactive) and the Wi-Fi check (auto).
+function CrossPlay:syncBooks(auto)
+    if CrossPlay.syncing then
+        if not auto then UIManager:show(InfoMessage:new{ text = _("Sync Books is already running."), timeout = 2 }) end
+        return
+    end
+    local creds, err = self:getCredentials()
+    if not creds then
+        if not auto then UIManager:show(InfoMessage:new{ text = err }) end
+        return
+    end
+    local run = function()
+        Trapper:wrap(function()
+            CrossPlay.syncing = true
+            local ok, e = pcall(self.syncBooksWrapped, self, creds, auto)
+            CrossPlay.syncing = false
+            if not ok then
+                logger.err("CrossPlay: Sync Books failed:", e)
+                Trapper:reset()
+                UIManager:show(InfoMessage:new{ text = T(_("Sync Books stopped with an error:\n%1"), tostring(e)) })
+            end
+        end)
+    end
+    if auto then
+        if NetworkMgr:isOnline() then run() end
+    else
+        NetworkMgr:runWhenOnline(run)
+    end
+end
+
+function CrossPlay:syncBooksWrapped(creds, auto)
+    local books_dir = self.settings.books_dir
+    local opts = { scope = self.settings.scope, originals = self.settings.originals }
+    -- In auto mode the check is invisible and a tap anywhere simply cancels it.
+    local completed, result = Trapper:dismissableRunInSubprocess(function()
+        return BookSync.fetchManifest(creds, opts)
+    end, (not auto) and _("Asking the server for your book list…\n\nTap to cancel.") or true)
+    if not completed then
+        Trapper:reset()
+        return
+    end
+    if not (result and result.ok) then
+        Trapper:reset()
+        if not auto then
+            UIManager:show(InfoMessage:new{ text = T(_("Could not get the book list:\n%1"), result and result.err or "?") })
+        end
+        return
+    end
+    local missing, have, skipped = BookSync.plan(result.books, books_dir)
+    self.settings.last_check = os.time()
+    self:save()
+    if #missing == 0 then
+        Trapper:reset()
+        if not auto then
+            UIManager:show(InfoMessage:new{
+                text = T(_("All %1 books are already here.\n\n%2"), have, books_dir),
+                timeout = 4,
+            })
+        end
+        return
+    end
+
+    local total = 0
+    for _, b in ipairs(missing) do total = total + (b.bytes or 0) end
+    if auto and self.settings.on_wifi ~= "download" and self.settings.on_wifi ~= "ask" then
+        Trapper:reset()
+        return
+    end
+    if auto and self.settings.on_wifi == "ask" then
+        local go = Trapper:confirm(
+            T(_("%1 new books are on your server (%2).\n\nDownload them now?"), #missing, BookSync.humanSize(total)),
+            _("Later"), _("Download"))
+        if not go then
+            Trapper:reset()
+            return
+        end
+    end
+
+    util.makePath(books_dir)
+    local got, failed, stopped = {}, {}, false
+    for i, book in ipairs(missing) do
+        local text = T(_("Sync Books: %1 of %2\n\n%3\n%4\n\nTap to stop."),
+            i, #missing, BookSync.label(book), BookSync.humanSize(book.bytes))
+        local done, ok, err = Trapper:dismissableRunInSubprocess(function()
+            return BookSync.download(creds, book)
+        end, text)
+        if not done then
+            os.remove(book.dest .. ".part")
+            stopped = true
+            break
+        end
+        if ok then
+            table.insert(got, book)
+        else
+            table.insert(failed, BookSync.label(book) .. ": " .. tostring(err))
+        end
+    end
+    Trapper:reset()
+
+    self.settings.last_sync = os.time()
+    self.settings.last_result = string.format("%d downloaded, %d already here, %d failed%s",
+        #got, have, #failed, stopped and ", stopped" or "")
+    self:save()
+    self:refreshFileBrowser()
+
+    local lines = {}
+    table.insert(lines, T(_("Downloaded %1 of %2 missing books."), #got, #missing))
+    table.insert(lines, T(_("Already here: %1."), have))
+    if stopped then table.insert(lines, _("Stopped before the end.")) end
+    if skipped > 0 then table.insert(lines, T(_("Skipped %1 entries with unusable names."), skipped)) end
+    if #failed > 0 then
+        table.insert(lines, "")
+        table.insert(lines, _("Failed:"))
+        for i = 1, math.min(#failed, 8) do table.insert(lines, "• " .. failed[i]) end
+        if #failed > 8 then table.insert(lines, T(_("…and %1 more."), #failed - 8)) end
+    end
+    UIManager:show(InfoMessage:new{ text = table.concat(lines, "\n") })
+end
+
+function CrossPlay:refreshFileBrowser()
+    local FileManager = require("apps/filemanager/filemanager")
+    if FileManager.instance then
+        FileManager.instance:onRefresh()
+    end
+end
+
+--- Wi-Fi came up. Only in the library, at most every few hours, and never twice at once.
+function CrossPlay:onNetworkConnected()
+    if self.ui.document or self.settings.on_wifi == "off" then return end
+    local now = os.time()
+    local every = (tonumber(self.settings.check_every_hours) or 6) * 3600
+    if CrossPlay.last_auto and now - CrossPlay.last_auto < every then return end
+    if self.settings.last_check and now - self.settings.last_check < every then return end
+    CrossPlay.last_auto = now
+    UIManager:scheduleIn(3, function()
+        if self.ui.document or self.settings.on_wifi == "off" then return end
+        self:syncBooks(true)
+        if self.settings.on_wifi_news and self.ui.newsdownloader then
+            UIManager:scheduleIn(1, function()
+                if not CrossPlay.syncing then
+                    self.ui.newsdownloader:loadConfigAndProcessFeedsWithUI()
+                end
+            end)
+        end
+    end)
+end
+
+-- Updates ------------------------------------------------------------------
+
+function CrossPlay:pluginsDir()
+    return self.path:match("^(.*)/[^/]+$")
+end
+
+function CrossPlay:checkForUpdates()
+    NetworkMgr:runWhenOnline(function()
+        Trapper:wrap(function()
+            local completed, rel = Trapper:dismissableRunInSubprocess(function()
+                return Updater.latest()
+            end, _("Checking GitHub for CrossPlay updates…"))
+            Trapper:reset()
+            if not completed then return end
+            if not (rel and rel.ok) then
+                UIManager:show(InfoMessage:new{ text = T(_("Could not check for updates:\n%1"), rel and rel.err or "?") })
+                return
+            end
+            self.settings.last_update_check = os.time()
+            self:save()
+            if not Updater.newer(rel.version, VERSION) then
+                UIManager:show(InfoMessage:new{
+                    text = T(_("CrossPlay %1 is the newest release."), VERSION), timeout = 3,
+                })
+                return
+            end
+            local go = Trapper:confirm(T(_("CrossPlay %1 is available (you have %2).\n\n%3\n\nInstall it?"),
+                rel.version, VERSION, rel.notes or ""), _("Not now"), _("Install"))
+            if not go then
+                Trapper:reset()
+                return
+            end
+            local plugins_dir = self:pluginsDir()
+            local done, res = Trapper:dismissableRunInSubprocess(function()
+                return Updater.fetch(rel, plugins_dir)
+            end, _("Downloading the update…"))
+            Trapper:reset()
+            if not done then return end
+            if not (res and res.ok) then
+                UIManager:show(InfoMessage:new{ text = T(_("The update failed:\n%1"), res and res.err or "?") })
+                return
+            end
+            local ok, err = Updater.install(plugins_dir, res.plugins)
+            if not ok then
+                UIManager:show(InfoMessage:new{ text = T(_("The update failed:\n%1"), err) })
+                return
+            end
+            UIManager:show(ConfirmBox:new{
+                text = T(_("CrossPlay %1 installed (%2).\n\nRestart KOReader to use it?"), rel.version, table.concat(res.plugins, ", ")),
+                ok_text = _("Restart"),
+                ok_callback = function() UIManager:restartKOReader() end,
+            })
+        end)
+    end)
+end
+
+-- Menu ---------------------------------------------------------------------
+
+local function when(ts)
+    if not ts then return _("never") end
+    return os.date("%Y-%m-%d %H:%M", ts)
+end
+
+function CrossPlay:showAbout()
+    local creds = self:getCredentials()
+    UIManager:show(InfoMessage:new{
+        text = T(_("CrossPlay %1\n\nServer: %2\nBooks folder: %3\nBooks to sync: %4\nLast check: %5\nLast sync: %6\n%7\n\nPlugins folder: %8"),
+            VERSION,
+            creds and (creds.server .. " (" .. creds.username .. ")") or _("not signed in"),
+            self.settings.books_dir,
+            self.settings.scope == "all" and _("whole library") or _("shelf picks"),
+            when(self.settings.last_check),
+            when(self.settings.last_sync),
+            self.settings.last_result or "",
+            self:pluginsDir()),
+    })
+end
+
+function CrossPlay:addToMainMenu(menu_items)
+    menu_items.crossplay = {
+        text = _("CrossPlay"),
+        sorting_hint = "tools",
+        sub_item_table = {
+            {
+                text = _("Sync books now"),
+                callback = function() self:syncBooks(false) end,
+            },
+            {
+                text_func = function()
+                    return T(_("Books to sync: %1"), self.settings.scope == "all" and _("whole library") or _("shelf picks"))
+                end,
+                sub_item_table = {
+                    {
+                        text = _("Whole library"),
+                        help_text = _("Every book the server has, whatever was picked for the X4."),
+                        checked_func = function() return self.settings.scope == "all" end,
+                        callback = function() self.settings.scope = "all"; self:save() end,
+                        radio = true,
+                    },
+                    {
+                        text = _("Shelf picks (same as the X4)"),
+                        help_text = _("Only the books ticked in the CrossPoint Relay app's Books tab."),
+                        checked_func = function() return self.settings.scope == "shelf" end,
+                        callback = function() self.settings.scope = "shelf"; self:save() end,
+                        radio = true,
+                    },
+                },
+            },
+            {
+                text = _("Full-size originals"),
+                help_text = _("Download the original EPUB instead of the X4's small e-ink edition for books over 1 MB. The text is identical; pictures are sharper. Takes effect for books not yet downloaded."),
+                checked_func = function() return self.settings.originals end,
+                callback = function() self.settings.originals = not self.settings.originals; self:save() end,
+            },
+            {
+                text_func = function()
+                    local label = ({ ask = _("ask"), download = _("download"), off = _("off") })[self.settings.on_wifi] or _("ask")
+                    return T(_("When Wi-Fi connects: %1"), label)
+                end,
+                help_text = _("Checks for new books when Wi-Fi connects while you are in the library (never while a book is open), at most every few hours."),
+                sub_item_table = {
+                    {
+                        text = _("Ask before downloading"),
+                        checked_func = function() return self.settings.on_wifi == "ask" end,
+                        callback = function() self.settings.on_wifi = "ask"; self:save() end,
+                        radio = true,
+                    },
+                    {
+                        text = _("Download without asking"),
+                        checked_func = function() return self.settings.on_wifi == "download" end,
+                        callback = function() self.settings.on_wifi = "download"; self:save() end,
+                        radio = true,
+                    },
+                    {
+                        text = _("Off"),
+                        checked_func = function() return self.settings.on_wifi == "off" end,
+                        callback = function() self.settings.on_wifi = "off"; self:save() end,
+                        radio = true,
+                    },
+                    {
+                        text = _("Also refresh News (HOOPS and feeds)"),
+                        checked_func = function() return self.settings.on_wifi_news end,
+                        callback = function() self.settings.on_wifi_news = not self.settings.on_wifi_news; self:save() end,
+                        separator = true,
+                    },
+                },
+            },
+            {
+                text_func = function() return T(_("Books folder: %1"), self.settings.books_dir) end,
+                callback = function(touchmenu_instance)
+                    require("ui/downloadmgr"):new{
+                        onConfirm = function(path)
+                            self.settings.books_dir = path
+                            self:save()
+                            if touchmenu_instance then touchmenu_instance:updateItems() end
+                        end,
+                    }:chooseDir(self.settings.books_dir)
+                end,
+                keep_menu_open = true,
+                separator = true,
+            },
+            {
+                text = _("Check for CrossPlay updates"),
+                callback = function() self:checkForUpdates() end,
+            },
+            {
+                text = _("About CrossPlay"),
+                callback = function() self:showAbout() end,
+                keep_menu_open = true,
+            },
+        },
+    }
+end
+
+return CrossPlay

@@ -1,0 +1,94 @@
+# CrossPlay release: the fork's plugins, plus a full PocketBook (pocketbookhf) package for the Verta.
+#
+# Tag crossplay-v<version> (matching plugins/crossplay.koplugin/crossplay_version.lua) to publish:
+#   crossplay-plugins.zip    what Tools > CrossPlay > Check for CrossPlay updates installs
+#   koreader-crossplay-*.zip  newest upstream pocketbookhf nightly with the plugins added; copy
+#                            applications/ and system/ to the device root
+#   SHA256SUMS
+# The plugins are not added to KOReader's ota/package.index, so KOReader's own nightly updates
+# (Tools > Update) leave them in place.
+name: CrossPlay release
+
+on:
+  push:
+    tags: ["crossplay-v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to build, e.g. crossplay-v0.1.0"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Version matches the tag
+        run: |
+          tag="${{ inputs.tag || github.ref_name }}"
+          ver=$(sed -n 's/^return "\(.*\)"$/\1/p' plugins/crossplay.koplugin/crossplay_version.lua)
+          if [ "crossplay-v$ver" != "$tag" ]; then echo "crossplay_version.lua says $ver but the tag is $tag"; exit 1; fi
+          echo "VERSION=$ver" >> "$GITHUB_ENV"
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+
+      - name: Parse-check every plugin file
+        run: |
+          sudo apt-get install -y -qq luajit > /dev/null
+          while read -r p; do
+            [ -n "$p" ] || continue
+            test -f "plugins/$p.koplugin/main.lua" || { echo "missing plugins/$p.koplugin/main.lua"; exit 1; }
+            find "plugins/$p.koplugin" -name '*.lua' | while read -r f; do
+              luajit -e "assert(loadfile('$f'))" || exit 1
+            done
+          done < tools/crossplay/plugins.txt
+
+      - name: Plugin bundle
+        run: |
+          mkdir -p out/crossplay-plugins
+          while read -r p; do
+            [ -n "$p" ] && cp -r "plugins/$p.koplugin" out/crossplay-plugins/
+          done < tools/crossplay/plugins.txt
+          (cd out && zip -qr crossplay-plugins.zip crossplay-plugins)
+
+      - name: Full package (upstream pocketbookhf nightly + plugins)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          asset=$(gh release view ota -R koreader/koreader --json assets --jq \
+            '[.assets[].name | select(test("^koreader-pocketbookhf-v.*_[0-9]{4}-[0-9]{2}-[0-9]{2}\\.tar\\.xz$"))]
+             | sort_by(capture("_(?<d>[0-9-]{10})\\.tar").d) | last')
+          echo "Upstream package: $asset"
+          gh release download ota -R koreader/koreader -p "$asset" -D out
+          mkdir -p out/pkg
+          tar -xJf "out/$asset" -C out/pkg
+          cp -r out/crossplay-plugins/* out/pkg/applications/koreader/plugins/
+          kover=$(cat out/pkg/applications/koreader/git-rev)
+          name="koreader-crossplay-${VERSION}-${kover}.zip"
+          (cd out/pkg && zip -qr "../$name" applications system)
+          echo "PKG=$name" >> "$GITHUB_ENV"
+          echo "KOVER=$kover" >> "$GITHUB_ENV"
+
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd out
+          sha256sum crossplay-plugins.zip "$PKG" > SHA256SUMS
+          notes="../tools/crossplay/notes/$VERSION.md"
+          {
+            if [ -f "$notes" ]; then cat "$notes"; echo; fi
+            echo "KOReader core in the full package: \`$KOVER\` (upstream nightly)."
+            echo
+            echo "Plugins: $(tr '\n' ' ' < ../tools/crossplay/plugins.txt)"
+          } > release-notes.md
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" crossplay-plugins.zip "$PKG" SHA256SUMS --clobber
+          else
+            gh release create "$TAG" crossplay-plugins.zip "$PKG" SHA256SUMS --title "CrossPlay $VERSION" --notes-file release-notes.md
+          fi
