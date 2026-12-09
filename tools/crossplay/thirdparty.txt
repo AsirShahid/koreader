@@ -1,0 +1,6 @@
+# Third-party KOReader plugins added to the full Verta package (koreader-crossplay-*.zip) by
+# .github/workflows/crossplay-release.yml. Pinned by release tag and SHA-256; the zip must hold one
+# top-level <folder>.koplugin. They are NOT in crossplay-plugins.zip: each updates itself.
+#
+# folder              repo                              tag      asset                              sha256
+audiobook.koplugin    stradichenko/audiobook.koplugin   v0.6.20  audiobook-koplugin-v0.6.20.zip     17f46fb59e2e4e56102fb37dcf9595b5cf73cbd63e188743e354ff4abd9c023b

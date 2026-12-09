@@ -39,6 +39,7 @@ The plugins are not listed in KOReader's `ota/package.index`, so an upstream upd
 | Power + side-button shortcuts, hold both side keys to refresh | `buttonshortcuts` plugin: actions for holding Home, Menu or either page button, and for both page buttons together (default: full refresh). Includes a key tester. The power button belongs to the PocketBook system, so Power combos are not possible. |
 | Colemak on-screen keyboard | `colemak` plugin: a Colemak layout in the keyboard layout list. |
 | HOOPS, RSS | KOReader's News downloader, preloaded by the setup file with the HOOPS feeds. |
+| Audiobooks with BookBridge position sync | Third-party [Audiobook Read-Along](https://github.com/stradichenko/audiobook.koplugin) (pinned in `tools/crossplay/thirdparty.txt`, added to the full package only; it updates itself): browse Audiobookshelf, download, listen over Bluetooth, sync your place with Audiobookshelf. BookBridge then moves the ebook to the same sentence, and back. The Verta has no speaker: pair headphones first. |
 | Games folder (25 games) and Apps folder (Study, Hacker News, xkcd, Instapaper, Wallpapers, Wikipedia packs, Calculator, Notes, Reading Stats) | `shelf` plugin: Tools > Games and Tools > Apps, also as dispatcher actions for a button or gesture. See "Games and apps" below. |
 | OPDS catalog, Calibre | Built into KOReader (OPDS, Calibre wireless). |
 | Screen margin 0, fewer full refreshes | Built in (margins down to 0; Screen > Full refresh rate). |

@@ -2,7 +2,8 @@
 #
 # Tag crossplay-v<version> (matching plugins/crossplay.koplugin/crossplay_version.lua) to publish:
 #   crossplay-plugins.zip    what Tools > CrossPlay > Check for CrossPlay updates installs
-#   koreader-crossplay-*.zip  newest upstream pocketbookhf nightly with the plugins added; copy
+#   koreader-crossplay-*.zip  newest upstream pocketbookhf nightly with the plugins (and the pinned
+#                            third-party plugins in tools/crossplay/thirdparty.txt) added; copy
 #                            applications/ and system/ to the device root
 #   SHA256SUMS
 # The plugins are not added to KOReader's ota/package.index, so KOReader's own nightly updates
@@ -64,6 +65,22 @@ jobs:
           tools/crossplay/headless/run.sh tools/crossplay/headless/smoke.lua "$PWD/out/smoke" 120 2>&1 | tee out/smoke.log | grep -E 'CHECK|SMOKE' || true
           grep -q '^SMOKE PASS' out/smoke.log
 
+      - name: Third-party plugins (pinned in tools/crossplay/thirdparty.txt)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p out/thirdparty out/thirdparty-dl
+          grep -v '^#' tools/crossplay/thirdparty.txt | while read -r folder repo tag asset sha; do
+            [ -n "$folder" ] || continue
+            gh release download "$tag" -R "$repo" -p "$asset" -D out/thirdparty-dl --clobber
+            echo "$sha  out/thirdparty-dl/$asset" | sha256sum -c -
+            unzip -q "out/thirdparty-dl/$asset" -d out/thirdparty
+            test -f "out/thirdparty/$folder/_meta.lua" && test -f "out/thirdparty/$folder/main.lua" \
+              || { echo "$asset has no $folder/main.lua"; exit 1; }
+            echo "$folder ($repo $tag)" >> out/thirdparty.list
+          done
+          cat out/thirdparty.list
+
       - name: Full package (upstream pocketbookhf nightly + plugins)
         env:
           GH_TOKEN: ${{ github.token }}
@@ -76,6 +93,7 @@ jobs:
           mkdir -p out/pkg
           tar -xJf "out/$asset" -C out/pkg
           cp -r out/crossplay-plugins/* out/pkg/applications/koreader/plugins/
+          cp -r out/thirdparty/* out/pkg/applications/koreader/plugins/
           kover=$(cat out/pkg/applications/koreader/git-rev)
           name="koreader-crossplay-${VERSION}-${kover}.zip"
           (cd out/pkg && zip -qr "../$name" applications system)
@@ -94,6 +112,8 @@ jobs:
             echo "KOReader core in the full package: \`$KOVER\` (upstream nightly)."
             echo
             echo "Plugins: $(tr '\n' ' ' < ../tools/crossplay/plugins.txt)"
+            echo
+            echo "Third-party plugins in the full package (they update themselves): $(paste -sd ';' thirdparty.list | sed 's/;/; /g')"
           } > release-notes.md
           if gh release view "$TAG" > /dev/null 2>&1; then
             gh release upload "$TAG" crossplay-plugins.zip "$PKG" SHA256SUMS --clobber
