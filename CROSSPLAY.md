@@ -45,9 +45,10 @@ The plugins are not listed in KOReader's `ota/package.index`, so an upstream upd
 
 ## Working on it
 
-- Edit and test plugins headless against the `linux-arm64` nightly with the same revision as the device
-  build: KOReader under `Xvfb` at 1072x1448, plugins loaded from `$KO_HOME/plugins/`, a user patch running a
-  Lua test script, screenshots with `Screen:shot()`.
+- Edit and test plugins headless: `tools/crossplay/headless/run.sh TEST.lua [SHOTS]` downloads the newest
+  upstream linux nightly (same Lua frontend as the device build), loads the plugins in
+  `tools/crossplay/plugins.txt`, runs KOReader at 1072x1448 under `Xvfb`, and runs TEST.lua inside it.
+  `tools/crossplay/headless/smoke.lua` is the check the release workflow runs before publishing.
 - Release: bump `plugins/crossplay.koplugin/crossplay_version.lua`, add `tools/crossplay/notes/<version>.md`,
   then tag `crossplay-v<version>` and push the tag. `.github/workflows/crossplay-release.yml` builds
   `crossplay-plugins.zip` and the full package and publishes them with `SHA256SUMS`.

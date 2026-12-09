@@ -1,0 +1,44 @@
+# Checks the fork's plugins on every push to the crossplay branch: parse every Lua file, then load all
+# plugins in a headless KOReader (newest upstream linux nightly) and run tools/crossplay/headless/smoke.lua.
+name: CrossPlay check
+
+on:
+  push:
+    branches: [crossplay]
+    paths:
+      - "plugins/crossplay.koplugin/**"
+      - "plugins/weather.koplugin/**"
+      - "plugins/buttonshortcuts.koplugin/**"
+      - "plugins/colemak.koplugin/**"
+      - "tools/crossplay/**"
+      - ".github/workflows/crossplay-*.yml"
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Parse-check every plugin file
+        run: |
+          sudo apt-get install -y -qq luajit xvfb libsdl2-2.0-0 > /dev/null
+          while read -r p; do
+            [ -n "$p" ] || continue
+            find "plugins/$p.koplugin" -name '*.lua' | while read -r f; do
+              luajit -e "assert(loadfile('$f'))" || exit 1
+            done
+          done < tools/crossplay/plugins.txt
+      - name: Smoke test in headless KOReader
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tools/crossplay/headless/run.sh tools/crossplay/headless/smoke.lua "$PWD/smoke" 120 2>&1 | tee smoke.log | grep -E 'CHECK|SMOKE' || true
+          grep -q '^SMOKE PASS' smoke.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke
+          path: |
+            smoke/
+            smoke.log
+          retention-days: 3

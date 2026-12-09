@@ -56,6 +56,14 @@ jobs:
           done < tools/crossplay/plugins.txt
           (cd out && zip -qr crossplay-plugins.zip crossplay-plugins)
 
+      - name: Smoke test in headless KOReader
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo apt-get install -y -qq xvfb libsdl2-2.0-0 > /dev/null
+          tools/crossplay/headless/run.sh tools/crossplay/headless/smoke.lua "$PWD/out/smoke" 120 2>&1 | tee out/smoke.log | grep -E 'CHECK|SMOKE' || true
+          grep -q '^SMOKE PASS' out/smoke.log
+
       - name: Full package (upstream pocketbookhf nightly + plugins)
         env:
           GH_TOKEN: ${{ github.token }}
