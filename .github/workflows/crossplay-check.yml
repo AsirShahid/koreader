@@ -10,6 +10,7 @@ on:
       - "plugins/weather.koplugin/**"
       - "plugins/buttonshortcuts.koplugin/**"
       - "plugins/colemak.koplugin/**"
+      - "plugins/shelf.koplugin/**"
       - "tools/crossplay/**"
       - ".github/workflows/crossplay-*.yml"
   workflow_dispatch:
@@ -28,6 +29,24 @@ jobs:
               luajit -e "assert(loadfile('$f'))" || exit 1
             done
           done < tools/crossplay/plugins.txt
+      - name: Shelf rules tests (games and apps, plain LuaJIT)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # run_core_test.sh needs the cached nightly; the smoke step below downloads it, so fetch it first.
+          tools/crossplay/headless/run.sh tools/crossplay/headless/smoke.lua "$PWD/smoke" 120 > /dev/null 2>&1 || true
+          export CROSSPLAY_CACHE=$HOME/.cache/crossplay-headless
+          fail=0
+          for t in tools/crossplay/shelf/tests/*_core_test.lua; do
+            tools/crossplay/shelf/run_core_test.sh "$t" > core.log 2>&1 && echo "PASS $t" || { echo "FAIL $t"; tail -20 core.log; fail=1; }
+          done
+          exit $fail
+      - name: Shelf smoke test (open every game and app)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tools/crossplay/headless/run.sh tools/crossplay/shelf/tests/all_items_smoke.lua "$PWD/smoke-shelf" 900 2>&1 | tee shelf.log | grep -E 'CHECK|RESULT' || true
+          grep -q 'RESULT [0-9]* passed, 0 failed' shelf.log
       - name: Smoke test in headless KOReader
         env:
           GH_TOKEN: ${{ github.token }}
@@ -41,4 +60,6 @@ jobs:
           path: |
             smoke/
             smoke.log
+            smoke-shelf/
+            shelf.log
           retention-days: 3

@@ -38,10 +38,26 @@ The plugins are not listed in KOReader's `ota/package.index`, so an upstream upd
 | Weather app | `weather` plugin (Open-Meteo, no key): now, next 12 hours, 7 days, location search, offline cache. Dispatcher action "Show weather". |
 | Power + side-button shortcuts, hold both side keys to refresh | `buttonshortcuts` plugin: actions for holding Home, Menu or either page button, and for both page buttons together (default: full refresh). Includes a key tester. The power button belongs to the PocketBook system, so Power combos are not possible. |
 | Colemak on-screen keyboard | `colemak` plugin: a Colemak layout in the keyboard layout list. |
-| HOOPS, RSS, Hacker News, xkcd | KOReader's News downloader, preloaded by the setup file with the HOOPS feeds. |
-| Reading Stats, Notes, Wikipedia, OPDS catalog, Calibre | Built into KOReader (Statistics, highlights and notes, Wikipedia lookup, OPDS, Calibre wireless). |
+| HOOPS, RSS | KOReader's News downloader, preloaded by the setup file with the HOOPS feeds. |
+| Games folder (25 games) and Apps folder (Study, Hacker News, xkcd, Instapaper, Wallpapers, Wikipedia packs, Calculator, Notes, Reading Stats) | `shelf` plugin: Tools > Games and Tools > Apps, also as dispatcher actions for a button or gesture. See "Games and apps" below. |
+| OPDS catalog, Calibre | Built into KOReader (OPDS, Calibre wireless). |
 | Screen margin 0, fewer full refreshes | Built in (margins down to 0; Screen > Full refresh rate). |
-| Games, Study (FSRS), offline Wikipedia packs, Weather on the sleep screen | Not ported. |
+| Weather on the sleep screen | Not ported (the Wallpapers app sets the sleep screen image instead). |
+
+## Games and apps
+
+`plugins/shelf.koplugin` is CrossPlay's Games and Apps folders. Each game or app is a folder in
+`shelf/items/<id>/`, found automatically: `main.lua` describes it, `core.lua` (and friends) holds the rules
+and computer players in plain Lua with no KOReader dependencies, and `screen.lua` draws it on a
+`GameScreen` (`shelf/lib/screen.lua`: title bar with a menu and close button, a body, a footer of buttons;
+page buttons and Menu work). Saved games and records live in `settings/shelf/<id>.lua`. Two-device link
+play from CrossPlay is left out; pass-and-play on one device stays.
+
+- Porting guide and rules: `tools/crossplay/shelf/PORTING.md`. Worked example: `shelf/items/connectfour/`.
+- Rules tests (plain LuaJIT, fast): `tools/crossplay/shelf/run_core_test.sh tools/crossplay/shelf/tests/<id>_core_test.lua`.
+- UI tests (headless KOReader): `tools/crossplay/headless/run.sh tools/crossplay/shelf/tests/<id>_ui_test.lua SHOTS`.
+- Every item at once: `tools/crossplay/headless/run.sh tools/crossplay/shelf/tests/all_items_smoke.lua SHOTS 900`
+  opens each item, checks it draws without errors and closes cleanly (`SHELF_ONLY=id1,id2` to limit).
 
 ## Working on it
 
