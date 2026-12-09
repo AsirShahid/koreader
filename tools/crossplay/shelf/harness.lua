@@ -128,7 +128,27 @@ function H.closeDialogs()
     end
 end
 
+--- Closes KOReader's own info popups (first-run notices such as "Documents will be rendered in
+-- color" and "Book info cache database updated") so they do not cover screenshots.
+function H.dismissInfo()
+    local InfoMessage = require("ui/widget/infomessage")
+    local closed = 0
+    for _i = 1, 10 do
+        local found
+        for _j, w in ipairs(UIManager._window_stack) do
+            if getmetatable(w.widget) == InfoMessage then found = w.widget break end
+        end
+        if not found then break end
+        UIManager:close(found)
+        closed = closed + 1
+    end
+    if closed > 0 then UIManager:forceRePaint() end
+    return closed
+end
+
 function H.run(steps)
+    -- Let startup finish, then clear its popups before the first step.
+    table.insert(steps, 1, { 1.5, function() H.dismissInfo() end })
     local i = 0
     local tries = 0
     local function nextStep()
