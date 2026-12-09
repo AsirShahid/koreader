@@ -423,7 +423,7 @@ do
         T.ok(levels[1] > 0 and levels[5] > 0, "all five levels are present")
         -- Cross-check against the independent Python reader.
         local script = "tools/crossplay/shelf/gen/trivia/sample_records.py"
-        local root = os.getenv("CROSSPLAY_ROOT") or "/home/ubuntu/projects/koreader"
+        local root = os.getenv("CROSSPLAY_ROOT") or package.path:match("([^;]*)/plugins/shelf%.koplugin/%?%.lua")
         local p = io.popen("python3 " .. root .. "/" .. script .. " '" .. path .. "' 997 2>/dev/null")
         local lines = {}
         if p then for line in p:lines() do lines[#lines + 1] = line end p:close() end

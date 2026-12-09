@@ -1,0 +1,49 @@
+{
+ "format": 1,
+ "pack": "de",
+ "snapshot": "2026-10-10",
+ "built": "2026-12-09T19:39:23Z",
+ "articles": 18,
+ "entries": 42,
+ "blocks": 26,
+ "dict": {
+  "file": "dict.zst",
+  "bytes": 86741,
+  "sha256": "d7be477d29cf909e783a24a53842a8e6424407725086b9510f916fe993205b16"
+ },
+ "blocksdir": {
+  "file": "blocks.dir",
+  "bytes": 428,
+  "sha256": "4df7e1b6ec3567098b92bd600bf36707c0debaac31901492c746ec262c9220c2"
+ },
+ "titles": [
+  {
+   "file": "titles.0.idx",
+   "tier": 0,
+   "entries": 21,
+   "bytes": 4159,
+   "sha256": "6acd08e5364f20ae7f139bd696421ee3e921c4ba80bbcb78fc8844f5325e0af3"
+  }
+ ],
+ "shards": [
+  {
+   "file": "shards/000.blk",
+   "tier": 0,
+   "bytes": 48388,
+   "sha256": "2fa2725e45dcc172c93130bc66114be416c77ba551019426253ba9f291097e42",
+   "firstBlock": 0,
+   "blocks": 11
+  }
+ ],
+ "tiers": [
+  {
+   "name": "essentials",
+   "shards": 1,
+   "articles": 18,
+   "bytes": 139716
+  }
+ ],
+ "lang": "de",
+ "name": "Deutsch",
+ "facts": "Kurzinfo"
+}

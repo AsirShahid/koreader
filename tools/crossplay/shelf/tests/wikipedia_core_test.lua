@@ -16,8 +16,16 @@ local HOST = TMP .. "/host"
 local function sh(cmd) return os.execute(cmd) end
 if not io.open(HOST .. "/en/manifest.json", "rb") then
     sh("mkdir -p " .. TMP)
-    local ok = sh("python3 " .. ROOT .. "/tools/crossplay/shelf/gen/wikipedia/build_test_packs.py " .. HOST .. " > " .. TMP .. "/build.out 2>&1")
-    assert(ok == 0 or ok == true, "could not build the test packs (see " .. TMP .. "/build.out)")
+    -- Prefer the committed fixture (built by gen/wikipedia/build_test_packs.py); CI has no crosspoint-reader
+    -- checkout to rebuild it from. Delete fixture-host/ and rerun the builder to refresh it.
+    local FIXTURE = ROOT .. "/tools/crossplay/shelf/gen/wikipedia/fixture-host"
+    local ok
+    if io.open(FIXTURE .. "/en/manifest.json", "rb") then
+        ok = sh("rm -rf '" .. HOST .. "' && cp -r '" .. FIXTURE .. "' '" .. HOST .. "'")
+    else
+        ok = sh("python3 " .. ROOT .. "/tools/crossplay/shelf/gen/wikipedia/build_test_packs.py " .. HOST .. " > " .. TMP .. "/build.out 2>&1")
+    end
+    assert(ok == 0 or ok == true, "could not set up the test packs (see " .. TMP .. "/build.out)")
 end
 
 local function lister(root)

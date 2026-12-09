@@ -11,7 +11,7 @@ local lfs = require("libs/libkoreader-lfs")
 local ffi = require("ffi")
 pcall(ffi.cdef, "int memcmp(const void *a, const void *b, size_t n);")
 
-local ROOT = os.getenv("CROSSPLAY_ROOT") or "/home/ubuntu/projects/koreader"
+local ROOT = os.getenv("CROSSPLAY_ROOT") or package.path:match("([^;]*)/plugins/shelf%.koplugin/%?%.lua")
 
 -- ---------------------------------------------------------------------------
 -- Names (host-tests/wallpapers: testFileNameFilter, testDisplayNames; wallpack: the table)
