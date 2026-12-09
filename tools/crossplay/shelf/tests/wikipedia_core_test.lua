@@ -1,0 +1,606 @@
+-- Pure-logic tests for the Wikipedia pack reader, article layout and installer (no UI, no network).
+--   tools/crossplay/shelf/run_core_test.sh tools/crossplay/shelf/tests/wikipedia_core_test.lua
+-- Builds two small packs with tools_local/wikipedia (python3 and the zstd command line) the first time it runs.
+local T = require("testlib")
+local J = require("shelf/items/wikipedia/json")
+local fold = require("shelf/items/wikipedia/fold")
+local P = require("shelf/items/wikipedia/pack")
+local A = require("shelf/items/wikipedia/article")
+local I = require("shelf/items/wikipedia/installer")
+local Sha = require("shelf/items/wikipedia/sha256")
+
+local ROOT = package.path:match("([^;]*)/plugins/shelf%.koplugin/%?%.lua")
+local TMP = (os.getenv("TMPDIR") or "/tmp") .. "/wikipedia-core-test"
+local HOST = TMP .. "/host"
+
+local function sh(cmd) return os.execute(cmd) end
+if not io.open(HOST .. "/en/manifest.json", "rb") then
+    sh("mkdir -p " .. TMP)
+    local ok = sh("python3 " .. ROOT .. "/tools/crossplay/shelf/gen/wikipedia/build_test_packs.py " .. HOST .. " > " .. TMP .. "/build.out 2>&1")
+    assert(ok == 0 or ok == true, "could not build the test packs (see " .. TMP .. "/build.out)")
+end
+
+local function lister(root)
+    local out = {}
+    local p = io.popen("ls -1 '" .. root .. "'")
+    for name in p:lines() do out[#out + 1] = name end
+    p:close()
+    return out
+end
+
+-- JSON ---------------------------------------------------------------------------------
+do
+    local v = J.decode('{"a":1,"b":[1,2,{"c":"x\\ny"}],"d":null,"e":true,"f":"\\u00e9\\ud83d\\ude00","g":-2.5e1}')
+    T.eq(v.a, 1, "json number")
+    T.eq(v.b[3].c, "x\ny", "json escapes")
+    T.eq(v.d, J.null, "json null inside a table")
+    T.eq(v.e, true, "json true")
+    T.eq(v.f, "\195\169\240\159\152\128", "json \\u escapes and a surrogate pair")
+    T.eq(v.g, -25, "json exponent")
+    T.eq(J.decode("{"), nil, "unterminated json is refused")
+    T.eq(J.decode("nonsense"), nil, "nonsense is refused")
+    T.eq(J.decode('{"a":1} x'), nil, "trailing text is refused")
+    T.eq(J.encode({ a = 1, b = { 1, 2 }, c = 'q"\n' }), '{"a":1,"b":[1,2],"c":"q\\"\\n"}', "json encode")
+end
+
+-- The fold ------------------------------------------------------------------------------
+do
+    T.eq(fold("New York City"), "new york city", "fold: ascii")
+    T.eq(fold("  New__York  "), "new york", "fold: spaces and underscores")
+    T.eq(fold("\195\137mile Zola"), "emile zola", "fold: accent")
+    T.eq(fold("\206\169mega"), "\207\137mega", "fold: omega")
+    T.eq(fold("\208\153\208\190\208\180"), "\208\184\208\190\208\180", "fold: cyrillic")
+    T.eq(fold("\230\157\177\228\186\172"), "\230\157\177\228\186\172", "fold: cjk passes through")
+    T.eq(fold("\195\159"), "\195\159", "fold: eszett stays")
+    T.eq(fold(""), "", "fold: empty")
+    T.eq(fold("a\255b"), "a\255b", "fold: invalid byte passes through")
+    local vectors = dofile(ROOT .. "/tools/crossplay/shelf/tests/wikipedia_fold_vectors.lua")
+    local wrong = 0
+    for _i, v in ipairs(vectors) do if fold(v[1]) ~= v[2] then wrong = wrong + 1 end end
+    T.ok(#vectors >= 300, "fold vectors loaded (" .. #vectors .. ")")
+    T.eq(wrong, 0, "all fold vectors agree with the builder")
+end
+
+-- Manifest, names, folders ------------------------------------------------------------------
+do
+    local json = [[{"format":1,"pack":"en","snapshot":"2026-05-13","built":"2026-09-11T21:11:33Z","articles":12,"entries":15,"blocks":3,
+      "dict":{"file":"dict.zst","bytes":110000,"sha256":"aa"},"blocksdir":{"file":"blocks.dir","bytes":48},
+      "titles":[{"file":"titles.0.idx","tier":0,"bytes":100},{"file":"titles.1.idx","tier":1,"bytes":200}],
+      "shards":[{"file":"shards/000.blk","tier":0,"bytes":1000,"firstBlock":0,"blocks":2},{"file":"shards/001.blk","tier":1,"bytes":2000,"firstBlock":2,"blocks":1}],
+      "tiers":[{"name":"essentials","shards":1,"articles":8,"bytes":5},{"name":"all","shards":2,"articles":12,"bytes":122260}]}]]
+    local m = P.parseManifest(json)
+    T.ok(m ~= nil and m.valid, "manifest parses")
+    T.eq(m.pack, "en", "manifest pack")
+    T.eq(m.built, "2026-09-11T21:11:33Z", "manifest built")
+    T.ok(m.articles == 12 and m.entries == 15 and m.blocks == 3, "manifest counts")
+    T.ok(m.dict.file == "dict.zst" and m.dict.bytes == 110000, "manifest dict")
+    T.ok(#m.titles == 2 and m.titles[2].tier == 1 and m.titles[2].file == "titles.1.idx", "manifest titles")
+    T.ok(#m.shards == 2 and m.shards[2].first_block == 2 and m.shards[2].blocks == 1, "manifest shards")
+    T.ok(#m.tiers == 2 and m.tiers[1].shards == 1 and m.tiers[2].bytes == 122260, "manifest tiers")
+    T.eq(P.parseManifest('{"format":2}'), nil, "format 2 is refused")
+    T.eq(P.parseManifest("nonsense"), nil, "nonsense is refused")
+    T.eq(P.parseManifest('{"format":1}'), nil, "a manifest with no files is refused")
+    local esc = P.parseManifest('{"format":1,"pack":"a\\"b","snapshot":"\\u00e9","dict":{"file":"d","bytes":1},"blocksdir":{"file":"b","bytes":1},"titles":[{"file":"t","bytes":1}],"shards":[{"file":"s","bytes":1}]}')
+    T.ok(esc ~= nil and esc.pack == 'a"b' and esc.snapshot == "\195\169" and esc.built == "", "manifest escapes and defaults")
+
+    local de = P.parseManifest('{"format":1,"pack":"de","lang":"de","name":"Deutsch","facts":"Kurzinfo","dict":{"file":"d","bytes":1},"blocksdir":{"file":"b","bytes":1},"titles":[{"file":"t","bytes":1}],"shards":[{"file":"s","bytes":1}]}')
+    T.ok(P.packName(de) == "Deutsch" and P.factsHeading(de) == "Kurzinfo" and P.packLanguage(de) == "de", "German manifest fields")
+    T.ok(P.packName(m) == "English" and P.factsHeading(m) == "Quick facts" and P.packLanguage(m) == "en", "English defaults")
+    local fr = P.parseManifest('{"format":1,"pack":"fr","dict":{"file":"d","bytes":1},"blocksdir":{"file":"b","bytes":1},"titles":[{"file":"t","bytes":1}],"shards":[{"file":"s","bytes":1}]}')
+    T.eq(P.packName(fr), "FR", "a pack with no name is called by its code")
+
+    T.eq(P.packPath("/w", ""), "/w", "root pack path")
+    T.eq(P.packPath("/w", "de"), "/w/de", "language pack path")
+    for _i, ok in ipairs({ "de", "pt-br" }) do T.ok(P.isPackDirName(ok), "pack folder " .. ok) end
+    for _i, bad in ipairs({ "shards", "overlay", "DE", ".hidden", "", "a-name-far-too-long", "2026", "-de" }) do
+        T.ok(not P.isPackDirName(bad), "not a pack folder: '" .. bad .. "'")
+    end
+    T.eq(P.snapshotMonth("2026-10-10"), "October 2026", "snapshot month")
+    T.eq(P.snapshotMonth("someday"), "someday", "snapshot month passes odd text")
+    T.eq(P.withCommas(7183042), "7,183,042", "thousands separators")
+    T.eq(P.withCommas(999), "999", "no separator under a thousand")
+    T.eq(P.locatorBlock(P.makeLocator(1048575, 4095)), 1048575, "locator block")
+    T.eq(P.locatorSlot(P.makeLocator(1048575, 4095)), 4095, "locator slot")
+    T.eq(P.makeLocator(5, 7), 5 * 4096 + 7, "locator layout")
+end
+
+-- State ----------------------------------------------------------------------------------------
+do
+    local s = P.newState()
+    s:touch({ title = "Dog", locator = 2 })
+    s:touch({ title = "Cat", locator = 1 })
+    s:touch({ title = "Dog", locator = 2 })
+    T.ok(#s.recent == 2 and s.recent[1].title == "Dog" and s.recent[2].title == "Cat", "touch moves to the front without duplicates")
+    for i = 1, 20 do s:touch({ title = "A" .. i, locator = 100 + i }) end
+    T.eq(#s.recent, P.MAX_RECENT, "recent is capped at ten")
+    s.current = { title = 'Say "hi"', locator = 9 }
+    s.current_page = 3
+    local back = P.newState()
+    T.ok(back:fromJson(s:toJson()), "state round trip parses")
+    T.ok(back.current.title == 'Say "hi"' and back.current.locator == 9 and back.current_page == 3, "continue point round trips")
+    T.ok(#back.recent == #s.recent and back.recent[1].title == s.recent[1].title, "recent round trips")
+    T.ok(not P.newState():fromJson("{"), "damaged state is refused")
+end
+
+-- Index and block layout from a hand-built file ---------------------------------------------------
+local function le32(n) return string.char(n % 256, math.floor(n / 256) % 256, math.floor(n / 65536) % 256, math.floor(n / 16777216) % 256) end
+local function le16(n) return string.char(n % 256, math.floor(n / 256) % 256) end
+
+do
+    -- A block with two articles.
+    local function article(title, headings, xhtml)
+        local parts = { le16(#title), title, le16(#headings) }
+        for _i, h in ipairs(headings) do parts[#parts + 1] = string.char(#h) .. h end
+        parts[#parts + 1] = le32(#xhtml)
+        parts[#parts + 1] = xhtml
+        return table.concat(parts)
+    end
+    local a1 = article("Cat", { "Quick facts", "Etymology" }, "<html><body><p>A cat.</p></body></html>")
+    local a2 = article("Dog", {}, "<html><body><p>A dog.</p></body></html>")
+    local head = 4 + 3 * 4
+    local block = le16(2) .. le16(0) .. le32(head) .. le32(head + #a1) .. le32(head + #a1 + #a2) .. a1 .. a2
+    T.eq(P.blockSlots(block), 2, "block has two slots")
+    local v = P.blockArticle(block, 0)
+    T.ok(v.title == "Cat" and #v.headings == 2 and v.headings[2] == "Etymology" and v.xhtml:find("A cat.", 1, true), "block article 0")
+    local d = P.blockArticle(block, 1)
+    T.ok(d.title == "Dog" and #d.headings == 0, "block article 1")
+    T.eq(P.blockArticle(block, 2), nil, "no slot 2")
+    T.eq(P.blockArticle(block:sub(1, #block - 10), 1), nil, "a torn block is refused")
+end
+
+do
+    local entries = {
+        { title = "Color", locator = 5, redirect = false }, { title = "Colour", locator = 5, redirect = true },
+        { title = "NYC", locator = 7, redirect = true }, { title = "New York City", locator = 7, redirect = false },
+        { title = "A1", locator = 11, redirect = false },
+    }
+    local rows = P.oneRowPerArticle(entries, 8)
+    T.eq(#rows, 3, "redirects fold into one row per article")
+    T.ok(rows[1].title == "Color" and not rows[1].redirect, "the article's own title wins")
+    T.ok(rows[2].title == "New York City" and not rows[2].redirect, "an article replaces its redirect in the redirect's place")
+    T.eq(#P.oneRowPerArticle(entries, 2), 2, "capped at max")
+end
+
+-- The real packs ------------------------------------------------------------------------------------------
+local en = assert(P.open(HOST .. "/en", ""))
+do
+    T.ok(en.manifest.articles == 39 and #en.indexes == 2 and en.shards_present == 3, "the english test pack opens whole")
+end
+en:close()
+
+-- Install the english pack from the host folder into a card folder through the installer with a fake network.
+local CARD = TMP .. "/card"
+sh("rm -rf '" .. CARD .. "' && mkdir -p '" .. CARD .. "'")
+
+local function fakeInstaller(opts)
+    local inst = I.new{ root = CARD .. "/wikipedia", host = "http://host.test/wikipedia/", chunk = opts and opts.chunk or 40000 }
+    inst.requests = {}
+    inst.corrupt = {}
+    function inst:fetchText(url)
+        local path = url:match("^http://host%.test/wikipedia/([^?]*)")
+        return P.readWhole(HOST .. "/" .. path)
+    end
+    function inst:get(url, req)
+        local path = url:match("^http://host%.test/wikipedia/([^?]*)")
+        local rng = req.headers and req.headers.Range
+        self.requests[#self.requests + 1] = path .. " " .. (rng or "")
+        if self.down then return "connection refused" end
+        local f = io.open(HOST .. "/" .. path, "rb")
+        if not f then return 404 end
+        local data = f:read("*a")
+        f:close()
+        if self.corrupt[path] and self.corrupt[path] > 0 then
+            self.corrupt[path] = self.corrupt[path] - 1
+            local mid = math.floor(#data / 2)
+            data = data:sub(1, mid - 1) .. string.char((data:byte(mid) + 1) % 256) .. data:sub(mid + 1)
+        end
+        local code = 200
+        if rng then
+            local a, b = rng:match("bytes=(%d+)%-(%d*)")
+            a = tonumber(a)
+            b = tonumber(b) or #data - 1
+            if a >= #data then return 416 end
+            data = data:sub(a + 1, math.min(b, #data - 1) + 1)
+            code = 206
+        end
+        if req.sink then
+            req.sink(data)
+            req.sink(nil)
+        end
+        return code, {}, ""
+    end
+    return inst
+end
+
+do
+    -- Parsing and checks.
+    local text = P.readWhole(HOST .. "/en/manifest.json")
+    local m, why = I.parseManifest(text)
+    T.ok(m ~= nil, "installer accepts the manifest " .. tostring(why))
+    T.eq(I.parseManifest(text:gsub("shards/000.blk", "../x"):gsub("shards/000.blk", "../x")), nil, "a file name that leaves the folder is refused")
+    T.eq(I.parseManifest((text:gsub('"sha256": "%x+"', '"sha256": "zz"', 1))), nil, "a bad checksum is refused")
+
+    local files = I.filesForTier(m, "essentials")
+    T.eq(#files, 4, "essentials: dict, directory, first index, first shard")
+    T.ok(files[1].kind == "dict" and files[2].kind == "blocksdir" and files[3].file == "titles.0.idx" and files[4].file == "shards/000.blk", "essentials order")
+    files = I.filesForTier(m, "all")
+    T.eq(#files, 7, "all: seven files")
+    T.ok(files[5].file == "titles.1.idx" and files[6].file == "shards/001.blk" and files[7].file == "shards/002.blk", "the second index precedes the second tier's shards")
+    T.eq(I.filesForTier(m, "nope"), nil, "an unknown tier has no files")
+    local sum = m.dict.bytes + m.blocksdir.bytes + m.titles[1].bytes + m.shards[1].bytes
+    T.eq(I.tierBytes(m, "essentials"), sum, "essentials bytes are dict + directory + first index + first shard")
+
+    local plan = I.makePlan(m, "all", {}, {})
+    T.ok(plan.bytes_total == I.tierBytes(m, "all") and plan.bytes_skipped == 0, "plan: nothing on the card")
+    for _i, s in ipairs(plan.steps) do T.eq(s.action, "copy", "plan copies " .. s.file) end
+    local existing = { ["dict.zst"] = m.dict.bytes, ["blocks.dir"] = m.blocksdir.bytes + 1 }
+    local markers = { ["dict.zst"] = { bytes = m.dict.bytes, sha256 = m.dict.sha256 } }
+    plan = I.makePlan(m, "all", existing, markers)
+    T.eq(plan.steps[1].action, "skip", "right size and a marker: skip")
+    T.eq(plan.steps[2].action, "copy", "wrong size: copy")
+    existing["titles.0.idx"] = m.titles[1].bytes
+    plan = I.makePlan(m, "all", existing, markers)
+    T.eq(plan.steps[3].action, "verify", "right size and no marker: verify")
+    T.eq(plan.bytes_skipped, m.dict.bytes, "skipped bytes")
+
+    local round = I.parseMarkers(I.serializeMarkers({ ["a"] = { bytes = 3, sha256 = string.rep("a", 64) } }))
+    T.ok(round.a and round.a.bytes == 3, "markers round trip")
+    T.eq(next(I.parseMarkers("garbage")), nil, "garbage markers are ignored")
+
+    T.eq(I.partUrl(m, "http://h/wikipedia/en/manifest.json", m.shards[1]), "http://h/wikipedia/en/shards/000.blk?v=" .. m.shards[1].sha256:sub(1, 12), "part url beside the manifest, keyed by checksum")
+    local m2 = { base = "https://packs.example/wikipedia/en-2026-05-b3/" }
+    T.eq(I.partUrl(m2, "http://h/wikipedia/en/manifest.json", { file = "dict.zst", sha256 = string.rep("a", 64) }),
+        "https://packs.example/wikipedia/en-2026-05-b3/dict.zst?v=aaaaaaaaaaaa", "part url in the build's own directory")
+    T.eq(I.formatBytes(381275792), "381 MB", "format MB")
+    T.eq(I.formatBytes(11.5e9), "11.5 GB", "format GB")
+
+    local langs = I.parseLanguages('[{"code":"en","name":"English","dir":""},{"code":"de","name":"Deutsch","dir":"de"},{"code":"../x","name":"bad"}]')
+    T.ok(#langs == 2 and langs[2].dir == "de", "languages parse and a bad code is dropped")
+    T.eq(I.parseLanguages("not json")[1].code, "en", "an unreadable list falls back to English")
+end
+
+-- sha256 -----------------------------------------------------------------------------------------------------
+do
+    T.eq(Sha.of("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "sha256 of abc (" .. Sha.backend() .. ")")
+    local h = Sha.new()
+    h:update("a") h:update("") h:update("bc")
+    T.eq(h:hex(), Sha.of("abc"), "sha256 in pieces")
+    T.eq(Sha.of(""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "sha256 of nothing")
+end
+
+-- A whole install with a fake network, resumed, damaged and finished ----------------------------------------------------
+local function run(job, limit)
+    local n = 0
+    while n < (limit or 1000) do
+        local s = job:step()
+        n = n + 1
+        if s ~= "working" then return s, n end
+    end
+    return "working", n
+end
+
+do
+    local inst = fakeInstaller()
+    local m = assert(I.parseManifest(P.readWhole(HOST .. "/en/manifest.json")))
+    m.url = "http://host.test/wikipedia/en/manifest.json"
+    local job = assert(inst:start(m, "essentials", ""))
+    T.eq(job.bytes_total, I.tierBytes(m, "essentials"), "job knows what it will copy")
+    -- Stop after a few slices, as the Stop button does; what arrived is kept.
+    for _i = 1, 3 do job:step() end
+    job:stop()
+    T.eq(job:step(), "stopped", "Stop stops between slices")
+    T.ok(P.fileSize(CARD .. "/wikipedia/manifest.json") == nil, "no manifest until everything is on the card")
+
+    -- Start again: a new job continues from the part file.
+    local before = #inst.requests
+    job = assert(inst:start(m, "essentials", ""))
+    local status = run(job)
+    T.eq(status, "done", "the install finishes (" .. tostring(job.message) .. ")")
+    local ranged = 0
+    for i = before + 1, #inst.requests do if inst.requests[i]:find("bytes=[1-9]") then ranged = ranged + 1 end end
+    T.ok(ranged >= 1, "a resumed copy asks for the rest by range, not from the start")
+    T.ok(P.fileSize(CARD .. "/wikipedia/manifest.json") == #m.text, "the manifest is written last")
+    T.ok(P.fileSize(CARD .. "/wikipedia/shards/000.blk") == m.shards[1].bytes, "the first shard is on the card whole")
+    T.eq(P.fileSize(CARD .. "/wikipedia/shards/001.blk"), nil, "the second shard was not asked for (essentials only)")
+    T.eq(P.fileSize(CARD .. "/wikipedia/shards/000.blk.part"), nil, "no part file is left behind")
+    local markers = I.parseMarkers(P.readWhole(CARD .. "/wikipedia/copied.json"))
+    T.ok(markers["shards/000.blk"] and markers["shards/000.blk"].sha256 == m.shards[1].sha256, "copied.json remembers what was verified")
+
+    -- The reader opens it and finds things.
+    local p = assert(P.open(CARD .. "/wikipedia", ""))
+    T.eq(p.shards_present, 1, "one of three shards is on the card")
+    T.eq(#p.indexes, 1, "the second title index has not arrived yet")
+    p:close()
+
+    -- Nothing changed: a second run skips everything.
+    inst = fakeInstaller()
+    job = assert(inst:start(m, "essentials", ""))
+    T.eq(run(job), "done", "installing again finishes")
+    T.eq(#inst.requests, 0, "and downloads nothing: every file is verified from its marker")
+
+    -- The rest of the pack, with the second shard arriving damaged once: fetched again, then fine.
+    inst = fakeInstaller()
+    inst.corrupt["en/shards/001.blk"] = 1
+    job = assert(inst:start(m, "all", ""))
+    T.eq(run(job), "done", "a part that arrives damaged once is fetched again (" .. tostring(job.message) .. ")")
+    local hits = 0
+    for _i, r in ipairs(inst.requests) do if r:find("shards/001.blk", 1, true) then hits = hits + 1 end end
+    T.ok(hits >= 2, "the damaged part was requested again")
+
+    -- Damaged twice: an error that says so, and what matched stays.
+    sh("rm -f '" .. CARD .. "/wikipedia/shards/001.blk' '" .. CARD .. "/wikipedia/manifest.json'")
+    local markers2 = I.parseMarkers(P.readWhole(CARD .. "/wikipedia/copied.json"))
+    markers2["shards/001.blk"] = nil
+    P.readWhole(CARD)
+    local f = io.open(CARD .. "/wikipedia/copied.json", "wb") f:write(I.serializeMarkers(markers2)) f:close()
+    inst = fakeInstaller()
+    inst.corrupt["en/shards/001.blk"] = 5
+    job = assert(inst:start(m, "all", ""))
+    T.eq(run(job), "error", "damaged twice is an error")
+    T.ok(job.message:find("damaged twice", 1, true) ~= nil, "the error names the damage: " .. job.message)
+    T.eq(P.fileSize(CARD .. "/wikipedia/shards/001.blk"), nil, "a bad file is not kept")
+    T.eq(P.fileSize(CARD .. "/wikipedia/manifest.json"), nil, "and no manifest is written")
+
+    -- Network down: a sentence, not a crash.
+    inst = fakeInstaller()
+    inst.down = true
+    job = assert(inst:start(m, "all", ""))
+    T.eq(run(job), "error", "a lost connection is an error")
+    T.ok(job.message:find("connection dropped", 1, true) ~= nil, "it says the connection dropped: " .. job.message)
+
+    -- A host that answers 404.
+    inst = fakeInstaller()
+    local bad = {}
+    for k, v in pairs(m) do bad[k] = v end
+    bad.shards = { { file = "shards/zzz.blk", bytes = 10, sha256 = string.rep("a", 64), tier = 0, first_block = 0, blocks = 1 } }
+    job = assert(inst:start(bad, "essentials", "x"))
+    local s = run(job)
+    T.eq(s, "error", "a missing file is an error")
+    T.ok(job.message:find("404", 1, true) ~= nil, "it names the host's answer: " .. job.message)
+end
+
+-- Open the full pack now (both shards) and read like the app does --------------------------------------------------------------
+do
+    -- Finish the install of "all" cleanly first.
+    local inst = fakeInstaller()
+    local m = assert(I.parseManifest(P.readWhole(HOST .. "/en/manifest.json")))
+    m.url = "http://host.test/wikipedia/en/manifest.json"
+    local job = assert(inst:start(m, "all", ""))
+    T.eq(run(job), "done", "the whole pack installs")
+
+    local p = assert(P.open(CARD .. "/wikipedia", ""))
+    T.ok(p.shards_present == 3 and #p.indexes == 2, "all shards and both indexes are open")
+    T.ok(p:warm(), "dictionary and directory load")
+    T.eq(p.blocksdir.count, en.manifest.blocks, "directory counts the blocks")
+
+    -- Every title of both indexes round-trips through find, and every article reads and parses.
+    local count, redirects, titles = 0, 0, {}
+    for _i, idx in ipairs(p.indexes) do
+        for b = 0, idx.blocks - 1 do
+            local ord = 0
+            while true do
+                local e = idx:entryAt(b, ord)
+                if not e then break end
+                ord = ord + 1
+                count = count + 1
+                if e.redirect then redirects = redirects + 1 else titles[#titles + 1] = e end
+                local found = p:find(e.title)
+                if not (found and found.locator == e.locator) then T.ok(false, "find " .. e.title) end
+            end
+        end
+    end
+    T.eq(count, en.manifest.entries, "every index entry was visited (" .. count .. ")")
+    T.eq(#titles, en.manifest.articles, "one non-redirect entry per article")
+    T.eq(redirects, 3, "three redirects")
+    local read_ok, linked, anchors_ok = 0, 0, true
+    local function countLinks(b)
+        local n = 0
+        for _k, r in ipairs(b.runs or {}) do if r.href then n = n + 1 end end
+        for _k, row in ipairs(b.rows or {}) do for _c, cell in ipairs(row) do for _r, r in ipairs(cell.runs) do if r.href then n = n + 1 end end end end
+        return n
+    end
+    local width_measure = function(text) return #text * 11 end
+    for _i, e in ipairs(titles) do
+        local art, err = p:readArticle(e.locator)
+        if art then
+            read_ok = read_ok + 1
+            T.ok(art.title == e.title, "article title matches its index entry: " .. e.title)
+            local blocks = A.parse(art.xhtml)
+            local h2 = 0
+            for _j, b in ipairs(blocks) do
+                if b.kind == "h2" then h2 = h2 + 1 end
+                linked = linked + countLinks(b)
+            end
+            if h2 ~= #art.headings then anchors_ok = false T.ok(false, e.title .. ": " .. h2 .. " h2 for " .. #art.headings .. " headings") end
+        else
+            T.ok(false, "read " .. e.title .. ": " .. tostring(err))
+        end
+    end
+    T.eq(read_ok, 39, "all 39 articles decode and parse")
+    T.ok(anchors_ok, "every article has one h2 per heading")
+    T.ok(linked >= 10, "the hand-made articles carry links (" .. linked .. ")")
+
+    -- Search.
+    local rows = p:prefix("a", 9)
+    T.ok(#rows >= 1 and #rows <= 9, "prefix search answers")
+    for i = 2, #rows do T.ok(fold(rows[i - 1].title) <= fold(rows[i].title), "results are sorted by folded title") end
+    local sample = titles[7]
+    local typed = sample.title:sub(1, 4):lower()
+    local hit = false
+    for _i, r in ipairs(p:prefix(typed, 9)) do if r.locator == sample.locator then hit = true end end
+    T.ok(hit, "typing the start of '" .. sample.title .. "' finds it")
+    T.eq(#p:prefix("zzzzqq", 9), 0, "no match gives no rows")
+    T.eq(#p:prefix("", 9), 0, "an empty query gives no rows")
+    local exact = p:find(sample.title:upper())
+    T.ok(exact and exact.locator == sample.locator, "find ignores case")
+    T.eq(p:find("There is no such article"), nil, "find of a missing title")
+    T.ok(p:onCard(sample.locator), "an article of a present shard is on the card")
+    local r = p:random()
+    T.ok(r ~= nil and r.locator ~= nil, "random gives an article")
+    local seen = {}
+    for _i = 1, 30 do local x = p:random() if x then seen[x.title] = true end end
+    local n = 0
+    for _k in pairs(seen) do n = n + 1 end
+    T.ok(n >= 3, "random varies (" .. n .. " different in 30)")
+
+    -- Missing part: the index is there, the article says it is not on the card yet.
+    sh("rm -f '" .. CARD .. "/wikipedia/shards/001.blk'")
+    local q = assert(P.open(CARD .. "/wikipedia", ""))
+    local missing
+    for _i, e in ipairs(titles) do
+        if q:warm() and not q:onCard(e.locator) then missing = e break end
+    end
+    T.ok(missing ~= nil, "an article of the missing shard is not on the card")
+    local art, err = q:readArticle(missing.locator)
+    T.ok(art == nil and err == "not on the card", "reading it says so: " .. tostring(err))
+    q:close()
+
+    -- State on the card.
+    local st = p:loadState()
+    st.current = { title = sample.title, locator = sample.locator }
+    st:touch(st.current)
+    T.ok(p:saveState(st), "state saves")
+    T.eq(p:loadState().current.title, sample.title, "state loads back")
+
+    -- Discovery over several packs.
+    local sub = CARD .. "/wikipedia/de"
+    sh("rm -rf '" .. sub .. "' && cp -r '" .. HOST .. "/de' '" .. sub .. "'")
+    sh("mkdir -p '" .. CARD .. "/wikipedia/shards-extra'")
+    local packs = P.discover(CARD .. "/wikipedia", lister)
+    T.eq(#packs, 2, "two packs are found")
+    T.ok(packs[1].dir == "" and packs[1].name == "English" and packs[2].dir == "de" and packs[2].name == "Deutsch", "root pack first, then folders by name")
+    T.ok(packs[2].shards_present == 1 and packs[2].shards_total == 1 and packs[2].articles == 18, "German pack summary")
+    T.eq(packs[1].continue_title, sample.title, "the summary carries the CONTINUE title")
+    local de = assert(P.open(CARD .. "/wikipedia", "de"))
+    T.ok(de:warm() and #de:prefix("a", 9) >= 0, "the German pack opens and reads")
+    local first = de:random()
+    T.ok(first ~= nil, "random in the second pack")
+    de:close()
+    p:close()
+end
+
+-- Article parsing and layout ------------------------------------------------------------------------------------------
+local function fakeOpts(extra)
+    local o = {
+        width = 400, height = 300,
+        measure = function(text, style) return #text * (style == "b" and 11 or 10) end,
+        line_h = { body = 20, h1 = 30, h2 = 26, h3 = 24, h4 = 22 }, gap = 8, skip_h1 = false,
+    }
+    for k, v in pairs(extra or {}) do o[k] = v end
+    return o
+end
+
+do
+    local xhtml = '<html><body><h1>Title</h1><p><b>Title</b> is a &quot;thing&quot; with <a href="Other Title">a link</a>, <i>italics</i> &amp; more.</p>'
+        .. '<h2 id="s1">Quick facts</h2><table><tr><th>Born</th><td>1956</td></tr><tr><th>Role</th><td>Rector of a polytechnic</td></tr></table>'
+        .. '<h2 id="s2">History</h2><p>Text.</p><ul><li>One</li><li>Two</li></ul><h3>Sub</h3><p>More &#233;&#x41;.</p></body></html>'
+    local blocks = A.parse(xhtml)
+    T.eq(#blocks, 10, "blocks: h1, p, h2, table, h2, p, li, li, h3, p")
+    T.eq(blocks[1].kind, "h1", "first block is the title")
+    local p1 = blocks[2]
+    T.eq(A.plainText(p1.runs), 'Title is a "thing" with a link, italics & more.', "entities and spacing are decoded")
+    T.ok(p1.runs[1].b and not p1.runs[2].b, "the subject is bold, the rest is not")
+    local link
+    for _i, r in ipairs(p1.runs) do if r.href then link = r end end
+    T.ok(link and link.href == "Other Title" and link.text == "a link", "a link keeps its href and text")
+    local ital
+    for _i, r in ipairs(p1.runs) do if r.i then ital = r end end
+    T.ok(ital and ital.text == "italics", "italics are marked")
+    T.ok(blocks[3].kind == "h2" and blocks[3].anchor == "s1" and blocks[5].anchor == "s2", "h2 carries its anchor")
+    T.eq(#blocks[4].rows, 2, "a table has two rows")
+    T.ok(blocks[4].rows[1][1].th and A.plainText(blocks[4].rows[1][1].runs) == "Born" and A.plainText(blocks[4].rows[2][2].runs) == "Rector of a polytechnic", "table cells")
+    T.eq(blocks[7].kind, "li", "list items are blocks")
+    T.eq(A.plainText(blocks[10].runs), "More \195\169A.", "numeric character references")
+    T.eq(#A.parse(""), 0, "an empty article has no blocks")
+    T.eq(#A.parse("<html><body></body></html>"), 0, "an empty body has no blocks")
+
+    -- Layout with fake metrics.
+    local layout = A.layout(blocks, fakeOpts())
+    layout:buildAll()
+    T.ok(layout.complete and #layout.pages >= 1, "layout completes")
+    for n, page in ipairs(layout.pages) do
+        for _i, it in ipairs(page.items) do
+            if it.t == "text" then
+                T.ok(it.x + it.w <= 400 + 1, "text stays inside the width (page " .. n .. ": " .. it.text .. ")")
+                T.ok(it.y >= 0 and it.y + 20 <= 300 + 10, "text stays inside the height (page " .. n .. ")")
+            end
+        end
+    end
+    T.ok(layout.anchors.s1 == 1 and layout.anchors.s2 ~= nil, "anchors are placed")
+    local links = layout:links(1)
+    T.ok(#links >= 1 and links[1].href == "Other Title" and links[1].w > 0, "link boxes come from the page")
+end
+
+do
+    -- Pagination: a long article makes many pages; none overflows; headings are not stranded at the bottom.
+    local parts = { "<html><body>" }
+    for i = 1, 12 do
+        parts[#parts + 1] = string.format('<h2 id="s%d">Section %d</h2>', i, i)
+        for j = 1, 5 do
+            parts[#parts + 1] = "<p>" .. string.rep("lorem ipsum dolor sit amet ", 12) .. "</p>"
+        end
+    end
+    parts[#parts + 1] = "</body></html>"
+    local blocks = A.parse(table.concat(parts))
+    local layout = A.layout(blocks, fakeOpts())
+    T.eq(#layout.pages, 0, "nothing is laid out before it is asked for")
+    T.ok(layout:buildTo(3), "buildTo(3) reaches page 3")
+    T.ok(#layout.pages >= 3 and not layout.complete, "the layout is lazy: the article is not finished")
+    local p = layout:buildAnchor("s6")
+    T.ok(p ~= nil and p > 3, "buildAnchor places a later heading on a later page")
+    T.ok(not layout.complete, "and still not everything")
+    layout:buildAll()
+    T.ok(layout.complete, "buildAll finishes")
+    local many = #layout.pages
+    T.ok(many > 12, "a long article has many pages (" .. many .. ")")
+    for n, page in ipairs(layout.pages) do
+        local maxy = 0
+        for _i, it in ipairs(page.items) do maxy = math.max(maxy, it.y + (it.t == "text" and 20 or 0)) end
+        T.ok(maxy <= 300, "page " .. n .. " fits its height")
+    end
+    -- A heading is never the last thing on a page.
+    for n, page in ipairs(layout.pages) do
+        local last
+        for _i, it in ipairs(page.items) do if it.t == "text" and (not last or it.y >= last.y) then last = it end end
+        if last then T.ok(not last.text:find("^Section %d+$"), "page " .. n .. " does not end on a heading") end
+    end
+    for i = 1, 12 do T.ok(layout.anchors["s" .. i] ~= nil, "anchor s" .. i .. " is placed") end
+
+    -- Fresh pages: with fresh anchors every heading in the set starts a page.
+    local fresh = {}
+    for i = 1, 12 do fresh["s" .. i] = true end
+    local l2 = A.layout(blocks, fakeOpts{ fresh_anchors = fresh })
+    l2:buildAll()
+    local pages_seen = {}
+    local distinct = true
+    for i = 1, 12 do
+        local pg = l2.anchors["s" .. i]
+        if pages_seen[pg] then distinct = false end
+        pages_seen[pg] = true
+        local first = l2.pages[pg].items[1]
+        T.ok(first and first.text:find("^Section %d+$"), "fresh page " .. pg .. " starts with its heading")
+    end
+    T.ok(distinct, "every fresh heading is on its own page")
+end
+
+do
+    -- Long words break between characters; links in tables work; a table row never splits.
+    local xhtml = "<html><body><p>" .. string.rep("w", 120) .. " end</p></body></html>"
+    local layout = A.layout(A.parse(xhtml), fakeOpts())
+    layout:buildAll()
+    local widest = 0
+    for _i, it in ipairs(layout.pages[1].items) do widest = math.max(widest, it.x + it.w) end
+    T.ok(widest <= 400, "an overlong word is broken to fit")
+    local rows = {}
+    for i = 1, 40 do rows[#rows + 1] = "<tr><th>Key " .. i .. "</th><td>value " .. i .. "</td></tr>" end
+    local tl = A.layout(A.parse("<html><body><table>" .. table.concat(rows) .. "</table></body></html>"), fakeOpts())
+    tl:buildAll()
+    T.ok(#tl.pages > 1, "a long table runs over several pages")
+    for n, page in ipairs(tl.pages) do
+        for _i, it in ipairs(page.items) do
+            if it.t == "text" then T.ok(it.y + 20 <= 300, "table text fits page " .. n) end
+        end
+    end
+end
+
+T.done()

@@ -63,6 +63,12 @@ CPU: 4x Cortex-A55 1.8 GHz, 1 GB RAM, LuaJIT on 32-bit ARM.
 
 ## Rules that bite
 
+- **Run UI tests with your own `KO_HOME_DIR`** (`mktemp -d`), and delete only that folder afterwards. Never
+  `rm -rf $CROSSPLAY_CACHE/home.*`: parallel runs share that cache, and a wildcard delete breaks every other
+  run in flight ("no shelf item X", missing saves).
+- `Draw.para` always paints a white box behind the text; for text on a dark fill, draw lines with `Draw.text`.
+- Tests may read optional data (the crosspoint-reader checkout, downloaded archives) but must skip, not
+  fail, when it is absent: CI has neither.
 - **Never name a loop variable `_`** in a file that uses `local _ = require("gettext")`: it shadows the
   translation function (`attempt to call local '_' (a number value)`). Use `_i` or a real name.
 - User-facing text: plain English, short, and **no em dashes** (use commas, colons or parentheses).

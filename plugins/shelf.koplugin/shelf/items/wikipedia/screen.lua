@@ -1,0 +1,1115 @@
+--[[--
+Wikipedia screen. Port of CrossPlay's WikipediaActivity and screens, minus the USB hand-over: the pack is on the
+device (<storage root>/wikipedia), read like a book. Views:
+
+  chooser   several packs (languages) on the device: pick one
+  search    the home: a search field (the on-screen keyboard opens on tap), matches under it, CONTINUE, RANDOM,
+            RECENT, and the door to the install screen
+  article   the page the reader is on; links are underlined and open on tap; Back walks the history
+  contents  the article's headings, jump to one
+  install   get a pack: languages and sizes from packs.ma-r-s.com, copy with resume and checksums, over Wi-Fi
+  notice    one sentence and a way out
+
+Back (title bar X, Back key) steps up one view, like the CrossPlay Back button.
+]]
+
+local Article = require("shelf/items/wikipedia/article")
+local Draw = require("shelf/lib/draw")
+local GameScreen = require("shelf/lib/screen")
+local Installer = require("shelf/items/wikipedia/installer")
+local Pack = require("shelf/items/wikipedia/pack")
+local Store = require("shelf/lib/store")
+local UIManager = require("ui/uimanager")
+local _ = require("gettext")
+
+local HISTORY_DEPTH = 8
+local FRESH_PAGE_BYTES = 24 * 1024
+local MAX_RESULTS = 8
+
+local Wikipedia = GameScreen:extend{
+    item_id = "wikipedia",
+    title = _("Wikipedia"),
+    -- Test hooks: the folder the packs live in, and the pack host / slice size for the installer.
+    root_dir = nil,
+    pack_host = nil,
+    chunk = nil,
+    rules = _([[Wikipedia on the device: the articles are on its storage, so it works with no network.
+
+Search: tap the field and type. Matches appear as you finish typing; tap one to read it. RANDOM opens a random article from the essentials. CONTINUE opens the article you were reading, on the page you left. RECENT lists the last ten.
+
+Reading: tap the right two thirds of the page (or press the page button, or tap >) to turn forward, the left third (or <) to go back. Underlined words are links: tap one to open that article. Back returns to the article you came from, up to eight steps, then to the search. CONTENTS lists the article's sections.
+
+An article that is not on the device yet says so: a pack arrives in parts, and the essentials come first.
+
+Get Wikipedia (menu, or the empty screen): pick a language and the essentials (the most-read articles, a few hundred megabytes) or everything (many gigabytes). The device downloads over Wi-Fi, checks every part against the published checksum and keeps what it has if you stop; start again to continue. It needs Wi-Fi and enough free space; the articles stay on the device.
+
+A second language is another pack. With more than one pack, the app opens on the list of languages.]]),
+}
+
+-- Folders -----------------------------------------------------------------------
+
+local function defaultRoot()
+    local home
+    local ok, Device = pcall(require, "device")
+    if ok and Device.home_dir then home = Device.home_dir end
+    if not home and G_reader_settings then home = G_reader_settings:readSetting("home_dir") end
+    if not home then home = require("datastorage"):getDataDir() end
+    return home .. "/wikipedia"
+end
+
+-- Setup and state -------------------------------------------------------------------
+
+function Wikipedia:setup()
+    self.settings = Store.load(self.item_id) or {}
+    self.text_px = self.settings.text_px or 40
+    self.root = self.root_dir or defaultRoot()
+    self.history = {}
+    self.query = ""
+    self.results = {}
+    self.view = "search"
+    self:openStart()
+end
+
+function Wikipedia:save()
+    self:saveState()
+    Store.save(self.item_id, { text_px = self.text_px })
+end
+
+function Wikipedia:saveState()
+    if self.pack and self.state then
+        if self.view == "article" and self.article then
+            self.state.current_page = (self.page or 1) - 1
+        end
+        self.pack:saveState(self.state)
+    end
+end
+
+--- Chooses where to start: no pack is the install screen, one opens, several is the chooser.
+function Wikipedia:openStart()
+    self:closePack()
+    self.packs = Pack.discover(self.root)
+    if #self.packs == 0 then
+        self.view = "install"
+        self:installInit(nil)
+        self:later(0.2, function() self:installLoadLanguages() end)
+    elseif #self.packs == 1 then
+        if not self:openPack(1) then
+            self.view = "install"
+            self:installInit(self.packs[1].pack)
+            self:later(0.2, function() self:installLoadLanguages() end)
+        end
+    else
+        self.view = "chooser"
+    end
+    self:updateTitle()
+end
+
+function Wikipedia:closePack()
+    if self.pack then
+        self:saveState()
+        self.pack:close()
+    end
+    self.pack, self.state, self.article, self.layout = nil, nil, nil, nil
+    self.history, self.query, self.results = {}, "", {}
+end
+
+function Wikipedia:openPack(index)
+    local summary = self.packs[index]
+    if not summary then return false end
+    self:closePack()
+    local pack, err = Pack.open(self.root, summary.dir)
+    if not pack then
+        require("logger").warn("wikipedia: pack", summary.dir, "did not open:", err)
+        return false
+    end
+    local ok, why = pack:warm()
+    if not ok then
+        require("logger").warn("wikipedia: pack", summary.dir, "did not warm:", why)
+        pack:close()
+        return false
+    end
+    self.pack = pack
+    self.pack_index = index
+    self.summary = summary
+    self.state = pack:loadState()
+    local m = pack.manifest
+    self.footer_text = string.format(_("%s articles, %s"), Pack.withCommas(m.articles), Pack.snapshotMonth(m.snapshot))
+    self.parts_line = nil
+    if pack.shards_present < pack:shardsTotal() then
+        self.parts_line = string.format(_("%d of %d parts on the device"), pack.shards_present, pack:shardsTotal())
+    end
+    self.facts_heading = Pack.factsHeading(m)
+    self.band_title = #self.packs > 1 and (_("Wikipedia") .. " " .. m.pack:upper()) or _("Wikipedia")
+    self.view = "search"
+    self:updateTitle()
+    return true
+end
+
+function Wikipedia:updateTitle()
+    local view = self.view
+    if view == "article" and self.article then
+        self.title = self.article.title
+        self.status = ""
+    elseif view == "search" then
+        self.title = self.band_title or _("Wikipedia")
+        self.status = self.footer_text or ""
+    elseif view == "chooser" then
+        self.title = _("Wikipedia")
+        self.status = _("Choose a language")
+    elseif view == "contents" then
+        self.title = self.article and self.article.title or _("Contents")
+        self.status = _("Contents")
+    elseif view == "install" then
+        self.title = _("Get Wikipedia")
+        self.status = self.inst_status or ""
+    else
+        self.title = _("Wikipedia")
+        self.status = ""
+    end
+end
+
+function Wikipedia:go(view)
+    self.view = view
+    self:updateTitle()
+    if self.title_bar then
+        self:rebuild()
+        self:refresh()
+    end
+end
+
+--- Steps up one view (the CrossPlay Back button).
+function Wikipedia:close()
+    local view = self.view
+    if view == "article" then
+        self:popHistory()
+    elseif view == "contents" or view == "notice" then
+        if self.article and self.layout then self:go("article") else self:go(self.pack and "search" or "chooser") end
+    elseif view == "install" then
+        self:installBack()
+    elseif view == "search" then
+        if self.keyboard_open then return end
+        if #(self.packs or {}) > 1 then
+            self:closePack()
+            self:go("chooser")
+        else
+            GameScreen.close(self)
+        end
+    else
+        GameScreen.close(self)
+    end
+end
+
+function Wikipedia:showNotice(headline, body, opts)
+    self.notice = { headline = headline, body = body, back = opts and opts.back }
+    self:go("notice")
+end
+
+function Wikipedia:noticeAbout(headline, fmt, title)
+    self:showNotice(headline, string.format(fmt, title))
+end
+
+-- Search ------------------------------------------------------------------------------
+
+function Wikipedia:refreshResults()
+    self.results = {}
+    if self.query == "" or not self.pack then return end
+    self.results = self.pack:prefix(self.query, MAX_RESULTS + 1)
+end
+
+function Wikipedia:editQuery()
+    self:input(_("Search Wikipedia"), self.query, function(text)
+        self.query = (text or ""):gsub("^%s+", ""):gsub("%s+$", "")
+        if #self.query > 120 then self.query = self.query:sub(1, 120) end
+        self:refreshResults()
+        self:refreshBody()
+    end, _("Search Wikipedia"))
+end
+
+function Wikipedia:openTitle(title)
+    local entry = self.pack:find(title)
+    if not entry then
+        self:noticeAbout(_("Not found"), _("There is no article called \"%s\" on this device."), title)
+        return false
+    end
+    if not self.pack:onCard(entry.locator) then
+        self:noticeAbout(_("Not yet"), _("\"%s\" is not on the device yet."), title)
+        return false
+    end
+    return self:openLocator(entry.locator, 0, nil, entry.title)
+end
+
+function Wikipedia:openResult(i)
+    local entry = self.results[i]
+    if not entry then return end
+    if not self.pack:onCard(entry.locator) then
+        self:noticeAbout(_("Not yet"), _("\"%s\" is not on the device yet."), entry.title)
+    else
+        self.history = {}
+        self:openLocator(entry.locator, 0, nil, entry.title)
+    end
+end
+
+function Wikipedia:openRandom()
+    local entry = self.pack:random()
+    if not entry then
+        self:showNotice(_("Nothing yet"), _("Not on the device yet"))
+        return
+    end
+    self.history = {}
+    self:openLocator(entry.locator, 0, nil, entry.title)
+end
+
+-- Articles ----------------------------------------------------------------------------
+
+--- Reads an article and shows it. `page` is 0-based (as state.json keeps it); `anchor` jumps to a heading.
+function Wikipedia:openLocator(locator, page, anchor, title)
+    local art, err = self.pack:readArticle(locator)
+    if not art then
+        require("logger").warn("wikipedia: article", locator, err)
+        if err == "not on the card" then
+            self:noticeAbout(_("Not yet"), _("\"%s\" is not on the device yet."), title or "")
+        else
+            self:showNotice(_("Sorry"), _("Could not open this article"))
+        end
+        return false
+    end
+    self.article = art
+    self.locator = locator
+    self.blocks = Article.parse(art.xhtml)
+    self.layout = nil
+    self.target_page = (page or 0) + 1
+    self.pending_anchor = anchor
+    self.page = self.target_page
+    self.status_text = ""
+    self.state:touch({ title = art.title, locator = locator })
+    self.state.current = { title = art.title, locator = locator }
+    self.state.current_page = page or 0
+    self.pack:saveState(self.state)
+    self:go("article")
+    return true
+end
+
+function Wikipedia:pushHistory()
+    if not self.article then return end
+    if #self.history >= HISTORY_DEPTH then table.remove(self.history, 1) end
+    self.history[#self.history + 1] = { locator = self.locator, page = (self.page or 1) - 1, title = self.article.title }
+end
+
+function Wikipedia:popHistory()
+    if #self.history == 0 then
+        self.pack:saveState(self.state)
+        self.article, self.layout = nil, nil
+        self:go("search")
+        return
+    end
+    local back = table.remove(self.history)
+    self:saveState()
+    self:openLocator(back.locator, back.page, nil, back.title)
+end
+
+function Wikipedia:followLink(href)
+    local entry = self.pack:find(href)
+    if not entry then
+        self:noticeAbout(_("Not found"), _("There is no article called \"%s\" on this device."), href)
+        return
+    end
+    if not self.pack:onCard(entry.locator) then
+        self:noticeAbout(_("Not yet"), _("\"%s\" is not on the device yet."), href)
+        return
+    end
+    self:pushHistory()
+    if not self:openLocator(entry.locator, 0, nil, entry.title) then
+        table.remove(self.history)
+    end
+end
+
+-- Fonts and layout ---------------------------------------------------------------------
+
+local FACE_FILES = {
+    r = "NotoSerif-Regular.ttf", b = "NotoSerif-Bold.ttf", i = "NotoSerif-Italic.ttf", bi = "NotoSerif-BoldItalic.ttf",
+    h1 = "NotoSans-Bold.ttf", h2 = "NotoSans-Bold.ttf", h3 = "NotoSans-Bold.ttf", h4 = "NotoSans-BoldItalic.ttf",
+}
+
+function Wikipedia:faces()
+    if self._faces and self._faces_px == self.text_px then return self._faces end
+    local Font = require("ui/font")
+    local body = Draw.px2size(self.text_px)
+    local scale = { r = 1, b = 1, i = 1, bi = 1, h1 = 1.3, h2 = 1.2, h3 = 1.1, h4 = 1.0 }
+    local faces = {}
+    for style, file in pairs(FACE_FILES) do faces[style] = Font:getFace(file, math.max(6, math.floor(body * scale[style] + 0.5))) end
+    self._faces, self._faces_px = faces, self.text_px
+    return faces
+end
+
+function Wikipedia:metrics()
+    local faces = self:faces()
+    local RenderText = require("ui/rendertext")
+    local function lineHeight(face)
+        local h = face.ftsize:getHeightAndAscender()
+        return math.ceil(h * 1.12)
+    end
+    return {
+        measure = function(text, style) return RenderText:sizeUtf8Text(0, 100000, faces[style] or faces.r, text, true, false).x end,
+        line_h = { body = lineHeight(faces.r), h1 = lineHeight(faces.h1) + 6, h2 = lineHeight(faces.h2) + 8,
+            h3 = lineHeight(faces.h3) + 4, h4 = lineHeight(faces.h4) + 2 },
+    }
+end
+
+function Wikipedia:pageGeometry(w, h)
+    local side = Draw.S(16)
+    local top = Draw.S(8)
+    return side, top, w - 2 * side, h - top - Draw.S(30)
+end
+
+--- Builds (or keeps) the layout for this body size and the target page / anchor.
+function Wikipedia:ensureLayout(w, h)
+    if not self.article then return end
+    local _side, _top, pw, ph = self:pageGeometry(w, h)
+    local key = pw .. "x" .. ph .. ":" .. self.text_px .. ":" .. tostring(self.locator)
+    if not self.layout or self.layout_key ~= key then
+        local m = self:metrics()
+        local fresh
+        if #self.article.xhtml > FRESH_PAGE_BYTES then
+            fresh = {}
+            for k, name in ipairs(self.article.headings) do
+                if name ~= self.facts_heading then fresh["s" .. k] = true end
+            end
+        end
+        -- The title bar shows the title; the page keeps its own h1 only when the bar would cut it.
+        local title_w = m.measure(self.article.title, "h1")
+        self.layout = Article.layout(self.blocks, {
+            width = pw, height = ph, measure = m.measure, line_h = m.line_h, gap = Draw.S(7),
+            li_indent = Draw.S(16), cell_pad = Draw.S(5), fresh_anchors = fresh,
+            skip_h1 = title_w <= pw * 0.8,
+        })
+        self.layout_key = key
+        self.m_cache = m
+    end
+    local layout = self.layout
+    if self.pending_anchor then
+        local p = layout:buildAnchor(self.pending_anchor)
+        if p then self.target_page = p end
+        self.pending_anchor = nil
+    end
+    layout:buildTo(self.target_page)
+    if self.target_page > #layout.pages then self.target_page = #layout.pages end
+    if self.target_page < 1 then self.target_page = 1 end
+    self.page = self.target_page
+    if self.state then self.state.current_page = self.page - 1 end
+end
+
+function Wikipedia:headingForPage(page)
+    local best
+    for k = 1, #(self.article and self.article.headings or {}) do
+        local p = self.layout and self.layout.anchors["s" .. k]
+        if p and p <= page then best = k end
+    end
+    return best
+end
+
+function Wikipedia:updateFooter()
+    if not self.layout then return end
+    local total = self.layout.complete and #self.layout.pages or nil
+    self.page_text = total and string.format(_("%d of %d"), self.page, total) or string.format(_("page %d"), self.page)
+    local k = self:headingForPage(self.page)
+    self.section_text = k and self.article.headings[k] or nil
+    self.status_text = self.page_text
+end
+
+function Wikipedia:turnPage(delta)
+    if self.view ~= "article" or not self.layout then return false end
+    local nxt = self.page + delta
+    if nxt < 1 then return false end
+    if delta > 0 and not self.layout:buildTo(nxt) then return false end
+    self.target_page = nxt
+    self.page = nxt
+    self.state.current_page = nxt - 1
+    return true
+end
+
+-- Painting --------------------------------------------------------------------------------
+
+local function inside(r, lx, ly) return lx >= r.x and lx < r.x + r.w and ly >= r.y and ly < r.y + r.h end
+
+local function centered(bb, text, cx, y, w, opts)
+    return Draw.para(bb, text, cx - w / 2, y, w, { size = opts.size, bold = opts.bold, face = opts.face, align = "center", color = opts.color })
+end
+
+local function row(bb, x, y, w, h, text, opts)
+    opts = opts or {}
+    local pad = Draw.S(14)
+    local right_w = 0
+    if opts.right then
+        right_w = Draw.text(bb, opts.right, x + w - pad, opts.sub and (y + Draw.S(10)) or (y + h / 2),
+            { size = Draw.px2size(34), align = "right", valign = (not opts.sub) and "middle" or nil, color = Draw.DARK })
+    end
+    Draw.text(bb, text, x + pad, y + (opts.sub and Draw.S(4) or h / 2), {
+        size = Draw.px2size(opts.size or 44), bold = opts.bold, maxw = w - 2 * pad - right_w - Draw.S(10),
+        valign = (not opts.sub) and "middle" or nil, face = opts.face,
+    })
+    if opts.sub then
+        Draw.text(bb, opts.sub, x + pad, y + h - Draw.S(6), { size = Draw.px2size(32), maxw = w - 2 * pad, valign = "bottom", color = Draw.DARK })
+    end
+    Draw.rect(bb, x + pad, y + h - 1, w - 2 * pad, 1, Draw.GRAY)
+end
+
+function Wikipedia:paintBody(bb, x, y, w, h)
+    local view = self.view
+    if view == "search" then
+        self:paintSearch(bb, x, y, w, h)
+    elseif view == "chooser" then
+        self:paintChooser(bb, x, y, w, h)
+    elseif view == "article" then
+        self:paintArticle(bb, x, y, w, h)
+    elseif view == "contents" then
+        self:paintContents(bb, x, y, w, h)
+    elseif view == "install" then
+        self:paintInstall(bb, x, y, w, h)
+    elseif view == "notice" then
+        local n = self.notice or { headline = "", body = "" }
+        local cy = y + h * 0.25
+        local hh = centered(bb, string.upper(n.headline), x + w / 2, cy, w - Draw.S(40), { size = Draw.px2size(64), bold = true })
+        centered(bb, n.body, x + w / 2, cy + hh + Draw.S(24), w - Draw.S(60), { size = Draw.px2size(46), face = "serif" })
+    end
+end
+
+-- Search view geometry: a list of rects with what a tap on each does.
+function Wikipedia:searchRows(w, h)
+    local rows = {}
+    local pad = Draw.S(14)
+    local row_h = Draw.S(56)
+    local y = Draw.S(10)
+    rows[#rows + 1] = { kind = "field", x = pad, y = y, w = w - 2 * pad, h = Draw.S(58) }
+    y = y + Draw.S(58) + Draw.S(10)
+    local bottom = h - Draw.S(8)
+    if self.query ~= "" then
+        local n = math.min(#self.results, MAX_RESULTS)
+        for i = 1, n do
+            rows[#rows + 1] = { kind = "result", i = i, x = 0, y = y, w = w, h = row_h }
+            y = y + row_h
+        end
+        if n == 0 then rows[#rows + 1] = { kind = "nomatch", x = 0, y = y + Draw.S(10), w = w, h = row_h } end
+        if #self.results > MAX_RESULTS then rows[#rows + 1] = { kind = "more", x = 0, y = y + Draw.S(6), w = w, h = Draw.S(40) } end
+        return rows
+    end
+    local cont = self.state and self.state.current.title ~= "" and self.state.current
+    local card_h = Draw.S(76)
+    rows[#rows + 1] = { kind = "continue", x = pad, y = y, w = w - 2 * pad, h = card_h, enabled = cont and true or false }
+    y = y + card_h + Draw.S(10)
+    rows[#rows + 1] = { kind = "random", x = pad, y = y, w = w - 2 * pad, h = Draw.S(56) }
+    y = y + Draw.S(56) + Draw.S(10)
+    -- The doors at the bottom: parts line and the way to a newer pack.
+    local door_h = Draw.S(52)
+    local doors_y = bottom - door_h
+    rows[#rows + 1] = { kind = "install", x = pad, y = doors_y, w = w - 2 * pad, h = door_h }
+    if self.parts_line then
+        doors_y = doors_y - door_h - Draw.S(6)
+        rows[#rows + 1] = { kind = "parts", x = pad, y = doors_y, w = w - 2 * pad, h = door_h }
+    end
+    -- RECENT: as many rows as fit above the doors, skipping the article CONTINUE names.
+    local recent = {}
+    for _i, r in ipairs(self.state and self.state.recent or {}) do
+        if not (cont and r.locator == cont.locator) then recent[#recent + 1] = r end
+    end
+    if #recent > 0 then
+        rows[#rows + 1] = { kind = "caption", text = _("RECENT"), x = pad, y = y, w = w - 2 * pad, h = Draw.S(36) }
+        y = y + Draw.S(38)
+        for i, r in ipairs(recent) do
+            if y + row_h > doors_y - Draw.S(6) then break end
+            rows[#rows + 1] = { kind = "recent", entry = r, x = 0, y = y, w = w, h = row_h }
+            y = y + row_h
+        end
+    end
+    return rows
+end
+
+function Wikipedia:paintSearch(bb, x, y, w, h)
+    local pad = Draw.S(14)
+    for _i, r in ipairs(self:searchRows(w, h)) do
+        local rx, ry = x + r.x, y + r.y
+        if r.kind == "field" then
+            Draw.box(bb, rx, ry, r.w, r.h, { fill = Draw.WHITE, border = Draw.S(2), r = Draw.S(8) })
+            local text = self.query ~= "" and self.query or _("Search Wikipedia")
+            Draw.text(bb, text, rx + Draw.S(14), ry + r.h / 2, { size = Draw.px2size(42), valign = "middle", maxw = r.w - Draw.S(90),
+                color = self.query ~= "" and Draw.BLACK or Draw.DARK })
+            if self.query ~= "" then
+                Draw.text(bb, "X", rx + r.w - Draw.S(30), ry + r.h / 2, { size = Draw.px2size(42), bold = true, align = "center", valign = "middle" })
+            end
+        elseif r.kind == "result" then
+            local e = self.results[r.i]
+            row(bb, rx, ry, r.w, r.h, e.title, { bold = not e.redirect })
+        elseif r.kind == "nomatch" then
+            Draw.text(bb, _("No article with that name"), x + w / 2, ry, { size = Draw.px2size(44), align = "center", color = Draw.DARK })
+        elseif r.kind == "more" then
+            Draw.text(bb, _("KEEP TYPING FOR MORE"), x + w / 2, ry, { size = Draw.px2size(32), align = "center", color = Draw.DARK })
+        elseif r.kind == "continue" then
+            local active = r.enabled
+            Draw.box(bb, rx, ry, r.w, r.h, { fill = active and Draw.BLACK or Draw.WHITE, border = Draw.S(2), r = Draw.S(8) })
+            local ink = active and Draw.WHITE or Draw.DARK
+            Draw.text(bb, _("CONTINUE"), rx + Draw.S(16), ry + Draw.S(8), { size = Draw.px2size(30), bold = true, color = ink })
+            local title = active and self.state.current.title or _("Open any article and it waits here.")
+            Draw.text(bb, title, rx + Draw.S(16), ry + r.h - Draw.S(8), { size = Draw.px2size(42), valign = "bottom", color = ink, maxw = r.w - Draw.S(140), face = "serif" })
+            if active then
+                Draw.text(bb, string.format(_("PAGE %d"), (self.state.current_page or 0) + 1), rx + r.w - Draw.S(16), ry + Draw.S(8),
+                    { size = Draw.px2size(30), align = "right", color = ink, bold = true })
+            end
+        elseif r.kind == "random" then
+            Draw.box(bb, rx, ry, r.w, r.h, { fill = Draw.WHITE, border = Draw.S(2), r = Draw.S(8) })
+            Draw.text(bb, _("RANDOM ARTICLE"), rx + r.w / 2, ry + r.h / 2, { size = Draw.px2size(40), bold = true, align = "center", valign = "middle" })
+        elseif r.kind == "caption" then
+            Draw.text(bb, r.text, rx + Draw.S(2), ry + r.h - Draw.S(4), { size = Draw.px2size(30), bold = true, valign = "bottom", color = Draw.DARK })
+        elseif r.kind == "recent" then
+            row(bb, rx, ry, r.w, r.h, r.entry.title, { face = "serif" })
+        elseif r.kind == "parts" then
+            Draw.text(bb, string.upper(self.parts_line) .. "  >", rx + r.w / 2, ry + r.h / 2, { size = Draw.px2size(34), align = "center", valign = "middle" })
+        elseif r.kind == "install" then
+            Draw.text(bb, self.parts_line and _("GET THE REST OR A NEWER PACK  >") or _("GET A NEWER PACK OR ANOTHER LANGUAGE  >"),
+                rx + r.w / 2, ry + r.h / 2, { size = Draw.px2size(32), align = "center", valign = "middle", color = Draw.DARK, maxw = r.w })
+        end
+    end
+end
+
+function Wikipedia:paintChooser(bb, x, y, w, h)
+    local row_h = Draw.S(84)
+    for i, p in ipairs(self.packs) do
+        local ry = y + (i - 1) * row_h
+        local sub = string.format(_("%s articles, %s"), Pack.withCommas(p.articles), Pack.snapshotMonth(p.snapshot))
+        if p.shards_present < p.shards_total then sub = sub .. string.format(_(", %d of %d parts"), p.shards_present, p.shards_total) end
+        Draw.text(bb, p.name, x + Draw.S(16), ry + Draw.S(8), { size = Draw.px2size(52), bold = true })
+        Draw.text(bb, p.pack:upper(), x + w - Draw.S(16), ry + Draw.S(12), { size = Draw.px2size(36), bold = true, align = "right", color = Draw.DARK })
+        Draw.text(bb, sub, x + Draw.S(16), ry + row_h - Draw.S(6), { size = Draw.px2size(32), valign = "bottom", color = Draw.DARK })
+        Draw.rect(bb, x + Draw.S(14), ry + row_h - 1, w - 2 * Draw.S(14), 1, Draw.GRAY)
+    end
+    local ry = y + #self.packs * row_h + Draw.S(20)
+    Draw.box(bb, x + Draw.S(14), ry, w - 2 * Draw.S(14), Draw.S(56), { fill = Draw.WHITE, border = Draw.S(2), r = Draw.S(8) })
+    Draw.text(bb, _("ADD A LANGUAGE"), x + w / 2, ry + Draw.S(28), { size = Draw.px2size(40), bold = true, align = "center", valign = "middle" })
+end
+
+function Wikipedia:paintArticle(bb, x, y, w, h)
+    self:ensureLayout(w, h)
+    local layout = self.layout
+    if not layout then return end
+    local side, top = self:pageGeometry(w, h)
+    local faces = self:faces()
+    local RenderText = require("ui/rendertext")
+    local page = layout.pages[self.page]
+    if page then
+        local line_h = self.m_cache.line_h
+        for _i, it in ipairs(page.items) do
+            if it.t == "text" then
+                local face = faces[it.style] or faces.r
+                local _hh, asc = face.ftsize:getHeightAndAscender()
+                local lh = line_h[(it.style:match("^h%d$") and it.style) or "body"]
+                local px, py = x + side + it.x, y + top + it.y
+                RenderText:renderUtf8Text(bb, px, py + math.floor((lh - _hh) / 2) + math.floor(asc + 0.5), face, it.text, true, false, Draw.BLACK)
+                if it.href and it.href ~= "" then
+                    Draw.rect(bb, px, py + lh - Draw.S(3), it.w, Draw.S(2), Draw.BLACK)
+                end
+            elseif it.t == "rule" then
+                Draw.rect(bb, x + side + it.x, y + top + it.y, it.w, it.h, Draw.GRAY)
+            end
+        end
+    end
+    -- A thin progress rule along the bottom, with the page and section above it.
+    local total = layout.complete and #layout.pages or math.max(self.page, #layout.pages)
+    self:updateFooter()
+    local fy = y + h - Draw.S(28)
+    Draw.text(bb, self.page_text, x + side, fy + Draw.S(12), { size = Draw.px2size(28), valign = "middle", color = Draw.DARK })
+    if self.section_text then
+        Draw.text(bb, self.section_text, x + w - side, fy + Draw.S(12), { size = Draw.px2size(28), align = "right", valign = "middle",
+            color = Draw.DARK, maxw = w * 0.6 })
+    end
+    Draw.rect(bb, x, y + h - Draw.S(3), w, Draw.S(3), Draw.LIGHT)
+    Draw.rect(bb, x, y + h - Draw.S(3), math.floor(w * self.page / math.max(1, total)), Draw.S(3), Draw.BLACK)
+end
+
+-- Contents -------------------------------------------------------------------------------
+
+function Wikipedia:contentsGeometry(w, h)
+    local row_h = Draw.S(60)
+    local rows = math.max(1, math.floor((h - Draw.S(8)) / row_h) - 1)   -- one row left for MORE
+    return row_h, rows
+end
+
+function Wikipedia:paintContents(bb, x, y, w, h)
+    local row_h, rows = self:contentsGeometry(w, h)
+    local count = #self.article.headings + 1
+    local current = (self:headingForPage(self.page) or 0) + 1
+    local first = self.contents_first or 0
+    for i = 0, rows - 1 do
+        local idx = first + i
+        if idx >= count then break end
+        local ry = y + i * row_h
+        local name = idx == 0 and _("Top") or self.article.headings[idx]
+        local page = idx == 0 and 1 or self.layout.anchors["s" .. idx]
+        if idx == current - 1 then Draw.box(bb, x + Draw.S(10), ry + 2, w - Draw.S(20), row_h - 4, { fill = Draw.LIGHT, r = Draw.S(6) }) end
+        row(bb, x, ry, w, row_h, name, { bold = idx == current - 1, right = page and tostring(page) or "" })
+    end
+    if count > rows then
+        local shown = math.min(rows, count - first)
+        Draw.text(bb, (first + shown < count) and _("MORE >") or _("< FIRST"), x + w / 2, y + rows * row_h + row_h / 2,
+            { size = Draw.px2size(36), bold = true, align = "center", valign = "middle" })
+    end
+end
+
+function Wikipedia:openContents()
+    if not self.article or #self.article.headings == 0 then return end
+    -- Let the layout reach every heading, so each row can say its page.
+    if self.layout then self.layout:buildAll() end
+    local _row_h, rows = self:contentsGeometry(self:bodySize())
+    local current = (self:headingForPage(self.page) or 0)
+    self.contents_first = math.floor(current / rows) * rows
+    self:go("contents")
+end
+
+-- Install --------------------------------------------------------------------------------------
+
+function Wikipedia:installInit(failed_pack)
+    self.inst = { stage = "langs", langs = nil, failed = failed_pack }
+    self.inst_status = ""
+    self.step_timer = nil
+end
+
+function Wikipedia:installer()
+    return Installer.new{ root = self.root, host = self.pack_host, chunk = self.chunk }
+end
+
+function Wikipedia:installBack()
+    local inst = self.inst or {}
+    if inst.stage == "copy" then
+        if inst.job and inst.job.status == "working" then inst.job:stop() end
+        return
+    end
+    if inst.stage == "detail" then
+        inst.stage = "langs"
+        self:go("install")
+        return
+    end
+    -- Leave the install screen: back to the packs on the device (re-read, a pack may have just arrived).
+    if inst.timer then self:cancel(inst.timer) inst.timer = nil end
+    local had_pack = self.packs and #self.packs > 0
+    self:openStart()
+    if self.view == "install" then
+        -- Still no pack: leave the app.
+        GameScreen.close(self)
+    else
+        self:go(self.view)
+    end
+end
+
+function Wikipedia:enterInstall(want)
+    if self.pack then self:saveState() end
+    self.packs = Pack.discover(self.root)
+    self.inst = { stage = "langs", langs = nil, want = want }
+    self:go("install")
+    self:installLoadLanguages()
+end
+
+--- Fetches the language list (after the device is online), then shows it.
+function Wikipedia:installLoadLanguages()
+    local inst = self.inst
+    inst.stage = "loading"
+    inst.message = _("Looking up the packs\u{2026}")
+    self:go("install")
+    UIManager:forceRePaint()
+    local NetworkMgr = require("ui/network/manager")
+    NetworkMgr:runWhenOnline(function()
+        inst.timer = self:later(0.05, function()
+            inst.timer = nil
+            local langs, reachable = self:installer():languages()
+            inst.langs, inst.reachable = langs, reachable
+            -- Mark what is on the device already.
+            inst.have = {}
+            for _i, p in ipairs(Pack.discover(self.root)) do inst.have[p.dir] = p end
+            inst.stage = "langs"
+            inst.message = reachable and "" or _("Could not reach the pack server. Check Wi-Fi and try again.")
+            self:go("install")
+        end)
+    end)
+end
+
+function Wikipedia:installPickLanguage(lang)
+    local inst = self.inst
+    inst.lang = lang
+    inst.stage = "loading"
+    inst.message = string.format(_("Looking up %s\u{2026}"), lang.name)
+    self:go("install")
+    UIManager:forceRePaint()
+    inst.timer = self:later(0.05, function()
+        inst.timer = nil
+        local m, why = self:installer():manifest(lang)
+        if not m then
+            inst.stage = "langs"
+            inst.message = string.format(_("The pack could not be reached (%s). Nothing on the device was touched."), tostring(why))
+            self:go("install")
+            return
+        end
+        inst.manifest = m
+        inst.stage = "detail"
+        inst.message = ""
+        self:go("install")
+    end)
+end
+
+function Wikipedia:installStart(tier_name)
+    local inst = self.inst
+    local m = inst.manifest
+    local bytes = Installer.tierBytes(m, tier_name)
+    local what = tier_name == "essentials" and _("the essentials") or _("everything")
+    self:ask(string.format(_("Download %s of %s (%s)? Keep Wi-Fi on. If you stop, what arrived is kept and the next start continues."),
+        what, inst.lang.name, Installer.formatBytes(bytes)), _("Download"), function() self:installRun(tier_name) end)
+end
+
+function Wikipedia:installRun(tier_name)
+    local inst = self.inst
+    local installer = self:installer()
+    local job, why = installer:start(inst.manifest, tier_name, inst.lang.dir)
+    if not job then
+        inst.stage = "detail"
+        inst.message = why
+        self:go("install")
+        return
+    end
+    inst.job, inst.tier, inst.stage, inst.message = job, tier_name, "copy", ""
+    inst.painted_at = 0
+    self:go("install")
+    self:installTick()
+end
+
+function Wikipedia:installTick()
+    local inst = self.inst
+    if not inst or inst.stage ~= "copy" or not inst.job then return end
+    inst.timer = self:later(self.tick_delay or 0.02, function()
+        inst.timer = nil
+        if inst.stage ~= "copy" or not inst.job then return end
+        local job = inst.job
+        local status = job:step()
+        local now = os.time()
+        if status == "working" then
+            if now ~= inst.painted_at then
+                inst.painted_at = now
+                self:refreshBody()
+            end
+            self:installTick()
+        else
+            inst.stage = status == "done" and "done" or "failed"
+            inst.message = job.message
+            self:go("install")
+        end
+    end)
+end
+
+function Wikipedia:installOpenPack()
+    local inst = self.inst
+    self:openStart()
+    -- Land on the pack that was just installed when there are several.
+    if self.view == "chooser" or (self.view == "search" and self.summary and self.summary.dir ~= inst.lang.dir) then
+        for i, p in ipairs(self.packs) do
+            if p.dir == inst.lang.dir and self:openPack(i) then break end
+        end
+    end
+    self:go(self.view)
+end
+
+function Wikipedia:installRows(w, h)
+    local inst = self.inst
+    local rows = {}
+    local row_h = Draw.S(72)
+    local y = Draw.S(84)
+    if inst.stage == "langs" then
+        for i, l in ipairs(inst.langs or {}) do
+            rows[#rows + 1] = { kind = "lang", i = i, x = 0, y = y, w = w, h = row_h }
+            y = y + row_h
+        end
+        rows[#rows + 1] = { kind = "retry", x = Draw.S(14), y = y + Draw.S(16), w = w - 2 * Draw.S(14), h = Draw.S(52) }
+    elseif inst.stage == "detail" then
+        local m = inst.manifest
+        local ty = Draw.S(104)
+        for _i, name in ipairs({ "essentials", "all" }) do
+            local tier = Installer.tierByName(m, name)
+            if tier then
+                rows[#rows + 1] = { kind = "tier", tier = name, info = tier, x = Draw.S(14), y = ty, w = w - 2 * Draw.S(14), h = Draw.S(76) }
+                ty = ty + Draw.S(90)
+            end
+        end
+    end
+    return rows
+end
+
+function Wikipedia:paintInstall(bb, x, y, w, h)
+    local inst = self.inst or { stage = "langs" }
+    local cx = x + w / 2
+    if inst.stage == "loading" then
+        centered(bb, inst.message or "", cx, y + h * 0.3, w - Draw.S(60), { size = Draw.px2size(50), bold = true })
+        return
+    end
+    if inst.stage == "langs" then
+        local intro
+        if self.packs and #self.packs == 0 then
+            intro = _("There is no Wikipedia on this device yet. Choose a language to download it over Wi-Fi.")
+        else
+            intro = _("Choose a language. A language you have already is checked and completed, not copied again.")
+        end
+        local hh = centered(bb, intro, cx, y + Draw.S(10), w - Draw.S(60), { size = Draw.px2size(38), face = "serif" })
+        for _i, r in ipairs(self:installRows(w, h)) do
+            if r.kind == "lang" then
+                local l = inst.langs[r.i]
+                local have = inst.have and inst.have[l.dir]
+                local sub = _("Not on the device")
+                if have then
+                    sub = string.format(_("On the device: %s, %d of %d parts"), Pack.snapshotMonth(have.snapshot), have.shards_present, have.shards_total)
+                end
+                row(bb, x + r.x, y + r.y, r.w, r.h, l.name, { bold = true, size = 50, sub = sub, right = l.code:upper() })
+            elseif r.kind == "retry" then
+                Draw.box(bb, x + r.x, y + r.y, r.w, r.h, { fill = Draw.WHITE, border = Draw.S(2), r = Draw.S(8) })
+                Draw.text(bb, _("REFRESH THE LIST"), x + r.x + r.w / 2, y + r.y + r.h / 2, { size = Draw.px2size(34), bold = true, align = "center", valign = "middle" })
+            end
+        end
+        if (inst.message or "") ~= "" then
+            centered(bb, inst.message, cx, y + h - Draw.S(120), w - Draw.S(60), { size = Draw.px2size(38), color = Draw.DARK })
+        end
+    elseif inst.stage == "detail" then
+        local m = inst.manifest
+        local hh = centered(bb, inst.lang.name, cx, y + Draw.S(14), w, { size = Draw.px2size(60), bold = true })
+        centered(bb, string.format(_("%s, %s articles"), Pack.snapshotMonth(m.snapshot), Pack.withCommas(m.articles)), cx, y + Draw.S(14) + hh + Draw.S(6), w,
+            { size = Draw.px2size(38), color = Draw.DARK })
+        for _i, r in ipairs(self:installRows(w, h)) do
+            Draw.box(bb, x + r.x, y + r.y, r.w, r.h, { fill = Draw.WHITE, border = Draw.S(2), r = Draw.S(8) })
+            local bytes = Installer.tierBytes(m, r.tier)
+            Draw.text(bb, r.tier == "essentials" and _("THE ESSENTIALS") or _("EVERYTHING"), x + r.x + Draw.S(16), y + r.y + Draw.S(10),
+                { size = Draw.px2size(42), bold = true })
+            Draw.text(bb, string.format(_("%s articles, %s"), Pack.withCommas(r.info.articles), Installer.formatBytes(bytes)),
+                x + r.x + Draw.S(16), y + r.y + r.h - Draw.S(10), { size = Draw.px2size(36), valign = "bottom", color = Draw.DARK })
+        end
+        local note = _("The essentials are the most-read articles and come first. Everything includes them. Parts already on the device are checked, not downloaded again.")
+        centered(bb, note, cx, y + Draw.S(104) + 2 * Draw.S(90) + Draw.S(8), w - Draw.S(60), { size = Draw.px2size(36), face = "serif", color = Draw.DARK })
+        if (inst.message or "") ~= "" then
+            centered(bb, inst.message, cx, y + h - Draw.S(90), w - Draw.S(60), { size = Draw.px2size(38), bold = true })
+        end
+    elseif inst.stage == "copy" then
+        local job = inst.job
+        local done = job.done_bytes + (job.part_size or 0)
+        if job.phase == "verify" or job.phase == "check" then done = job.done_bytes + (job.part_size or 0) end
+        local total = math.max(1, job.bytes_total)
+        local hh = centered(bb, string.upper(_("Copying")) .. " " .. inst.lang.name, cx, y + Draw.S(30), w - Draw.S(40), { size = Draw.px2size(56), bold = true })
+        local cur = job:current()
+        local what = cur and (job.phase == "check" and string.format(_("Checking %s"), job:partName())
+            or job.phase == "verify" and string.format(_("Checking %s already here"), job:partName())
+            or string.format(_("Copying %s (%s)"), job:partName(), Installer.formatBytes(cur.bytes))) or _("Finishing")
+        local ty = y + Draw.S(30) + hh + Draw.S(20)
+        local th = centered(bb, what, cx, ty, w - Draw.S(60), { size = Draw.px2size(40), face = "serif" })
+        local bar_y = ty + th + Draw.S(30)
+        local bar_x, bar_w, bar_h = x + Draw.S(40), w - Draw.S(80), Draw.S(36)
+        Draw.box(bb, bar_x, bar_y, bar_w, bar_h, { fill = Draw.WHITE, border = Draw.S(2), r = Draw.S(6) })
+        Draw.rect(bb, bar_x + 3, bar_y + 3, math.floor((bar_w - 6) * math.min(1, done / total)), bar_h - 6, Draw.BLACK)
+        local elapsed = math.max(1, os.time() - job.started)
+        local rate = job.transferred / elapsed
+        local line = string.format(_("%s of %s"), Installer.formatBytes(done), Installer.formatBytes(total))
+        if rate > 1000 then
+            local left = (total - done) / rate
+            line = line .. string.format(_("   %s a second   about %s left"), Installer.formatBytes(rate),
+                left < 90 and string.format(_("%d seconds"), math.ceil(left)) or string.format(_("%d minutes"), math.ceil(left / 60)))
+        end
+        centered(bb, line, cx, bar_y + bar_h + Draw.S(16), w - Draw.S(60), { size = Draw.px2size(36), color = Draw.DARK })
+        centered(bb, _("Keep Wi-Fi on. Stop keeps what has arrived; start again to continue."), cx, y + h - Draw.S(110), w - Draw.S(60),
+            { size = Draw.px2size(34), face = "serif", color = Draw.DARK })
+    elseif inst.stage == "done" or inst.stage == "failed" then
+        local cy = y + h * 0.22
+        local head = inst.stage == "done" and _("WIKIPEDIA IS READY") or (inst.job and inst.job.status == "stopped" and _("STOPPED") or _("NOT FINISHED"))
+        local hh = centered(bb, head, cx, cy, w - Draw.S(40), { size = Draw.px2size(60), bold = true })
+        local body = inst.message or ""
+        if inst.stage == "done" then
+            body = string.format(_("%s is on the device. You can read it with no network."), inst.lang.name)
+        end
+        centered(bb, body, cx, cy + hh + Draw.S(24), w - Draw.S(60), { size = Draw.px2size(42), face = "serif" })
+    end
+end
+
+-- Input ------------------------------------------------------------------------------------------
+
+function Wikipedia:onBodyTap(lx, ly, w, h)
+    local view = self.view
+    if view == "search" then
+        for _i, r in ipairs(self:searchRows(w, h)) do
+            if r.kind ~= "caption" and r.kind ~= "nomatch" and r.kind ~= "more" and inside(r, lx, ly) then
+                if r.kind == "field" then
+                    if self.query ~= "" and lx > r.x + r.w - Draw.S(70) then
+                        self.query, self.results = "", {}
+                        return true
+                    end
+                    self:editQuery()
+                elseif r.kind == "result" then self:openResult(r.i)
+                elseif r.kind == "recent" then
+                    self.history = {}
+                    self:openLocator(r.entry.locator, 0, nil, r.entry.title)
+                elseif r.kind == "continue" then
+                    if r.enabled then
+                        self.history = {}
+                        self:openLocator(self.state.current.locator, self.state.current_page or 0, nil, self.state.current.title)
+                    end
+                elseif r.kind == "random" then self:openRandom()
+                elseif r.kind == "install" or r.kind == "parts" then self:enterInstall(self.summary and self.summary.pack)
+                end
+                return false
+            end
+        end
+    elseif view == "chooser" then
+        local row_h = Draw.S(84)
+        local i = math.floor(ly / row_h) + 1
+        if self.packs[i] then
+            if not self:openPack(i) then
+                self:enterInstall(self.packs[i].pack)
+            else
+                self:go("search")
+            end
+        elseif ly > #self.packs * row_h + Draw.S(20) and ly < #self.packs * row_h + Draw.S(80) then
+            self:enterInstall(nil)
+        end
+    elseif view == "article" then
+        if not self.layout then return false end
+        local side, top = self:pageGeometry(w, h)
+        local px, py = lx - side, ly - top
+        for _i, l in ipairs(self.layout:links(self.page)) do
+            local tol = Draw.S(4)
+            if px >= l.x - tol and px < l.x + l.w + tol and py >= l.y - tol and py < l.y + l.h + tol then
+                self:followLink(l.href)
+                return false
+            end
+        end
+        if lx > w / 3 then return self:turnPage(1) else return self:turnPage(-1) end
+    elseif view == "contents" then
+        local row_h, rows = self:contentsGeometry(w, h)
+        local i = math.floor(ly / row_h)
+        local count = #self.article.headings + 1
+        local first = self.contents_first or 0
+        if i >= 0 and i < rows and first + i < count then
+            local idx = first + i
+            if idx == 0 then
+                self.target_page = 1
+            else
+                self.pending_anchor = "s" .. idx
+            end
+            self:go("article")
+        elseif i >= rows and count > rows then
+            self.contents_first = (first + rows < count) and (first + rows) or 0
+            return true
+        end
+    elseif view == "install" then
+        local inst = self.inst
+        for _i, r in ipairs(self:installRows(w, h)) do
+            if inside(r, lx, ly) then
+                if r.kind == "lang" then self:installPickLanguage(inst.langs[r.i])
+                elseif r.kind == "retry" then self:installLoadLanguages()
+                elseif r.kind == "tier" then self:installStart(r.tier)
+                end
+                return false
+            end
+        end
+    end
+    return false
+end
+
+function Wikipedia:onBodySwipe(direction)
+    if self.view == "article" then
+        if direction == "west" then return self:turnPage(1) end
+        if direction == "east" then return self:turnPage(-1) end
+    end
+    return false
+end
+
+function Wikipedia:onKeyNext()
+    if self.view == "article" then return self:turnPage(1) end
+    return false
+end
+
+function Wikipedia:onKeyPrev()
+    if self.view == "article" then return self:turnPage(-1) end
+    return false
+end
+
+function Wikipedia:getButtons()
+    local function btn(text, fn) return { text = text, callback = fn } end
+    local view = self.view
+    if view == "search" then
+        return {
+            btn(_("Search"), function() self:editQuery() end),
+            btn(_("Random"), function() self:openRandom() end),
+            btn(_("Get Wikipedia"), function() self:enterInstall(self.summary and self.summary.pack) end),
+        }
+    elseif view == "article" then
+        return {
+            btn(_("Back"), function() self:popHistory() end),
+            btn(_("Contents"), function() self:openContents() end),
+            btn("<", function() if self:turnPage(-1) then self:refreshBody() end end),
+            btn(">", function() if self:turnPage(1) then self:refreshBody() end end),
+        }
+    elseif view == "contents" then
+        local row_h, rows = self:contentsGeometry(self:safeBodySize())
+        local count = self.article and (#self.article.headings + 1) or 0
+        local r = { btn(_("Close"), function() self:go("article") end) }
+        if count > rows then
+            r[#r + 1] = btn(_("More"), function()
+                local first = self.contents_first or 0
+                self.contents_first = (first + rows < count) and (first + rows) or 0
+                self:refreshBody()
+            end)
+        end
+        return r
+    elseif view == "notice" then
+        return { btn(_("Back"), function() self:close() end) }
+    elseif view == "chooser" then
+        return nil
+    elseif view == "install" then
+        local inst = self.inst or {}
+        if inst.stage == "copy" then
+            return { btn(_("Stop"), function() if inst.job then inst.job:stop() end end) }
+        elseif inst.stage == "failed" then
+            local r = {}
+            if inst.job then
+                r[#r + 1] = btn(inst.job.status == "stopped" and _("Continue") or _("Try again"), function() self:installRun(inst.tier) end)
+            end
+            r[#r + 1] = btn(_("Back"), function() inst.stage = "langs"; self:installLoadLanguages() end)
+            return r
+        elseif inst.stage == "done" then
+            return { btn(_("Open Wikipedia"), function() self:installOpenPack() end) }
+        elseif inst.stage == "loading" then
+            return { btn(_("Back"), function() self:installBack() end) }
+        else
+            return { btn(inst.stage == "detail" and _("Back") or _("Close"), function() self:close() end) }
+        end
+    end
+    return nil
+end
+
+-- Body size, or a close guess before the first layout (the footer is built before the body exists).
+function Wikipedia:safeBodySize()
+    if self.body_dimen then return self.body_dimen.w, self.body_dimen.h end
+    local Screen = require("device").screen
+    return Screen:getWidth(), Screen:getHeight() - Draw.S(110) - Draw.S(60)
+end
+
+function Wikipedia:getMenuItems()
+    local items = {}
+    if self.pack then
+        items[#items + 1] = { text = _("Search"), callback = function()
+            if self.view ~= "search" then self.article, self.layout = nil, nil self:go("search") end
+            self:editQuery()
+        end }
+    end
+    if #(self.packs or {}) > 1 then
+        items[#items + 1] = { text = _("Languages"), callback = function() self:closePack() self:go("chooser") end }
+    end
+    items[#items + 1] = { text = _("Get Wikipedia or another language"), callback = function() self:enterInstall(self.summary and self.summary.pack) end }
+    items[#items + 1] = { text = _("Text size: larger"), callback = function() self:changeTextSize(4) end }
+    items[#items + 1] = { text = _("Text size: smaller"), callback = function() self:changeTextSize(-4) end }
+    return items
+end
+
+function Wikipedia:changeTextSize(delta)
+    self.text_px = math.max(28, math.min(60, self.text_px + delta))
+    self._faces = nil
+    self.layout = nil
+    self:refreshBody()
+end
+
+return Wikipedia

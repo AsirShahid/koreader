@@ -1,0 +1,248 @@
+P 0
+W 0,7,aaa bbb
+W 8,3,ccc
+D 1@365,100:aaa bbb
+D 1@385,120:ccc
+P 1
+W 0,7,aaa bbb
+W 8,7,ccc ddd
+W 16,7,eee fff
+W 24,3,ggg
+D 1@365,100:aaa bbb
+D 1@365,120:ccc ddd
+D 1@365,140:eee fff
+D 1@385,160:ggg
+P 2
+W 0,8,aaa bbb 
+W 8,7,ccc ddd
+D 1@360,100:aaa bbb 
+D 1@365,120:ccc ddd
+R 400,118,30
+P 3
+W 0,2,中文
+W 2,2,很好
+W 4,2,的朋
+W 6,1,友
+D 1@370,100:中文
+D 1@370,120:很好
+D 1@370,140:的朋
+D 1@385,160:友
+P 4
+W 0,3,中文很
+W 3,3,好的朋
+W 6,1,友
+D 1@355,100:中文很
+D 1@355,120:好的朋
+D 1@385,140:友
+R 385,118,60
+R 355,138,30
+P 5
+W 0,3,我说，
+W 3,3,你好。
+W 6,3,大家好
+D 1@355,100:我说，
+D 1@355,120:你好。
+D 1@355,140:大家好
+P 6
+W 0,2,他说
+W 2,2,「你
+W 4,2,好」
+W 6,2,大家
+D 1@370,100:他说
+D 1@370,120:「你
+D 1@370,140:好」
+D 1@370,160:大家
+P 7
+W 0,26,abcdefghijklmnopqrstuvwxyz
+W 27,4,and 
+W 31,4,more
+D 1@270,100:abcdefghijklmnopqrstuvwxyz
+D 1@380,120:and 
+D 1@380,140:more
+P 8
+W 0,6,abcdef
+W 6,6,ghijkl
+W 12,6,mnopqr
+W 18,6,stuvwx
+W 24,6,yz and
+W 31,4,more
+D 1@270,100:abcdefghijklmnopqrstuvwxyz
+D 1@380,120:and 
+D 1@380,140:more
+P 9
+W 0,3,one
+W 4,3,two
+W 9,10,three four
+W 20,9,five six 
+W 29,5,seven
+D 1@385,100:one
+D 1@385,120:two
+D 1@350,140:three four
+D 1@355,160:five six 
+D 1@375,180:seven
+P 10
+W 0,3,one
+W 4,9,two three
+D 1@385,100:one
+D 1@355,120:two three
+R 355,138,40
+P 11
+W 0,2,  
+W 2,7,leading
+W 12,6,spaces
+W 21,4,here
+D 1@390,100:  
+D 1@365,120:leading
+D 1@370,140:spaces
+D 1@380,160:here
+P 12
+W 0,2,\x1e学生\x1fがくせい\x1d
+W 3,2,です
+D 1@365,100:学生
+D 1@425,100: 
+D 1@370,120:です
+P 13
+W 0,2,\x1e学生\x1fがくせい\x1d
+W 3,2,です
+D 1@365,110:学生
+D 2@365,100:がくせい
+D 1@425,110: 
+D 1@370,130:です
+P 14
+W 0,2,私は
+W 2,2,\x1e学生\x1fがくせい\x1d
+W 4,5,です。毎日
+W 9,2,\x1e勉強\x1fべんきょう\x1d
+W 11,3,します
+D 1@295,110:私は
+D 1@355,110:学生
+D 2@355,100:がくせい
+D 1@415,110:です。
+D 1@302,140:毎日
+D 1@369,140:勉強
+D 2@362,130:べんきょう
+D 1@437,140:しま
+D 1@385,160:す
+R 355,128,60
+R 415,128,30
+P 15
+W 0,2,\x1e学生\x1fがくせい\x1d
+W 2,2,\x1e学校\x1fがっこう\x1d
+W 4,2,\x1e先生\x1fせんせい\x1d
+D 1@370,110:学生
+D 2@370,100:がくせい
+D 1@370,140:学校
+D 2@370,130:がっこう
+D 1@370,170:先生
+D 2@370,160:せんせい
+P 16
+W 0,8,\x1ebroken 
+W 8,10,start with
+W 19,3,no 
+W 22,10,separator 
+W 32,9,text here
+D 1@360,100:\x1ebroken 
+D 1@350,120:start with
+D 1@385,140:no 
+D 1@350,160:separator 
+D 1@355,180:text here
+P 17
+W 0,10,\x1ebase\x1fread
+W 11,7,no end 
+W 18,9,text here
+D 1@350,100:\x1ebase\x1fread
+D 1@365,120:no end 
+D 1@355,140:text here
+P 18
+W 0,8,aaa bbb 
+W 8,8,ccc ddd 
+W 16,8,eee fff 
+W 24,8,ggg hhh 
+W 32,8,iii jjj 
+W 40,8,kkk lll 
+W 48,3,mmm
+D 1@360,100:aaa bbb 
+D 1@360,120:ccc ddd 
+D 1@360,140:eee fff 
+D 1@360,160:ggg hhh 
+D 1@360,180:iii jjj 
+D 1@360,200:kkk lll 
+D 1@385,220:mmm
+F sel=0 y=240 pages=4 markPage=-1 lineEnd=240 clipped=0 overlong=0
+FD 1@360,100:aaa bbb 
+FD 1@360,120:ccc ddd 
+F sel=1 y=240 pages=4 markPage=-1 lineEnd=240 clipped=0 overlong=0
+FD 1@360,100:eee fff 
+FD 1@360,120:ggg hhh 
+F sel=2 y=240 pages=4 markPage=-1 lineEnd=240 clipped=0 overlong=0
+FD 1@360,100:iii jjj 
+FD 1@360,120:kkk lll 
+P 19
+W 0,8,aaa bbb 
+W 8,8,ccc ddd 
+W 16,8,eee fff 
+W 24,8,ggg hhh 
+W 32,8,iii jjj 
+W 40,8,kkk lll 
+W 48,3,mmm
+D 1@360,100:aaa bbb 
+D 1@360,120:ccc ddd 
+D 1@360,140:eee fff 
+D 1@360,160:ggg hhh 
+D 1@360,180:iii jjj 
+D 1@360,200:kkk lll 
+D 1@385,220:mmm
+F sel=0 y=240 pages=3 markPage=0 lineEnd=240 clipped=0 overlong=0
+FD 1@360,100:aaa bbb 
+FD 1@360,120:ccc ddd 
+FD 1@360,140:eee fff 
+F sel=1 y=240 pages=3 markPage=0 lineEnd=240 clipped=0 overlong=0
+FD 1@360,100:ggg hhh 
+FD 1@360,120:iii jjj 
+FD 1@360,140:kkk lll 
+F sel=2 y=240 pages=3 markPage=0 lineEnd=240 clipped=0 overlong=0
+FD 1@385,100:mmm
+P 20
+W 0,2,\x1e学生\x1fがくせい\x1d
+W 3,3,です。
+W 6,2,\x1e先生\x1fせんせい\x1d
+W 9,5,が来ます。
+W 14,2,\x1e学校\x1fがっこう\x1d
+W 17,5,へ行きます
+D 1@320,110:学生
+D 2@320,100:がくせい
+D 1@380,110: です。
+D 1@290,140:先生
+D 2@290,130:せんせい
+D 1@350,140: が来ます。
+D 1@305,170:学校
+D 2@305,160:がっこう
+D 1@365,170: へ行きま
+D 1@385,190:す
+F sel=0 y=240 pages=4 markPage=-1 lineEnd=240 clipped=0 overlong=0
+FD 1@320,110:学生
+FD 2@320,100:がくせい
+FD 1@380,110: です。
+F sel=1 y=240 pages=4 markPage=-1 lineEnd=240 clipped=0 overlong=0
+FD 1@290,110:先生
+FD 2@290,100:せんせい
+FD 1@350,110: が来ます。
+F sel=2 y=240 pages=4 markPage=-1 lineEnd=240 clipped=0 overlong=0
+FD 1@305,110:学校
+FD 2@305,100:がっこう
+FD 1@365,110: へ行きま
+P 21
+W 0,30,the quick brown fox jumps over
+W 31,30,the lazy dog and keeps running
+W 62,8,far away
+D 1@250,100:the quick brown fox jumps over
+D 1@250,120:the lazy dog and keeps running
+D 1@360,140:far away
+R 270,118,40
+F sel=0 y=160 pages=1 markPage=0 lineEnd=160 clipped=0 overlong=0
+FD 1@250,100:the quick brown fox jumps over
+FD 1@250,120:the lazy dog and keeps running
+FD 1@360,140:far away
+FR 270,118,40
+F sel=1 y=160 pages=1 markPage=0 lineEnd=160 clipped=0 overlong=0
+F sel=2 y=160 pages=1 markPage=0 lineEnd=160 clipped=0 overlong=0

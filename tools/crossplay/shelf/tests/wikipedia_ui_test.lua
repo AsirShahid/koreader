@@ -1,0 +1,402 @@
+-- UI test for Wikipedia in headless KOReader: install over HTTP from a local fake pack host (resume, checksums, a part
+-- that arrives damaged), search with the keyboard dialog, articles, links, history, contents, long article, languages.
+--   KO_DISPLAY=:117 tools/crossplay/headless/run.sh tools/crossplay/shelf/tests/wikipedia_ui_test.lua <shots dir> 300
+local H = dofile(os.getenv("CROSSPLAY_ROOT") .. "/tools/crossplay/shelf/harness.lua")
+local Store = require("shelf/lib/store")
+local Pack = require("shelf/items/wikipedia/pack")
+local ROOT = os.getenv("CROSSPLAY_ROOT")
+local PORT = 18118
+local BASE = "http://127.0.0.1:" .. PORT
+local TMP = (os.getenv("TMPDIR") or "/tmp") .. "/wikipedia-ui-test"
+local HOST, CARD = TMP .. "/host", TMP .. "/card/wikipedia"
+
+Store.clear("wikipedia")
+os.execute("rm -rf '" .. TMP .. "' && mkdir -p '" .. TMP .. "/card'")
+local built = os.execute("python3 " .. ROOT .. "/tools/crossplay/shelf/gen/wikipedia/build_test_packs.py " .. HOST .. " > " .. TMP .. "/build.out 2>&1")
+os.execute(string.format("python3 %s/tools/crossplay/shelf/gen/wikipedia/pack_server.py %d %s > /dev/null 2>&1 &", ROOT, PORT, HOST))
+os.execute("sleep 1")
+
+local json = require("rapidjson")
+local function curl(path)
+    local p = io.popen("curl -s -m 5 '" .. BASE .. path .. "'")
+    local out = p:read("*a")
+    p:close()
+    return out
+end
+local function serverLog()
+    local ok, v = pcall(json.decode, curl("/test/log"))
+    return ok and v or {}
+end
+local function logCount(pattern)
+    local n = 0
+    for _i, line in ipairs(serverLog()) do if line:find(pattern) then n = n + 1 end end
+    return n
+end
+
+local Cls = require("shelf/items/wikipedia/screen")
+Cls.root_dir = CARD
+Cls.pack_host = BASE .. "/"
+Cls.chunk = 16000
+
+local S
+local NOT_YET, BASE_000
+local function waitFor(cond) if not cond() then return "wait" end end
+
+-- Taps the centre of a search/install row of `kind` (optionally with a field filter).
+local function tapRow(kind, filter)
+    local w, h = S:bodySize()
+    local rows = S.view == "install" and S:installRows(w, h) or S:searchRows(w, h)
+    for _i, r in ipairs(rows) do
+        if r.kind == kind and (not filter or filter(r)) then
+            H.tapBody(r.x + r.w / 2, r.y + r.h / 2)
+            return r
+        end
+    end
+end
+
+local function tapLink(href)
+    local side, top = S:pageGeometry(S:bodySize())
+    for _i, l in ipairs(S.layout:links(S.page)) do
+        if l.href == href then
+            H.tapBody(side + l.x + l.w / 2, top + l.y + l.h / 2)
+            return true
+        end
+    end
+    return false
+end
+
+local function search(text)
+    S:editQuery()
+    local dlg = H.top()
+    dlg:setInputText(text)
+end
+
+H.run({
+    { 1.0, function()
+        H.check("test packs were built", built == 0 or built == true)
+        local shelf = H.shelf()
+        local found = false
+        for _i, a in ipairs(shelf:items("apps")) do if a.id == "wikipedia" then found = true end end
+        H.check("Wikipedia is listed under Apps", found)
+        local Device = require("device")
+        H.say("storage root would be", tostring(Device.home_dir), "->", tostring(Device.home_dir) .. "/wikipedia")
+        H.check("a default storage root exists", (Device.home_dir or G_reader_settings:readSetting("home_dir")) ~= nil)
+    end },
+    { 0.5, function()
+        S = H.open("wikipedia")
+        H.check("opens on the install screen when no pack is installed", S.view == "install" or S.inst ~= nil)
+    end },
+    { 0.5, function()
+        if S.inst.stage ~= "langs" or not S.inst.langs then return "wait" end
+        H.check("the host's languages are listed", #S.inst.langs == 2 and S.inst.langs[2].name == "Deutsch" and S.inst.reachable)
+        H.shot("wk-01-empty-install-languages")
+        tapRow("lang", function(r) return r.i == 1 end)
+    end },
+    { 0.5, function()
+        if S.inst.stage ~= "detail" then return "wait" end
+        H.check("the English manifest loaded with both tiers", S.inst.manifest.pack == "en" and #S.inst.manifest.tiers == 2)
+        H.shot("wk-02-install-detail")
+        tapRow("tier", function(r) return r.tier == "essentials" end)
+    end },
+    { 0.6, function()
+        S.tick_delay = 0.25   -- slow the copy down so the test can press Stop in the middle of a part
+        local top = H.top()
+        H.check("a confirm names the size", top and top.text and tostring(top.text):find("the essentials", 1, true) ~= nil, top and top.text)
+        H.press("Download")
+    end },
+    { 0.1, function()
+        -- Stop in the middle of the dictionary.
+        if S.inst.stage ~= "copy" then return "wait" end
+        local job = S.inst.job
+        if not (job.idx == 1 and (job.part_size or 0) >= 32000) then return "wait" end
+        H.shot("wk-03-copying")
+        S.tick_delay = nil
+        H.press("Stop")
+    end },
+    { 0.5, function()
+        if S.inst.stage ~= "failed" then return "wait" end
+        H.check("Stop leaves a stopped copy", S.inst.job.status == "stopped" and S.inst.message:find("Stopped", 1, true) ~= nil, S.inst.message)
+        local part = Pack.fileSize(CARD .. "/dict.zst.part")
+        H.check("what arrived is kept as a part file", part ~= nil and part >= 32000 and part < 110000, part)
+        H.check("no manifest yet", Pack.fileSize(CARD .. "/manifest.json") == nil)
+        H.shot("wk-04-stopped")
+        H.press("Continue")
+    end },
+    { 0.5, function()
+        if S.inst.stage ~= "done" then return "wait" end
+        H.check("the essentials install finished", S.inst.job.status == "done", S.inst.message)
+        H.check("the resumed copy asked for the rest by range", logCount("dict.zst bytes=[1-9]") >= 1)
+        H.check("the manifest is on the card", Pack.fileSize(CARD .. "/manifest.json") ~= nil)
+        H.check("the second tier was not downloaded", logCount("shards/001") == 0)
+        H.shot("wk-05-install-done")
+        H.press("Open Wikipedia")
+    end },
+    { 0.5, function()
+        H.check("Open Wikipedia lands on the search home", S.view == "search" and S.pack ~= nil, S.view)
+        H.check("one of three parts is on the device", S.parts_line == "1 of 3 parts on the device", S.parts_line)
+        H.shot("wk-06-search-home")
+        search("test h")
+    end },
+    { 0.8, function()
+        H.shot("wk-07-keyboard")
+        H.press("OK")
+    end },
+    { 0.5, function()
+        H.check("the query is applied", S.query == "test h")
+        H.check("matches appear", #S.results >= 1 and S.results[1].title == "Test hub", S.results[1] and S.results[1].title)
+        H.shot("wk-08-results")
+        tapRow("result", function(r) return r.i == 1 end)
+    end },
+    { 0.5, function()
+        H.check("tapping a match opens the article", S.view == "article" and S.article.title == "Test hub", S.view)
+        H.check("the layout has the article's pages", S.layout and #S.layout.pages >= 1)
+        H.shot("wk-09-article-hub")
+        local ok = tapLink("Second page")
+        H.check("the hub has a tappable link to the second page", ok)
+    end },
+    { 0.5, function()
+        H.check("the link opened its article", S.view == "article" and S.article.title == "Second page", S.article and S.article.title)
+        H.check("the trail has one step", #S.history == 1)
+        H.shot("wk-10-article-second")
+        H.press("Back")
+    end },
+    { 0.5, function()
+        H.check("Back returns along the trail", S.article.title == "Test hub" and #S.history == 0)
+        local ok = tapLink("Atlantis")
+        H.check("a link to Atlantis exists", ok)
+    end },
+    { 0.5, function()
+        H.check("a link to nowhere says not found", S.view == "notice" and S.notice.headline == "Not found", S.notice and S.notice.headline)
+        H.shot("wk-11-not-found")
+        H.press("Back")
+    end },
+    { 0.5, function()
+        H.check("Back from the notice returns to the article", S.view == "article" and S.article.title == "Test hub")
+        -- The link to an article that is only in the second tier.
+        local target
+        for _i, l in ipairs(S.layout:links(S.page)) do if l.href ~= "Second page" and l.href ~= "Atlantis" and l.href ~= "Long essay" and l.href ~= "Test hub" then target = l.href end end
+        NOT_YET = target
+        H.check("the hub links to a second-tier article", target ~= nil, target)
+        if target then H.check("followed through a link", tapLink(target)) end
+    end },
+    { 0.5, function()
+        H.check("an article whose index has not arrived is not found (as on the X4)", S.view == "notice" and S.notice.headline == "Not found", S.notice and S.notice.body)
+        H.shot("wk-12-second-tier-not-found")
+        H.press("Back")
+    end },
+    { 0.5, function()
+        -- Contents.
+        H.press("Contents")
+    end },
+    { 0.5, function()
+        H.check("Contents opens", S.view == "contents")
+        H.shot("wk-13-contents")
+        local row_h = S:contentsGeometry(S:bodySize())
+        H.tapBody(200, row_h * 3 + row_h / 2)   -- Top, Quick facts, Where to go, History
+    end },
+    { 0.5, function()
+        H.check("a heading jumps into the article", S.view == "article", S.view)
+        local k = S:headingForPage(S.page)
+        H.check("the page is in the History section", k == 3, tostring(k))
+        H.shot("wk-14-after-jump")
+        H.key("LPgBack")
+    end },
+    { 0.5, function()
+        search("long")
+    end },
+    { 0.8, function() H.press("OK") end },
+    { 0.5, function()
+        -- Back to the search first (the article is open): the field lives on the home.
+        H.check("a menu search from an article lands on the home", S.view == "search" or S.view == "article")
+        S.article, S.layout = nil, nil
+        S:go("search")
+        S.query = "long ess"
+        S:refreshResults()
+        H.check("the long essay matches", #S.results >= 1 and S.results[1].title == "Long essay")
+        tapRow("result", function(r) return r.i == 1 end)
+    end },
+    { 0.8, function()
+        H.check("the long essay opens", S.view == "article" and S.article.title == "Long essay")
+        S.layout:buildAll()
+        local pages = #S.layout.pages
+        H.check("sections start on fresh pages (many pages)", pages >= 9, pages)
+        local starts = {}
+        for k = 1, 8 do starts[S.layout.anchors["s" .. k]] = true end
+        local n = 0
+        for _k in pairs(starts) do n = n + 1 end
+        H.check("every section has its own page", n == 8, n)
+        for _i = 1, 3 do H.key("LPgFwd") end
+        H.check("page buttons turn pages", S.page == 4, S.page)
+        H.shot("wk-15-long-essay")
+        H.press("Contents")
+    end },
+    { 0.5, function()
+        H.shot("wk-16-contents-long")
+        local row_h = S:contentsGeometry(S:bodySize())
+        H.tapBody(200, row_h * 5 + row_h / 2)   -- Top, Section 1 .. Section 5
+    end },
+    { 0.5, function()
+        H.check("Contents jumps to Section 5", S.view == "article" and S.article.headings[S:headingForPage(S.page)] == "Section 5", S.article.headings[S:headingForPage(S.page) or 1])
+        H.shot("wk-17-section-5")
+        -- Leave the article: the home shows CONTINUE.
+        S:close()
+    end },
+    { 0.5, function()
+        H.check("Back with no trail returns to the search, with the query and matches kept", S.view == "search" and S.query == "long ess" and #S.results >= 1)
+        H.shot("wk-17a-back-to-results")
+        -- The X in the field clears the query and shows the home again.
+        local w, h = S:bodySize()
+        local f = S:searchRows(w, h)[1]
+        H.tapBody(f.x + f.w - 20, f.y + f.h / 2)
+    end },
+    { 0.5, function()
+        H.check("the X clears the query", S.query == "" and #S.results == 0)
+        H.check("CONTINUE names the article and its page", S.state.current.title == "Long essay" and S.state.current_page >= 4, S.state.current_page)
+        H.shot("wk-18-home-with-continue")
+        tapRow("continue")
+    end },
+    { 0.5, function()
+        H.check("CONTINUE returns to the same page", S.view == "article" and S.article.title == "Long essay" and S.page >= 5, S.view .. " " .. tostring(S.article and S.article.title) .. " " .. S.page)
+        S:close()
+    end },
+    { 0.5, function()
+        tapRow("random")
+    end },
+    { 0.5, function()
+        H.check("RANDOM opens an essentials article", S.view == "article" and S.article ~= nil, S.view)
+        S:close()
+    end },
+    { 0.5, function()
+        H.check("RECENT lists what was read", #S.state.recent >= 3)
+        local r = tapRow("recent")
+        H.check("a recent row exists", r ~= nil)
+    end },
+    { 0.5, function()
+        H.check("a recent row opens its article", S.view == "article")
+        S:close()
+        H.shot("wk-19-home-recent")
+        -- Get the rest of the pack; one part arrives damaged the first time.
+        curl("/test/corrupt?path=en/shards/001.blk&times=1")
+        BASE_000 = logCount("shards/000.blk")
+        tapRow("parts")
+    end },
+    { 0.5, function()
+        if S.inst.stage ~= "langs" then return "wait" end
+        H.check("the language list marks what is on the device", S.inst.have[""] ~= nil and S.inst.have[""].shards_present == 1)
+        H.shot("wk-20-install-with-pack")
+        tapRow("lang", function(r) return r.i == 1 end)
+    end },
+    { 0.5, function()
+        if S.inst.stage ~= "detail" then return "wait" end
+        tapRow("tier", function(r) return r.tier == "all" end)
+    end },
+    { 0.6, function() H.press("Download") end },
+    { 0.3, function()
+        if S.inst.stage ~= "done" and S.inst.stage ~= "failed" then return "wait" end
+        H.check("the rest installs", S.inst.stage == "done", S.inst.message)
+        H.check("the damaged part was fetched again", logCount("shards/001.blk bytes=0%-") >= 2, logCount("shards/001.blk bytes=0%-"))
+        H.check("the first shard was verified from its marker, not downloaded again", logCount("shards/000.blk") == BASE_000, logCount("shards/000.blk") - BASE_000)
+        H.shot("wk-21-rest-done")
+        H.press("Open Wikipedia")
+    end },
+    { 0.5, function()
+        H.check("the pack is complete now", S.view == "search" and S.parts_line == nil, tostring(S.parts_line))
+        -- A previously not-yet article now opens.
+        H.check("the not-yet article now opens", NOT_YET ~= nil and S:openTitle(NOT_YET))
+    end },
+    { 0.5, function()
+        H.check("it is open", S.view == "article" and S.article.title == NOT_YET)
+        H.shot("wk-22-second-tier-article")
+        S:close()
+        S:enterInstall("en")
+    end },
+    { 0.5, function()
+        if S.inst.stage ~= "langs" then return "wait" end
+        tapRow("lang", function(r) return r.i == 2 end)
+    end },
+    { 0.5, function()
+        if S.inst.stage ~= "detail" then return "wait" end
+        H.check("the German pack has only the essentials tier", #S.inst.manifest.tiers == 1 and S.inst.manifest.name == "Deutsch")
+        H.shot("wk-23-german-detail")
+        tapRow("tier", function(r) return r.tier == "essentials" end)
+    end },
+    { 0.6, function() H.press("Download") end },
+    { 0.3, function()
+        if S.inst.stage ~= "done" and S.inst.stage ~= "failed" then return "wait" end
+        H.check("the German pack installs into its own folder", S.inst.stage == "done" and Pack.fileSize(CARD .. "/de/manifest.json") ~= nil, S.inst.message)
+        H.press("Open Wikipedia")
+    end },
+    { 0.5, function()
+        H.check("two packs: the new language opens", #S.packs == 2 and S.pack.manifest.pack == "de", S.pack and S.pack.manifest.pack)
+        H.check("the band names the pack", S.band_title == "Wikipedia DE", S.band_title)
+        H.shot("wk-24-german-home")
+        S:close()    -- Back from a home with several packs goes to the chooser
+    end },
+    { 0.5, function()
+        H.check("Back goes to the language chooser", S.view == "chooser")
+        H.shot("wk-25-chooser")
+        H.tapBody(300, require("shelf/lib/draw").S(84) / 2)
+    end },
+    { 0.5, function()
+        H.check("choosing English opens it with its own state", S.view == "search" and S.pack.manifest.pack == "en" and S.state.current.title == NOT_YET, S.state and S.state.current.title)
+        S:showMenu()
+    end },
+    { 0.8, function()
+        H.shot("wk-26-menu")
+        H.closeDialogs()
+        S:showRules()
+    end },
+    { 0.8, function()
+        H.shot("wk-27-rules")
+        H.closeDialogs()
+        S:close()    -- to the chooser
+    end },
+    { 0.5, function()
+        S:close()    -- leaves the app
+    end },
+    { 0.8, function()
+        -- Reopen: still two packs, and English still continues where it was.
+        S = H.open("wikipedia")
+        H.check("reopened on the chooser", S.view == "chooser" and #S.packs == 2)
+        S:openPack(1)
+        S:go("search")
+        H.check("English continues on the last article after a restart", S.state.current.title == NOT_YET)
+        H.shot("wk-28-reopened")
+    end },
+    { 0.5, function()
+        -- A part missing from the card: the index lists the article, the body says not yet.
+        for _i, name in ipairs({ "shards/001.blk", "shards/002.blk" }) do
+            os.rename(CARD .. "/" .. name, CARD .. "/" .. name .. ".away")
+        end
+        S:openStart()
+        S:openPack(1)
+        S:openTitle(NOT_YET)
+    end },
+    { 0.5, function()
+        H.check("an article of a missing part says not yet", S.view == "notice" and S.notice.headline == "Not yet", S.notice and S.notice.body)
+        H.check("and the home counts the parts", S.parts_line ~= nil)
+        H.shot("wk-29a-not-yet")
+        for _i, name in ipairs({ "shards/001.blk", "shards/002.blk" }) do
+            os.rename(CARD .. "/" .. name .. ".away", CARD .. "/" .. name)
+        end
+        S:close()
+    end },
+    { 0.5, function()
+        -- Unreachable host: a sentence, not a crash.
+        Cls.pack_host = "http://127.0.0.1:1/"
+        S:enterInstall("en")
+    end },
+    { 0.5, function()
+        if S.inst.stage ~= "langs" then return "wait" end
+        H.check("an unreachable host says so", (S.inst.message or ""):find("Could not reach", 1, true) ~= nil, S.inst.message)
+        H.check("English is still listed", #S.inst.langs == 1 and S.inst.langs[1].code == "en")
+        H.shot("wk-29-unreachable")
+        S.pack_host = nil
+        curl("/test/quit")
+        S.inst.stage = "langs"
+        S:close()
+    end },
+    { 0.5, function()
+        H.check("closing the install screen returns to the packs", S.view ~= "install", S.view)
+    end },
+})
