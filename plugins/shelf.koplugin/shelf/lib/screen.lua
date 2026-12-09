@@ -1,0 +1,352 @@
+--[[--
+GameScreen: the full-screen base every shelf game and app extends.
+
+Layout, top to bottom: a TitleBar (menu icon left, title + status line, close X right), the body
+(your drawing area), and an optional footer row of buttons.
+
+Subclass it:
+
+    local GameScreen = require("shelf/lib/screen")
+    local MyGame = GameScreen:extend{ title = "My game", item_id = "mygame" }
+
+    function MyGame:setup()             -- once, before the first layout: create or load state
+    function MyGame:paintBody(bb, x, y, w, h)   -- draw the body (absolute coords)
+    function MyGame:onBodyTap(lx, ly, w, h)     -- tap inside the body, body-local coords; return true to repaint
+    function MyGame:onBodyHold(lx, ly, w, h)    -- long press (optional)
+    function MyGame:onBodySwipe(direction, lx, ly) -- "west"/"east"/"north"/"south" (optional)
+    function MyGame:onKeyNext() / onKeyPrev()  -- page buttons (optional; return true to repaint)
+    function MyGame:getButtons()        -- footer: { { text = "New", callback = fn }, ... } or nil
+    function MyGame:getMenuItems()      -- extra entries for the left menu: { { text, callback }, ... }
+    function MyGame:save()              -- persist state (called on close and on suspend)
+    MyGame.rules = "How to play text"    -- adds "How to play" to the menu
+
+Helpers: self:refresh(mode) repaints (mode "ui" default, "fast" for quick cursor moves, "full" to clean
+ghosting), self:rebuild() re-lays out (after footer buttons change), self:setStatus(text) sets the
+line under the title, self:later(secs, fn) schedules work that is cancelled when the screen closes,
+self:think(fn) shows "Thinking..." then runs fn on the next tick (for AI moves), self:message(text),
+self:ask(text, ok_text, on_ok), self:choose(title, entries), self:input(title, initial, on_done),
+self:close().
+]]
+
+local ButtonDialog = require("ui/widget/buttondialog")
+local ButtonTable = require("ui/widget/buttontable")
+local ConfirmBox = require("ui/widget/confirmbox")
+local FrameContainer = require("ui/widget/container/framecontainer")
+local Device = require("device")
+local Geom = require("ui/geometry")
+local GestureRange = require("ui/gesturerange")
+local InfoMessage = require("ui/widget/infomessage")
+local InputContainer = require("ui/widget/container/inputcontainer")
+local InputDialog = require("ui/widget/inputdialog")
+local LineWidget = require("ui/widget/linewidget")
+local Size = require("ui/size")
+local TextViewer = require("ui/widget/textviewer")
+local TitleBar = require("ui/widget/titlebar")
+local UIManager = require("ui/uimanager")
+local VerticalGroup = require("ui/widget/verticalgroup")
+local Widget = require("ui/widget/widget")
+local logger = require("logger")
+local _ = require("gettext")
+local Screen = Device.screen
+
+local Blitbuffer = require("ffi/blitbuffer")
+
+local Canvas = Widget:extend{ screen = nil }
+
+function Canvas:paintTo(bb, x, y)
+    self.dimen.x, self.dimen.y = x, y
+    bb:paintRect(x, y, self.dimen.w, self.dimen.h, Blitbuffer.COLOR_WHITE)
+    local ok, err = pcall(self.screen.paintBody, self.screen, bb, x, y, self.dimen.w, self.dimen.h)
+    if not ok then
+        logger.err("shelf: paintBody failed in", self.screen.item_id, err)
+        require("shelf/lib/draw").para(bb, "Drawing failed:\n" .. tostring(err), x + 20, y + 20, self.dimen.w - 40, { size = 16 })
+    end
+end
+
+function Canvas:getSize() return self.dimen end
+
+local GameScreen = InputContainer:extend{
+    name = "shelf_screen",
+    covers_fullscreen = true,
+    title = "",
+    status = nil,
+    item_id = "item",
+    rules = nil,
+}
+
+function GameScreen:init()
+    self._timers = {}
+    self.key_events = {}
+    if Device:hasKeys() then
+        local group = Device.input.group
+        self.key_events.ShelfClose = { { group.Back } }
+        self.key_events.ShelfNext = { { group.PgFwd } }
+        self.key_events.ShelfPrev = { { group.PgBack } }
+        self.key_events.ShelfMenu = { { "Menu" } }
+    end
+    self.ges_events = {
+        ShelfTap = { GestureRange:new{ ges = "tap", range = function() return self.body_dimen end } },
+        ShelfHold = { GestureRange:new{ ges = "hold", range = function() return self.body_dimen end } },
+        ShelfSwipe = { GestureRange:new{ ges = "swipe", range = function() return self.body_dimen end } },
+    }
+    local ok, err = pcall(self.setup, self)
+    if not ok then
+        logger.err("shelf: setup failed in", self.item_id, err)
+        self.setup_error = tostring(err)
+    end
+    self:rebuild()
+end
+
+-- Overridables ------------------------------------------------------------
+
+function GameScreen:setup() end
+function GameScreen:paintBody(bb, x, y, w, h)
+    if self.setup_error then
+        require("shelf/lib/draw").para(bb, "Could not start:\n" .. self.setup_error, x + 20, y + 20, w - 40, { size = 16 })
+    end
+end
+function GameScreen:onBodyTap(lx, ly, w, h) end
+function GameScreen:onBodyHold(lx, ly, w, h) end
+function GameScreen:onBodySwipe(direction, lx, ly, w, h) end
+function GameScreen:onKeyNext() end
+function GameScreen:onKeyPrev() end
+function GameScreen:getButtons() return nil end
+function GameScreen:getMenuItems() return {} end
+function GameScreen:save() end
+
+-- Layout ----------------------------------------------------------------
+
+function GameScreen:rebuild()
+    local W, H = Screen:getWidth(), Screen:getHeight()
+    self.dimen = Geom:new{ x = 0, y = 0, w = W, h = H }
+    self.title_bar = TitleBar:new{
+        width = W,
+        fullscreen = true,
+        align = "center",
+        title = self.title,
+        subtitle = self.status or "",
+        with_bottom_line = true,
+        left_icon = "appbar.menu",
+        left_icon_tap_callback = function() self:showMenu() end,
+        close_callback = function() self:close() end,
+        show_parent = self,
+    }
+    local group = VerticalGroup:new{ align = "left", self.title_bar }
+    local used = self.title_bar:getHeight()
+    local rows = self:getButtons()
+    local footer
+    if rows and #rows > 0 then
+        if type(rows[1].text) == "string" or rows[1].callback then rows = { rows } end
+        footer = ButtonTable:new{ width = W, buttons = rows, zero_sep = true, show_parent = self }
+        used = used + footer:getSize().h + Size.line.medium
+    end
+    self.body_dimen = Geom:new{ x = 0, y = self.title_bar:getHeight(), w = W, h = H - used }
+    self.canvas = Canvas:new{ screen = self, dimen = Geom:new{ x = 0, y = self.body_dimen.y, w = W, h = self.body_dimen.h } }
+    table.insert(group, self.canvas)
+    if footer then
+        table.insert(group, LineWidget:new{ dimen = Geom:new{ w = W, h = Size.line.medium }, background = Blitbuffer.COLOR_BLACK })
+        table.insert(group, footer)
+    end
+    -- Opaque white backdrop: without it the title bar is transparent and whatever is underneath
+    -- (the shelf list, the previous status line) shows through.
+    self[1] = FrameContainer:new{
+        background = Blitbuffer.COLOR_WHITE,
+        bordersize = 0,
+        padding = 0,
+        margin = 0,
+        dimen = Geom:new{ w = W, h = H },
+        group,
+    }
+end
+
+--- Body size in pixels (w, h).
+function GameScreen:bodySize() return self.body_dimen.w, self.body_dimen.h end
+
+function GameScreen:refresh(mode)
+    UIManager:setDirty(self, function() return mode or "ui", self.dimen end)
+end
+
+--- Repaint only the body (faster than refresh on e-ink).
+function GameScreen:refreshBody(mode)
+    UIManager:setDirty(self, function() return mode or "ui", self.body_dimen end)
+end
+
+function GameScreen:setTitle(title)
+    self.title = title
+    self.title_bar:setTitle(title, true)
+    self:refresh()
+end
+
+function GameScreen:setStatus(text)
+    self.status = text or ""
+    self.title_bar:setSubTitle(self.status, true)
+    self:refresh()
+end
+
+-- Events ----------------------------------------------------------------
+
+function GameScreen:onShelfTap(_, ges)
+    if self.setup_error then return true end
+    local b = self.body_dimen
+    if self:onBodyTap(ges.pos.x - b.x, ges.pos.y - b.y, b.w, b.h) then self:refreshBody() end
+    return true
+end
+
+function GameScreen:onShelfHold(_, ges)
+    local b = self.body_dimen
+    if self:onBodyHold(ges.pos.x - b.x, ges.pos.y - b.y, b.w, b.h) then self:refreshBody() end
+    return true
+end
+
+function GameScreen:onShelfSwipe(_, ges)
+    local b = self.body_dimen
+    if self:onBodySwipe(ges.direction, ges.pos.x - b.x, ges.pos.y - b.y, b.w, b.h) then self:refreshBody() end
+    return true
+end
+
+function GameScreen:onShelfNext()
+    if self:onKeyNext() then self:refreshBody() end
+    return true
+end
+
+function GameScreen:onShelfPrev()
+    if self:onKeyPrev() then self:refreshBody() end
+    return true
+end
+
+function GameScreen:onShelfMenu()
+    self:showMenu()
+    return true
+end
+
+function GameScreen:onShelfClose()
+    self:close()
+    return true
+end
+
+function GameScreen:onSuspend()
+    self:safeSave()
+end
+
+function GameScreen:onSetRotationMode()
+    self:rebuild()
+    self:refresh("full")
+end
+GameScreen.onScreenResize = GameScreen.onSetRotationMode
+
+function GameScreen:onCloseWidget()
+    for fn in pairs(self._timers) do UIManager:unschedule(fn) end
+    self._timers = {}
+    self:safeSave()
+end
+
+function GameScreen:safeSave()
+    if self.setup_error then return end
+    local ok, err = pcall(self.save, self)
+    if not ok then logger.err("shelf: save failed in", self.item_id, err) end
+end
+
+function GameScreen:show()
+    UIManager:show(self)
+    return self
+end
+
+function GameScreen:close()
+    UIManager:close(self, "full")
+end
+
+-- Helpers ---------------------------------------------------------------
+
+function GameScreen:later(secs, fn)
+    local wrapped
+    wrapped = function()
+        self._timers[wrapped] = nil
+        local ok, err = pcall(fn)
+        if not ok then logger.err("shelf: timer failed in", self.item_id, err) end
+    end
+    self._timers[wrapped] = true
+    UIManager:scheduleIn(secs, wrapped)
+    return wrapped
+end
+
+function GameScreen:cancel(timer)
+    if timer then
+        self._timers[timer] = nil
+        UIManager:unschedule(timer)
+    end
+end
+
+--- Shows "Thinking..." (or `label`), paints, then runs fn shortly after so the screen updates first.
+function GameScreen:think(fn, label)
+    self:setStatus(label or _("Thinking\u{2026}"))
+    UIManager:forceRePaint()
+    self:later(0.05, fn)
+end
+
+function GameScreen:message(text, timeout)
+    UIManager:show(InfoMessage:new{ text = text, timeout = timeout })
+end
+
+function GameScreen:ask(text, ok_text, on_ok, cancel_text, on_cancel)
+    UIManager:show(ConfirmBox:new{
+        text = text,
+        ok_text = ok_text or _("OK"),
+        ok_callback = on_ok,
+        cancel_text = cancel_text or _("Cancel"),
+        cancel_callback = on_cancel,
+    })
+end
+
+--- entries = { { text = "Easy", callback = fn }, ... } shown as a vertical list of buttons.
+function GameScreen:choose(title, entries)
+    local dialog
+    local buttons = {}
+    for _, e in ipairs(entries) do
+        table.insert(buttons, { {
+            text = e.text,
+            enabled = e.enabled ~= false,
+            callback = function()
+                UIManager:close(dialog)
+                if e.callback then e.callback() end
+            end,
+        } })
+    end
+    dialog = ButtonDialog:new{ title = title, title_align = "center", buttons = buttons }
+    UIManager:show(dialog)
+    return dialog
+end
+
+function GameScreen:input(title, initial, on_done, hint)
+    local dialog
+    dialog = InputDialog:new{
+        title = title,
+        input = initial or "",
+        input_hint = hint,
+        buttons = { {
+            { text = _("Cancel"), id = "close", callback = function() UIManager:close(dialog) end },
+            { text = _("OK"), is_enter_default = true, callback = function()
+                local text = dialog:getInputText()
+                UIManager:close(dialog)
+                on_done(text)
+            end },
+        } },
+    }
+    UIManager:show(dialog)
+    dialog:onShowKeyboard()
+    return dialog
+end
+
+function GameScreen:showRules()
+    UIManager:show(TextViewer:new{ title = _("How to play: ") .. self.title, text = self.rules })
+end
+
+function GameScreen:showMenu()
+    local entries = {}
+    for _, e in ipairs(self:getMenuItems() or {}) do table.insert(entries, e) end
+    if self.rules then table.insert(entries, { text = _("How to play"), callback = function() self:showRules() end }) end
+    table.insert(entries, { text = _("Refresh screen"), callback = function() self:refresh("full") end })
+    table.insert(entries, { text = _("Close"), callback = function() self:close() end })
+    self:choose(self.title, entries)
+end
+
+return GameScreen
