@@ -6,6 +6,7 @@ Brings the CrossPlay firmware's server features to KOReader:
   * A check when Wi-Fi connects (in the library, never mid-book), asking before it downloads.
   * One-time setup from crossplay-setup.lua (progress sync login, OPDS catalog, news feeds, settings).
   * Updates for the fork's plugins from GitHub releases.
+  * The device log: KOReader's crash.log goes up to the sync server after a sync (crossplay_devlog).
 
 Progress sync itself is KOReader's own Progress sync plugin pointed at the same server; the login it
 stores is the one Sync Books uses, so there is a single place to sign in.
@@ -28,6 +29,7 @@ local _ = require("gettext")
 local T = require("ffi/util").template
 
 local BookSync = require("crossplay_booksync")
+local DevLog = require("crossplay_devlog")
 local Setup = require("crossplay_setup")
 local Updater = require("crossplay_updater")
 local VERSION = require("crossplay_version")
@@ -44,7 +46,11 @@ local DEFAULTS = {
     on_wifi = "ask",        -- "ask", "download" or "off": what happens when Wi-Fi connects in the library
     on_wifi_news = false,   -- also run News downloader then
     check_every_hours = 6,
+    send_log = true,        -- send KOReader's log to the sync server after syncs (PUT /inbox/log)
 }
+
+-- The log goes up at most this often from the Wi-Fi trigger; Sync Books and the menu send at once.
+local LOG_EVERY_S = 30 * 60
 
 local CrossPlay = WidgetContainer:extend{
     name = "crossplay",
@@ -65,6 +71,23 @@ function CrossPlay:init()
     end
     self:onDispatcherRegisterActions()
     self.ui.menu:registerToMainMenu(self)
+    -- One line per start, as the X4's BOOT line: which build this log came from, and the memory it had.
+    if not CrossPlay.start_logged then
+        CrossPlay.start_logged = true
+        CrossPlay.started_at = os.time()
+        local Device = require("device")
+        local mem = ""
+        local fh = io.open("/proc/meminfo", "r")
+        if fh then
+            local text = fh:read("*a") or ""
+            fh:close()
+            mem = (text:match("MemAvailable:%s*(%d+)") or "?") .. " kB available"
+        end
+        logger.info(string.format("CrossPlay: start plugins=%s koreader=%s model=%s %s", VERSION,
+            require("version"):getCurrentRevision() or "?", tostring(Device.model), mem))
+    end
+    -- The library opening (at start, or after closing a book with Wi-Fi still on) is a quiet moment.
+    if not self.ui.document then self:scheduleLogUpload() end
 end
 
 function CrossPlay:save()
@@ -131,12 +154,14 @@ function CrossPlay:syncBooks(auto)
         Trapper:wrap(function()
             CrossPlay.syncing = true
             local ok, e = pcall(self.syncBooksWrapped, self, creds, auto)
-            CrossPlay.syncing = false
             if not ok then
                 logger.err("CrossPlay: Sync Books failed:", e)
                 Trapper:reset()
                 UIManager:show(InfoMessage:new{ text = T(_("Sync Books stopped with an error:\n%1"), tostring(e)) })
             end
+            -- The log goes up with the sync, success or not: a failed run is the one most worth reading.
+            pcall(self.uploadLogWrapped, self, false)
+            CrossPlay.syncing = false
         end)
     end
     if auto then
@@ -244,6 +269,7 @@ end
 
 --- Wi-Fi came up. Only in the library, at most every few hours, and never twice at once.
 function CrossPlay:onNetworkConnected()
+    if not self.ui.document then self:scheduleLogUpload() end
     if self.ui.document or self.settings.on_wifi == "off" then return end
     local now = os.time()
     local every = (tonumber(self.settings.check_every_hours) or 6) * 3600
@@ -260,6 +286,91 @@ function CrossPlay:onNetworkConnected()
                 end
             end)
         end
+    end)
+end
+
+-- Device log ---------------------------------------------------------------
+
+--- What the upload needs, or nil and why not.
+function CrossPlay:logArgs()
+    if not self.settings.send_log then return nil, _("Sending the device log is turned off.") end
+    local creds, err = self:getCredentials()
+    if not creds then return nil, err end
+    local path = self.settings.log_path or DevLog.findLog(DataStorage:getDataDir())
+    if not path then return nil, _("KOReader's log file (crash.log) was not found.") end
+    local Device = require("device")
+    return {
+        path = path,
+        cursor = self.settings.log_cursor,
+        creds = creds,
+        dev = DevLog.deviceName(Device.model),
+        fw = ("KOReader " .. (require("version"):getShortVersion() or "?") .. " CrossPlay " .. VERSION):sub(1, 40),
+        boot = CrossPlay.started_at or os.time(),
+        up_ms = 1000 * (os.time() - (CrossPlay.started_at or os.time())),
+    }
+end
+
+--- Sends the log; call inside Trapper:wrap. Interactive shows a message and a cancel box; automatic is
+-- invisible (a tap anywhere cancels it, and nothing is lost: the cursor only moves on an ok answer).
+function CrossPlay:uploadLogWrapped(interactive)
+    local args, why = self:logArgs()
+    if not args then
+        if interactive then UIManager:show(InfoMessage:new{ text = why }) end
+        return
+    end
+    local done, res = Trapper:dismissableRunInSubprocess(function()
+        return DevLog.upload(args)
+    end, interactive and _("Sending the device log…\n\nTap to cancel.") or true)
+    Trapper:reset()
+    if not done or type(res) ~= "table" then return end
+    if res.cursor then self.settings.log_cursor = res.cursor end
+    self.settings.log_last = os.time()
+    self.settings.log_result = res.ok
+        and string.format("sent %d KB in %d part(s)%s", math.ceil((res.sent_bytes or 0) / 1024), res.chunks or 0,
+            (res.remaining or 0) > 0 and string.format(", %d KB left for next time", math.ceil(res.remaining / 1024)) or "")
+        or ("failed: " .. tostring(res.err))
+    self:save()
+    CrossPlay.last_log_upload = os.time()
+    logger.info("CrossPlay: device log", self.settings.log_result)
+    if interactive then
+        UIManager:show(InfoMessage:new{
+            text = res.ok and T(_("Device log sent to your server: %1."), self.settings.log_result)
+                or T(_("Could not send the device log:\n%1"), tostring(res.err)),
+            timeout = res.ok and 3 or nil,
+        })
+    end
+end
+
+--- From the Wi-Fi trigger: a little after it connects (progress sync goes first), at most every 30 minutes.
+function CrossPlay:scheduleLogUpload()
+    if not self.settings.send_log then return end
+    if CrossPlay.last_log_upload and os.time() - CrossPlay.last_log_upload < LOG_EVERY_S then return end
+    if CrossPlay.log_scheduled then return end
+    CrossPlay.log_scheduled = true
+    UIManager:scheduleIn(20, function()
+        CrossPlay.log_scheduled = false
+        -- Never with a book open: the invisible cancel box would eat a page-turn tap. Lines from reading
+        -- wait in crash.log and go up from the library (this runs again when the library opens).
+        if CrossPlay.syncing or self.ui.document or not NetworkMgr:isOnline() then return end
+        Trapper:wrap(function()
+            CrossPlay.syncing = true
+            pcall(self.uploadLogWrapped, self, false)
+            CrossPlay.syncing = false
+        end)
+    end)
+end
+
+function CrossPlay:sendLogNow()
+    NetworkMgr:runWhenOnline(function()
+        if CrossPlay.syncing then
+            UIManager:show(InfoMessage:new{ text = _("A sync is running; the log goes up when it ends."), timeout = 3 })
+            return
+        end
+        Trapper:wrap(function()
+            CrossPlay.syncing = true
+            pcall(self.uploadLogWrapped, self, true)
+            CrossPlay.syncing = false
+        end)
     end)
 end
 
@@ -422,6 +533,19 @@ function CrossPlay:addToMainMenu(menu_items)
                     }:chooseDir(self.settings.books_dir)
                 end,
                 keep_menu_open = true,
+                separator = true,
+            },
+            {
+                text = _("Send device log to server"),
+                help_text = _("KOReader's log (crash.log) goes to your sync server after Sync Books, and from the library when Wi-Fi is on (at most every 30 minutes, never with a book open), so problems can be read there with their times. It can include book titles and Wi-Fi network names, and goes only to your own server."),
+                checked_func = function() return self.settings.send_log end,
+                callback = function() self.settings.send_log = not self.settings.send_log; self:save() end,
+            },
+            {
+                text_func = function()
+                    return T(_("Send device log now (last: %1)"), when(self.settings.log_last))
+                end,
+                callback = function() self:sendLogNow() end,
                 separator = true,
             },
             {

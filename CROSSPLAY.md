@@ -44,6 +44,7 @@ The plugins are not listed in KOReader's `ota/package.index`, so an upstream upd
 | OPDS catalog, Calibre | Built into KOReader (OPDS, Calibre wireless). |
 | Screen margin 0, fewer full refreshes | Built in (margins down to 0; Screen > Full refresh rate). |
 | Weather on the sleep screen | Not ported (the Wallpapers app sets the sleep screen image instead). |
+| Device log sent to the server after syncs (firmware 2.1.0-ble.28) | `crossplay` plugin, `crossplay_devlog.lua`: KOReader's own `crash.log` goes to `PUT /inbox/log` with the progress sync login, after Sync Books and from the library when Wi-Fi is on (at most every 30 minutes, never with a book open). Tools > CrossPlay > Send device log to server (on by default) and Send device log now. See "Device log" below. |
 
 ## Games and apps
 
@@ -59,6 +60,26 @@ play from CrossPlay is left out; pass-and-play on one device stays.
 - UI tests (headless KOReader): `tools/crossplay/headless/run.sh tools/crossplay/shelf/tests/<id>_ui_test.lua SHOTS`.
 - Every item at once: `tools/crossplay/headless/run.sh tools/crossplay/shelf/tests/all_items_smoke.lua SHOTS 900`
   opens each item, checks it draws without errors and closes cleanly (`SHELF_ONLY=id1,id2` to limit).
+
+## Device log
+
+The PocketBook launcher writes everything KOReader logs to `applications/koreader/crash.log` and keeps only
+its last 500 KB at each start (`tail -c 500000`, cut from the front). The plugin adds one `CrossPlay: start`
+line per start (plugin and KOReader versions, model, available memory) and sends what the server has not
+seen: at most five 32 KB parts per upload, each ending on a newline. The first upload sends the last 128 KB.
+
+The cursor (`log_cursor` in the `crossplay` setting) is the byte offset plus the 64 bytes ending there.
+After a trim those bytes are found again and the generation number bumps, so the server's duplicate check
+(same generation, earlier offset) never drops new lines and never stores a resend. If the place was cut
+away, the next part starts with a `[CROSSPLAY] the log was cut` note. The cursor only moves on an `ok`
+answer, so a failed or cancelled upload loses nothing.
+
+Server side: `reader-inbox` stores `state/device-logs/koreader-<model>.log` (`GET /inbox/log?dev=...&tail=N`).
+KOReader's Developer options > Enable debug logging adds detail to the same file.
+
+Tests: `tools/crossplay/devlog/run_test.sh` (pure logic, mutation-checked) and
+`tools/crossplay/devlog/devlog_e2e_test.lua` (headless, against a live reader-inbox: needs `DEVLOG_SERVER`,
+`DEVLOG_USER`, `DEVLOG_KEY`, `DEVLOG_FILE`).
 
 ## Working on it
 

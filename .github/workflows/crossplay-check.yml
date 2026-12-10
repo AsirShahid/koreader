@@ -41,6 +41,8 @@ jobs:
             tools/crossplay/shelf/run_core_test.sh "$t" > core.log 2>&1 && echo "PASS $t" || { echo "FAIL $t"; tail -20 core.log; fail=1; }
           done
           exit $fail
+      - name: Device log tests (cursor, trim recovery, chunking; plain LuaJIT)
+        run: CROSSPLAY_CACHE=$HOME/.cache/crossplay-headless tools/crossplay/devlog/run_test.sh
       - name: Shelf smoke test (open every game and app)
         env:
           GH_TOKEN: ${{ github.token }}

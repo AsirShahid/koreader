@@ -87,6 +87,37 @@ function Net.getJSON(target, headers)
     return decoded
 end
 
+--- PUT a JSON body (already encoded) and decode the JSON answer. Short timeouts: this runs after a
+-- sync, and a slow server must not hold the reader up.
+-- @treturn table|nil decoded body, or nil plus an error string
+function Net.putJSON(target, body, headers)
+    local sink = {}
+    local h = {
+        ["User-Agent"] = Net.user_agent,
+        ["Accept"] = "application/json",
+        ["Content-Type"] = "application/json",
+        ["Content-Length"] = tostring(#body),
+    }
+    for k, v in pairs(headers or {}) do h[k] = v end
+    local block_timeout, total_timeout = socketutil:set_timeout(10, 30)
+    local code, _, status = socket.skip(1, http.request({
+        url = target,
+        method = "PUT",
+        headers = h,
+        source = ltn12.source.string(body),
+        sink = socketutil.table_sink(sink),
+    }))
+    socketutil:reset_timeout()
+    if code ~= 200 then
+        return nil, Net.describe(code, status, block_timeout, total_timeout)
+    end
+    local ok, decoded = pcall(rapidjson.decode, table.concat(sink))
+    if not ok or type(decoded) ~= "table" then
+        return nil, "the server sent something that is not JSON"
+    end
+    return decoded
+end
+
 --- Stream a URL to a file through <dest>.part, then rename. Checks the size when known.
 -- @treturn boolean ok, string|nil error
 function Net.download(target, dest, headers, expected_bytes)
