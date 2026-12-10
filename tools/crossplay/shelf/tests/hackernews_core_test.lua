@@ -472,4 +472,14 @@ do
     os.execute("rm -rf '" .. root .. "'")
 end
 
+-- The mirror on crossplay.asir.dev ------------------------------------------------------------------
+do
+    eq(Core.mirrorArticleUrl(50826306), "https://crossplay.asir.dev/hn/articles/50826306.md", "mirror: article url")
+    eq(Core.mirrorThreadUrl(7), "https://crossplay.asir.dev/hn/threads/7.json", "mirror: thread url")
+    eq(Core.MIRROR_FOR[Core.FRONT_PAGE_URL], "https://crossplay.asir.dev/hn/front.json", "mirror: the front page is mirrored")
+    eq(Core.MIRROR_FOR[Core.LISTS[2].url], nil, "mirror: the other lists are not")
+    -- What the front page is read from now is still its own URL; the mirror is looked up by it.
+    eq(Core.LISTS[1].url, Core.FRONT_PAGE_URL, "mirror: the list keeps its origin url")
+end
+
 T.done()

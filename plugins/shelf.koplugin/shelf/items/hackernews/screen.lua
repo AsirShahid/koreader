@@ -600,15 +600,29 @@ end
 function HackerNews:loadList(explicit)
     local list = self:currentList()
     self:online(string.format(_("Loading %s\u{2026}"), list.name), function()
-        local body, err = Net.get(list.url)
-        local stories
-        if body then
+        local function decode(body)
+            if not body then return nil end
             local ok, data = pcall(rapidjson.decode, body)
             if ok and type(data) == "table" and type(data.hits) == "table" then
-                stories = Core.storiesFromHits(data.hits)
-            else
-                err = "Hacker News sent something unreadable"
+                return Core.storiesFromHits(data.hits)
             end
+        end
+        -- The mirror first: one small file, and the front page is the list it carries.
+        -- Algolia itself when the mirror is down or unreadable. A stopped fetch (Back
+        -- dismissing the meter) keeps what is on screen and tries nothing else.
+        local stories, body, err
+        local mirror = Core.MIRROR_FOR[list.url]
+        if mirror then
+            body, err = Net.get(mirror)
+            stories = decode(body)
+            if stories and #stories == 0 then stories = nil end -- an empty mirror file is no answer
+            if not body and err == "stopped" then return end
+        end
+        if not stories then
+            body, err = Net.get(list.url)
+            stories = decode(body)
+            if body and not stories then err = "Hacker News sent something unreadable" end
+            if not body and err == "stopped" then return end
         end
         if stories and #stories > 0 then
             self.stories = stories
@@ -685,8 +699,14 @@ function HackerNews:openArticle(story)
         return self:showDocument(doc)
     end
     self:online(_("Opening\u{2026}"), function()
-        local resp, err, info = Net.get(Core.EXTRACTOR_PREFIX .. story.url,
-            { max_bytes = Core.MAX_ARTICLE_BYTES, total_timeout = 60 })
+        local opts = { max_bytes = Core.MAX_ARTICLE_BYTES, total_timeout = 60 }
+        -- The mirror already holds the extractor's answer for this story, on a host that
+        -- answers one small file; the extractor itself is the fallback for a story it
+        -- lacks (one it could not read) or a mirror that is down.
+        local resp, err, info
+        if story.id and story.id ~= 0 then resp, err, info = Net.get(Core.mirrorArticleUrl(story.id), opts) end
+        if not resp and err ~= "stopped" then resp, err, info = Net.get(Core.EXTRACTOR_PREFIX .. story.url, opts) end
+        if not resp and err == "stopped" then return end -- Back: the list it was asked from stays
         if not resp then
             logger.warn("HN: article failed", err)
             return self:unreachableNotice(err)
@@ -727,14 +747,23 @@ function HackerNews:openThread(story)
     end
     self:online(_("Fetching the thread\u{2026}"), function()
         local scanner = Core.CommentScanner()
-        local ok, err = Net.get(Core.ITEM_URL_PREFIX .. story.id, { on_chunk = function(chunk) return scanner:feed(chunk) end })
-        if not ok then
+        -- The whole body in one request, so the wait runs in the subprocess behind the meter
+        -- and Back can stop it; the scanner is fed here, which is fast and touches no
+        -- network. Streaming it off the socket (on_chunk) ran in place, so the screen and
+        -- every button sat dead for as long as the server took, up to the total timeout.
+        -- 2 MB cap: the biggest thread measured was 249 KB.
+        local opts = { max_bytes = 2 * 1024 * 1024 }
+        local body, err
+        if story.id and story.id ~= 0 then body, err = Net.get(Core.mirrorThreadUrl(story.id), opts) end
+        if not body and err ~= "stopped" then body, err = Net.get(Core.ITEM_URL_PREFIX .. story.id, opts) end
+        if not body and err == "stopped" then return end -- Back: the screen it was asked from stays
+        if not body or not scanner:feed(body) then
             logger.warn("HN: thread failed", err)
             if entry then
                 self:message(_("Could not reach Hacker News. Showing the copy you opened before."), 4)
                 return show_cached(entry)
             end
-            return self:unreachableNotice(err == "stopped" and "Hacker News sent something unreadable" or err)
+            return self:unreachableNotice(err or "Hacker News sent something unreadable")
         end
         local text = Core.threadDocument(story.title, scanner.comments, {
             has_url = story.url ~= "", truncated = scanner:truncated(), total = scanner:totalSeen(),

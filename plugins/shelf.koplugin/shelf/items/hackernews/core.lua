@@ -27,6 +27,20 @@ Core.MAX_STORIES = 30
 Core.FRONT_PAGE_URL = "https://hn.algolia.com/api/v1/search?tags=front_page&hitsPerPage=30"
 Core.ITEM_URL_PREFIX = "https://hn.algolia.com/api/v1/items/"
 
+-- The project's mirror on crossplay.asir.dev (the server's hn-mirror/mirror_hn.py, every 20
+-- minutes). Its files are the two origins' own answers byte for byte, so the parsers here do
+-- not know which they were handed. The firmware reads from it because the origins send 16 KB
+-- TLS records its radio cannot buffer and because it asked the extractor for one article at a
+-- time; on this device it is one small request and no extractor wait. Whatever the mirror
+-- lacks (a story it could not extract, a list that is not the front page) falls to the origin.
+Core.MIRROR_BASE = "https://crossplay.asir.dev/hn"
+Core.MIRROR_FRONT_URL = Core.MIRROR_BASE .. "/front.json"
+-- Keyed by the origin URL the list is fetched from: only the front page is mirrored.
+Core.MIRROR_FOR = { [Core.FRONT_PAGE_URL] = Core.MIRROR_FRONT_URL }
+
+function Core.mirrorArticleUrl(id) return string.format("%s/articles/%d.md", Core.MIRROR_BASE, id) end
+function Core.mirrorThreadUrl(id) return string.format("%s/threads/%d.json", Core.MIRROR_BASE, id) end
+
 --- The lists the screen offers. The C++ has the front page only; the others are the same endpoint with
 -- another tag. ("Best" is not offered: Algolia cannot reproduce news.ycombinator.com/best.)
 Core.LISTS = {
