@@ -31,9 +31,17 @@ function Net.describe(code, status)
     return socketutil.describe_error(code, Net.BLOCK_TIMEOUT, Net.TOTAL_TIMEOUT) or tostring(code)
 end
 
---- A small GET into memory.
+local plainGet
+
+--- A small GET into memory, behind the CrossPlay download meter when run from GameScreen:think.
 function Net.get(url, opts)
     opts = opts or {}
+    return require("shelf/lib/netmeter").offload(function() return plainGet(url, opts) end, {
+        tag = "XKCD", url = url, title = "xkcd", detail = url:match("^%a+://([^/]+)"),
+    })
+end
+
+plainGet = function(url, opts)
     local parts, size = {}, 0
     local capped
     local function sink(chunk)
@@ -72,7 +80,15 @@ One ranged GET, appended to `dest`. Redirects are followed by hand (GitHub sends
 keeping the Range header. A server that ignores Range and answers 200 with the whole file is accepted only
 when starting from byte 0.
 ]]
+local plainRange
+
+--- One chunk of the pack. The pack screen shows its own progress; this is logged (quietly when quick).
 function Net.range(url, dest, from, to)
+    return require("shelf/lib/netmeter").track("XKCD", url, function() return plainRange(url, dest, from, to) end,
+        { quiet = true })
+end
+
+plainRange = function(url, dest, from, to)
     local current = url
     local code, headers, status, body
     for _hop = 0, 5 do

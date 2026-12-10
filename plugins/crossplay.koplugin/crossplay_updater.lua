@@ -38,7 +38,7 @@ end
 -- @treturn table {ok, version, tag, url, notes, err}
 function Updater.latest()
     local body, err = Net.getJSON("https://api.github.com/repos/" .. Updater.repo .. "/releases?per_page=20",
-        { ["Accept"] = "application/vnd.github+json" })
+        { ["Accept"] = "application/vnd.github+json" }, "UPDATE")
     if not body then return { ok = false, err = err } end
     local best
     for _, rel in ipairs(body) do
@@ -69,7 +69,7 @@ function Updater.fetch(release, plugins_dir)
     ffiutil.purgeDir(staging)
     util.makePath(staging)
     local zip = staging .. "/" .. Updater.asset
-    local ok, err = Net.download(release.url, zip, nil, release.bytes)
+    local ok, err = Net.download(release.url, zip, nil, release.bytes, "UPDATE")
     if not ok then return { ok = false, err = err } end
     local reader = Archiver.Reader:new()
     if not reader:open(zip) then

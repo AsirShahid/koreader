@@ -608,7 +608,8 @@ function Wallpapers:paintView(bb, x, y, w, h)
         elseif f.phase == 1 then
             local mb = (f.have or 0) / (1024 * 1024)
             local total = f.total and (f.total / (1024 * 1024)) or nil
-            line = total and string.format(_("Downloading: %.1f of %.1f MB."), mb, total) or _("Starting the download.")
+            line = total and string.format(_("Downloading: %.1f of %.1f MB%s."), mb, total,
+                require("shelf/lib/netmeter").speed(f, f.have or 0)) or _("Starting the download.")
         else
             line = string.format(_("Making wallpaper %d of %d."), math.min(f.index or 1, f.count or 1), f.count or 1)
         end

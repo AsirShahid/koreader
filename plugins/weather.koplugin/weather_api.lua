@@ -24,8 +24,16 @@ local UNITS = {
     metric = { temperature_unit = "celsius", wind_speed_unit = "kmh" },
 }
 
---- GET a URL and decode the JSON body.
+--- GET a URL and decode the JSON body. Logged by the CrossPlay download meter when that plugin is loaded.
 function Api.request(url)
+    local ok, Meter = pcall(require, "crossplay_meter")
+    if ok and type(Meter) == "table" and Meter.track then
+        return Meter.track("WEATHER", url, function() return Api.plainRequest(url) end)
+    end
+    return Api.plainRequest(url)
+end
+
+function Api.plainRequest(url)
     local sink = {}
     socketutil:set_timeout(Api.BLOCK_TIMEOUT, Api.TOTAL_TIMEOUT)
     local code, headers, status = socket.skip(1, http.request{

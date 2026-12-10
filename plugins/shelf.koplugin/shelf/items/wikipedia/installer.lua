@@ -55,6 +55,17 @@ end
 
 --- One GET with manual redirects. `req` is a socket.http request table without url; returns code, headers, status.
 function Installer:get(url, req)
+    -- Logged by the CrossPlay download meter (quietly when quick); the screen shows its own progress.
+    return require("shelf/lib/netmeter").track("WIKIPEDIA", url, function() return self:plainGet(url, req) end, {
+        quiet = true,
+        outcome = function(t, code)
+            if code == 200 or code == 206 then return "complete" end
+            return t.status and ("failed (" .. tostring(code) .. ")") or ("no answer (" .. tostring(code) .. ")")
+        end,
+    })
+end
+
+function Installer:plainGet(url, req)
     local http = require("socket.http")
     local socket = require("socket")
     local socketutil = require("socketutil")

@@ -48,6 +48,16 @@ local function num(v, default) return type(v) == "number" and v or default end
 
 --- One request. Returns the HTTP status (0 on a transport failure), the body, and a message.
 function Bridge:request(method, path, token, body)
+    return require("shelf/lib/netmeter").track("INSTAPAPER", self.base .. path, function()
+        return self:plainRequest(method, path, token, body)
+    end, { outcome = function(t, status)
+        if status == 0 then return "no answer" end
+        if type(status) == "number" and status >= 200 and status < 300 then return "complete" end
+        return "failed (" .. tostring(status) .. ")"
+    end })
+end
+
+function Bridge:plainRequest(method, path, token, body)
     local sink = {}
     local headers = { ["User-Agent"] = Bridge.USER_AGENT, ["Accept"] = "application/json" }
     if token and token ~= "" then headers["Authorization"] = "Bearer " .. token end

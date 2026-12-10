@@ -43,6 +43,12 @@ jobs:
           exit $fail
       - name: Device log tests (cursor, trim recovery, chunking; plain LuaJIT)
         run: CROSSPLAY_CACHE=$HOME/.cache/crossplay-headless tools/crossplay/devlog/run_test.sh
+      - name: Download meter and news rules (plain LuaJIT)
+        run: CROSSPLAY_CACHE=$HOME/.cache/crossplay-headless tools/crossplay/meter/run_test.sh
+      - name: Download meter end to end (headless KOReader against a local slow server)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: tools/crossplay/meter/run_e2e.sh "$PWD/smoke-meter"
       - name: Shelf smoke test (open every game and app)
         env:
           GH_TOKEN: ${{ github.token }}
@@ -64,4 +70,6 @@ jobs:
             smoke.log
             smoke-shelf/
             shelf.log
+            smoke-meter/
+            smoke-meter.ko.log
           retention-days: 3

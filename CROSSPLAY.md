@@ -38,7 +38,8 @@ The plugins are not listed in KOReader's `ota/package.index`, so an upstream upd
 | Weather app | `weather` plugin (Open-Meteo, no key): now, next 12 hours, 7 days, location search, offline cache. Dispatcher action "Show weather". |
 | Power + side-button shortcuts, hold both side keys to refresh | `buttonshortcuts` plugin: actions for holding Home, Menu or either page button, and for both page buttons together (default: full refresh). Includes a key tester. The power button belongs to the PocketBook system, so Power combos are not possible. |
 | Colemak on-screen keyboard | `colemak` plugin: a Colemak layout in the keyboard layout list. |
-| HOOPS, RSS | KOReader's News downloader, preloaded by the setup file with the HOOPS feeds. |
+| HOOPS, RSS, with REFRESH, due-first order, the 45 s budget and SKIP (firmware 2.1.0-ble.29) | KOReader's News downloader, preloaded by the setup file with the HOOPS feeds, driven by `crossplay_news.lua`: Tools > CrossPlay > Refresh news (feeds due) and Refresh all news (also dispatcher actions), longest-unread first, 45 s per feed behind the download meter with Skip and Stop, whole posts kept from a cut feed. See "Download meter and news" below. |
+| Download meter and its log lines (firmware 2.1.0-ble.29/30) | `crossplay_meter.lua` and `crossplay_meterui.lua`: a box with bytes, speed, time left and a bar on Sync Books, the updater, news and the shelf apps; `CrossPlay NET` lines in the device log. |
 | Audiobooks with BookBridge position sync | Third-party [Audiobook Read-Along](https://github.com/stradichenko/audiobook.koplugin) (pinned in `tools/crossplay/thirdparty.txt`, added to the full package only; it updates itself): browse Audiobookshelf, download, listen over Bluetooth, sync your place with Audiobookshelf. BookBridge then moves the ebook to the same sentence, and back. The Verta has no speaker: pair headphones first. |
 | Games folder (25 games) and Apps folder (Study, Hacker News, xkcd, Instapaper, Wallpapers, Wikipedia packs, Calculator, Notes, Reading Stats) | `shelf` plugin: Tools > Games and Tools > Apps, also as dispatcher actions for a button or gesture. See "Games and apps" below. |
 | OPDS catalog, Calibre | Built into KOReader (OPDS, Calibre wireless). |
@@ -60,6 +61,36 @@ play from CrossPlay is left out; pass-and-play on one device stays.
 - UI tests (headless KOReader): `tools/crossplay/headless/run.sh tools/crossplay/shelf/tests/<id>_ui_test.lua SHOTS`.
 - Every item at once: `tools/crossplay/headless/run.sh tools/crossplay/shelf/tests/all_items_smoke.lua SHOTS 900`
   opens each item, checks it draws without errors and closes cleanly (`SHELF_ONLY=id1,id2` to limit).
+
+## Download meter and news
+
+`crossplay_meter.lua` hooks LuaSocket's `socket.http` where every request passes (`http.open` once per
+connection, and the handle's `receivestatusline`, `receiveheaders` and `receivebody`). The hooks do nothing
+unless a request is tracked with `Meter.track(tag, url, fn)`. `crossplay_net`, Weather, News and the
+shelf's `net.lua` files track theirs. A tracked request writes `CrossPlay NET` lines to KOReader's log.
+A quick clean request (under 3 s) writes one line. A slow, failed, cut or cancelled one writes three: the
+outcome, bytes, time and body speed; then answer and first-byte times, connections, connect time, the
+longest gap, Wi-Fi signal (`/proc/net/wireless`) at both ends and free memory; then the time spent in the
+caller's own sink. Query strings and logins never reach the log.
+
+`crossplay_meterui.lua` draws the box. `MeterUI.run(task, opts)` runs the task in a Trapper subprocess,
+which writes a small progress file (`cache/crossplay-meter-*.txt`) that the box reads each second. When the
+box ends the subprocess (Skip, Stop, Cancel, a budget), it writes the request's log lines from that file
+(`Meter.revive`). `MeterUI.offload(fn, opts)` serves code written as `body, err = get(url)`: inside
+`MeterUI.wrap`, which `GameScreen:think` now uses, the request goes behind the box; anywhere else it runs in
+place, still logged. The shelf reaches all of this through `shelf/lib/netmeter.lua`, which falls back to
+plain calls when the CrossPlay plugin is not loaded.
+
+`crossplay_news.lua` drives KOReader's unmodified News downloader one feed at a time, with the X4's rule
+(`rss::refreshOrder`): feeds not read within 30 minutes (or all of them), the one read longest ago first,
+read times kept in the `crossplay` setting `news_checked`. Each feed's XML is fetched behind the meter
+(45 s, Skip and Stop). A cut feed is closed after its last whole post. The XML goes into News
+downloader's cache, marked fresh for 5 minutes, and `processFeedSource` builds the EPUBs as before.
+If News downloader no longer has `processFeedSource`, the refresh falls back to its own Sync news feeds.
+
+Tests: `tools/crossplay/meter/run_test.sh` (pure logic, mutation-checked) and `tools/crossplay/meter/run_e2e.sh
+[SHOTS]` (headless KOReader against `slow_server.py`: Sync Books with Skip, a news refresh with a trickling
+feed cut at the budget, nothing due, a shelf request behind the box, a stall cancelled from the box).
 
 ## Device log
 

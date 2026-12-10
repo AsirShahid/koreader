@@ -1248,9 +1248,11 @@ function XKCD:downloadStep()
     end
     dl.totals[file] = info.total
     local now = fsize(part) or (have + info.got)
-    self.notice.message = string.format(_("Fetching %s: %d of %d MB. Stop keeps what has arrived."),
+    dl.fetched = (dl.fetched or 0) + (info.got or 0)
+    self.notice.message = string.format(_("Fetching %s: %d of %d MB%s. Stop keeps what has arrived."),
         file == "index.dat" and _("the index") or file == "text.dat" and _("the text") or _("the comics"),
-        math.floor(now / 1048576), math.ceil((info.total or now) / 1048576))
+        math.floor(now / 1048576), math.ceil((info.total or now) / 1048576),
+        require("shelf/lib/netmeter").speed(dl, dl.fetched))
     self:refreshBody()
     if info.complete then dl.i = dl.i + 1 end
     self:later(0.05, function() self:downloadStep() end)

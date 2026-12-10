@@ -52,7 +52,7 @@ function BookSync.fetchManifest(creds, opts)
     if opts.scope == "all" then table.insert(query, "all=1") end
     if opts.originals then table.insert(query, "originals=1") end
     local target = creds.server .. "/inbox/manifest" .. (#query > 0 and ("?" .. table.concat(query, "&")) or "")
-    local body, err = Net.getJSON(target, BookSync.authHeaders(creds))
+    local body, err = Net.getJSON(target, BookSync.authHeaders(creds), "MANIFEST")
     if not body then
         return { ok = false, err = err }
     end
@@ -106,7 +106,7 @@ function BookSync.download(creds, book)
         local ok, err = util.makePath(dir)
         if not ok then return false, "could not create " .. dir .. ": " .. tostring(err) end
     end
-    return Net.download(Net.absolute(creds.server .. "/", book.url), book.dest, BookSync.authHeaders(creds), book.bytes)
+    return Net.download(Net.absolute(creds.server .. "/", book.url), book.dest, BookSync.authHeaders(creds), book.bytes, "BOOK")
 end
 
 function BookSync.label(book)

@@ -51,8 +51,14 @@ local function request(target, make_sink, block, total)
     return "too many redirects"
 end
 
---- GET a URL into a string.
+--- GET a URL into a string, behind the CrossPlay download meter when run from GameScreen:think.
 function Net.get(target, block, total)
+    return require("shelf/lib/netmeter").offload(function() return Net.plainGet(target, block, total) end, {
+        tag = "SHELF", url = target, title = require("gettext")("Downloading"), detail = target:match("^%a+://([^/]+)"),
+    })
+end
+
+function Net.plainGet(target, block, total)
     block, total = block or BLOCK_TIMEOUT, total or TOTAL_TIMEOUT
     local chunks
     socketutil:set_timeout(block, total)
@@ -66,9 +72,16 @@ function Net.get(target, block, total)
     return table.concat(chunks), nil, code
 end
 
---- GET a URL into `dest` through dest .. ".part". `progress(bytes)` is called as data arrives.
+--- GET a URL into `dest` through dest .. ".part". `progress(bytes)` is called as data arrives when it runs
+-- in place; behind the CrossPlay download meter (from GameScreen:think) the meter shows it instead.
 -- @return bytes written, or nil and a message
 function Net.download(target, dest, progress, block, total)
+    return require("shelf/lib/netmeter").offload(function()
+        return Net.plainDownload(target, dest, progress, block, total)
+    end, { tag = "SHELF", url = target, title = require("gettext")("Downloading"), detail = target:match("^%a+://([^/]+)") })
+end
+
+function Net.plainDownload(target, dest, progress, block, total)
     block, total = block or 30, total or 900
     local part = dest .. ".part"
     os.remove(part)

@@ -33,8 +33,19 @@ function Net.describe(code, status)
     return why or tostring(code)
 end
 
+local plainGet
+
+--- One GET. Behind the CrossPlay download meter when run from GameScreen:think; streaming (on_chunk)
+-- stays in place, since its callback has to run here.
 function Net.get(url, opts)
     opts = opts or {}
+    return require("shelf/lib/netmeter").offload(function() return plainGet(url, opts) end, {
+        tag = "HN", url = url, title = require("gettext")("Hacker News"), detail = url:match("^%a+://([^/]+)"),
+        in_place = opts.on_chunk ~= nil,
+    })
+end
+
+plainGet = function(url, opts)
     local parts, size = {}, 0
     local stopped
     local function sink(chunk)

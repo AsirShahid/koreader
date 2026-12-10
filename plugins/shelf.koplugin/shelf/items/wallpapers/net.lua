@@ -29,8 +29,16 @@ local function describe(code, status)
     return tostring(status or code or "No network connection.")
 end
 
+local rangedPlain
+
 --- One ranged GET with redirects followed by hand. Returns body, headers, final_url or nil, reason.
+-- Logged by the CrossPlay download meter (quietly when quick); the screen shows its own progress.
 local function ranged(url, first, last)
+    return require("shelf/lib/netmeter").track("WALLPAPER", url, function() return rangedPlain(url, first, last) end,
+        { quiet = true })
+end
+
+rangedPlain = function(url, first, last)
     local current = url
     for _hop = 0, 5 do
         local sink = {}

@@ -12,6 +12,7 @@ local socket = require("socket")
 local socketutil = require("socketutil")
 local url = require("socket.url")
 
+local Meter = require("crossplay_meter")
 local VERSION = require("crossplay_version")
 
 local Net = {
@@ -61,9 +62,13 @@ local function request(req, max_redirects)
     return "too many redirects", nil, nil
 end
 
---- GET a URL and decode its JSON body.
+--- GET a URL and decode its JSON body. Tracked by the download meter (crossplay_meter) as `tag`.
 -- @treturn table|nil decoded body, or nil plus an error string
-function Net.getJSON(target, headers)
+function Net.getJSON(target, headers, tag)
+    return Meter.track(tag or "JSON", target, function() return Net.getJSONUntracked(target, headers) end)
+end
+
+function Net.getJSONUntracked(target, headers)
     local sink = {}
     local h = { ["User-Agent"] = Net.user_agent, ["Accept"] = "application/json" }
     for k, v in pairs(headers or {}) do h[k] = v end
@@ -90,7 +95,11 @@ end
 --- PUT a JSON body (already encoded) and decode the JSON answer. Short timeouts: this runs after a
 -- sync, and a slow server must not hold the reader up.
 -- @treturn table|nil decoded body, or nil plus an error string
-function Net.putJSON(target, body, headers)
+function Net.putJSON(target, body, headers, tag)
+    return Meter.track(tag or "PUT", target, function() return Net.putJSONUntracked(target, body, headers) end)
+end
+
+function Net.putJSONUntracked(target, body, headers)
     local sink = {}
     local h = {
         ["User-Agent"] = Net.user_agent,
@@ -118,9 +127,17 @@ function Net.putJSON(target, body, headers)
     return decoded
 end
 
---- Stream a URL to a file through <dest>.part, then rename. Checks the size when known.
+--- Stream a URL to a file through <dest>.part, then rename. Checks the size when known. Tracked by the
+-- download meter as `tag`, with the expected size for its bar.
 -- @treturn boolean ok, string|nil error
-function Net.download(target, dest, headers, expected_bytes)
+function Net.download(target, dest, headers, expected_bytes, tag)
+    local total = (expected_bytes and expected_bytes > 0) and expected_bytes or nil
+    return Meter.track(tag or "FILE", target, function()
+        return Net.downloadUntracked(target, dest, headers, expected_bytes)
+    end, { total = total })
+end
+
+function Net.downloadUntracked(target, dest, headers, expected_bytes)
     local part = dest .. ".part"
     os.remove(part)
     local h = { ["User-Agent"] = Net.user_agent, ["Accept-Encoding"] = "identity" }

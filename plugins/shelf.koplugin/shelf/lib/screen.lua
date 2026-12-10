@@ -23,7 +23,8 @@ Subclass it:
 Helpers: self:refresh(mode) repaints (mode "ui" default, "fast" for quick cursor moves, "full" to clean
 ghosting), self:rebuild() re-lays out (after footer buttons change), self:setStatus(text) sets the
 line under the title, self:later(secs, fn) schedules work that is cancelled when the screen closes,
-self:think(fn) shows "Thinking..." then runs fn on the next tick (for AI moves), self:message(text),
+self:think(fn) shows "Thinking..." then runs fn on the next tick (for AI moves; a download inside fn
+shows the CrossPlay download meter and can be cancelled, see shelf/lib/netmeter.lua), self:message(text),
 self:ask(text, ok_text, on_ok), self:choose(title, entries), self:input(title, initial, on_done),
 self:close().
 ]]
@@ -280,7 +281,7 @@ end
 function GameScreen:think(fn, label)
     self:setStatus(label or _("Thinking\u{2026}"))
     UIManager:forceRePaint()
-    self:later(0.05, fn)
+    self:later(0.05, function() require("shelf/lib/netmeter").wrap(fn) end)
 end
 
 function GameScreen:message(text, timeout)

@@ -142,7 +142,7 @@ function DevLog.upload(args)
             limit = math.floor(limit / 2)
             chunk = DevLog.nextChunk(content, offset, limit)
         end
-        local reply, err = Net.putJSON(url, body, headers)
+        local reply, err = Net.putJSON(url, body, headers, "LOG")
         if not reply then
             return { ok = false, err = err, sent_bytes = sent, chunks = chunks,
                      cursor = { gen = gen, offset = offset, fp = DevLog.fingerprint(content, offset) } }

@@ -7,6 +7,8 @@ Brings the CrossPlay firmware's server features to KOReader:
   * One-time setup from crossplay-setup.lua (progress sync login, OPDS catalog, news feeds, settings).
   * Updates for the fork's plugins from GitHub releases.
   * The device log: KOReader's crash.log goes up to the sync server after a sync (crossplay_devlog).
+  * A download meter on every download it makes, and log lines that say why one was slow (crossplay_meter).
+  * News (HOOPS) read like the X4 reads it: due feeds first, 45 s each, Skip and Stop (crossplay_news).
 
 Progress sync itself is KOReader's own Progress sync plugin pointed at the same server; the login it
 stores is the one Sync Books uses, so there is a single place to sign in.
@@ -30,6 +32,9 @@ local T = require("ffi/util").template
 
 local BookSync = require("crossplay_booksync")
 local DevLog = require("crossplay_devlog")
+local Meter = require("crossplay_meter")
+local MeterUI = require("crossplay_meterui")
+local News = require("crossplay_news")
 local Setup = require("crossplay_setup")
 local Updater = require("crossplay_updater")
 local VERSION = require("crossplay_version")
@@ -98,6 +103,12 @@ function CrossPlay:onDispatcherRegisterActions()
     Dispatcher:registerAction("crossplay_sync_books", {
         category = "none", event = "CrossPlaySyncBooks", title = _("CrossPlay: sync books"), general = true,
     })
+    Dispatcher:registerAction("crossplay_news_refresh", {
+        category = "none", event = "CrossPlayNewsRefresh", title = _("CrossPlay: refresh news (feeds due)"), general = true,
+    })
+    Dispatcher:registerAction("crossplay_news_refresh_all", {
+        category = "none", event = "CrossPlayNewsRefreshAll", title = _("CrossPlay: refresh all news"), general = true,
+    })
 end
 
 --- The progress sync login (KOReader's Progress sync plugin), which the inbox also accepts.
@@ -139,15 +150,18 @@ function CrossPlay:onCrossPlaySyncBooks()
     return true
 end
 
---- Entry point for both the menu (interactive) and the Wi-Fi check (auto).
-function CrossPlay:syncBooks(auto)
+--- Entry point for both the menu (interactive) and the Wi-Fi check (auto). `after` runs when it is over,
+-- however it ended (the Wi-Fi check refreshes news then).
+function CrossPlay:syncBooks(auto, after)
     if CrossPlay.syncing then
         if not auto then UIManager:show(InfoMessage:new{ text = _("Sync Books is already running."), timeout = 2 }) end
+        if after then after() end
         return
     end
     local creds, err = self:getCredentials()
     if not creds then
         if not auto then UIManager:show(InfoMessage:new{ text = err }) end
+        if after then after() end
         return
     end
     local run = function()
@@ -162,10 +176,11 @@ function CrossPlay:syncBooks(auto)
             -- The log goes up with the sync, success or not: a failed run is the one most worth reading.
             pcall(self.uploadLogWrapped, self, false)
             CrossPlay.syncing = false
+            if after then UIManager:nextTick(after) end
         end)
     end
     if auto then
-        if NetworkMgr:isOnline() then run() end
+        if NetworkMgr:isOnline() then run() elseif after then after() end
     else
         NetworkMgr:runWhenOnline(run)
     end
@@ -175,9 +190,17 @@ function CrossPlay:syncBooksWrapped(creds, auto)
     local books_dir = self.settings.books_dir
     local opts = { scope = self.settings.scope, originals = self.settings.originals }
     -- In auto mode the check is invisible and a tap anywhere simply cancels it.
-    local completed, result = Trapper:dismissableRunInSubprocess(function()
-        return BookSync.fetchManifest(creds, opts)
-    end, (not auto) and _("Asking the server for your book list…\n\nTap to cancel.") or true)
+    local completed, result
+    if auto then
+        completed, result = Trapper:dismissableRunInSubprocess(function()
+            return BookSync.fetchManifest(creds, opts)
+        end, true)
+    else
+        local _choice
+        completed, _choice, result = MeterUI.run(function()
+            return BookSync.fetchManifest(creds, opts)
+        end, { title = _("Sync Books"), detail = _("Asking the server for your book list") })
+    end
     if not completed then
         Trapper:reset()
         return
@@ -220,35 +243,50 @@ function CrossPlay:syncBooksWrapped(creds, auto)
     end
 
     util.makePath(books_dir)
-    local got, failed, stopped = {}, {}, false
+    local got, failed, skipped_now, stopped = {}, {}, {}, false
+    local started = os.time()
+    local dialog = MeterUI.dialog{
+        title = _("Sync Books"),
+        buttons = { { id = "skip", text = _("Skip") }, { id = "stop", text = _("Stop") } },
+    }
+    local left = total
     for i, book in ipairs(missing) do
-        local text = T(_("Sync Books: %1 of %2\n\n%3\n%4\n\nTap to stop."),
-            i, #missing, BookSync.label(book), BookSync.humanSize(book.bytes))
-        local done, ok, err = Trapper:dismissableRunInSubprocess(function()
+        local detail = T(_("Book %1 of %2: %3"), i, #missing, BookSync.label(book))
+        if #missing > 1 then detail = detail .. "\n" .. T(_("%1 left in all"), BookSync.humanSize(left)) end
+        local done, choice, ok, err = MeterUI.run(function()
             return BookSync.download(creds, book)
-        end, text)
+        end, { dialog = dialog, keep = true, detail = detail, total = (book.bytes or 0) > 0 and book.bytes or nil })
+        left = math.max(0, left - (book.bytes or 0))
         if not done then
             os.remove(book.dest .. ".part")
-            stopped = true
-            break
-        end
-        if ok then
+            if choice == "skip" then
+                table.insert(skipped_now, book)
+            else
+                stopped = true
+                break
+            end
+        elseif ok then
             table.insert(got, book)
         else
             table.insert(failed, BookSync.label(book) .. ": " .. tostring(err))
         end
     end
+    MeterUI.close(dialog)
     Trapper:reset()
+    Meter.log(string.format("CrossPlay SYNC %d of %d downloaded, %d skipped, %d failed%s, %d already here, %d s",
+        #got, #missing, #skipped_now, #failed, stopped and ", stopped" or "", have, os.time() - started))
 
     self.settings.last_sync = os.time()
-    self.settings.last_result = string.format("%d downloaded, %d already here, %d failed%s",
-        #got, have, #failed, stopped and ", stopped" or "")
+    self.settings.last_result = string.format("%d downloaded, %d already here, %d failed%s%s",
+        #got, have, #failed, #skipped_now > 0 and string.format(", %d skipped", #skipped_now) or "",
+        stopped and ", stopped" or "")
     self:save()
     self:refreshFileBrowser()
 
     local lines = {}
     table.insert(lines, T(_("Downloaded %1 of %2 missing books."), #got, #missing))
     table.insert(lines, T(_("Already here: %1."), have))
+    if #skipped_now > 0 then table.insert(lines, T(_("Skipped: %1 (they download next time)."), #skipped_now)) end
     if stopped then table.insert(lines, _("Stopped before the end.")) end
     if skipped > 0 then table.insert(lines, T(_("Skipped %1 entries with unusable names."), skipped)) end
     if #failed > 0 then
@@ -267,26 +305,74 @@ function CrossPlay:refreshFileBrowser()
     end
 end
 
---- Wi-Fi came up. Only in the library, at most every few hours, and never twice at once.
+--- Wi-Fi came up. Books: only in the library, at most every few hours, and never twice at once. News
+-- (when turned on) after that, reading only the feeds that are due, so a quick reconnect costs nothing.
 function CrossPlay:onNetworkConnected()
+    -- The signal goes in the log with every join, as on the X4: a slow download is read against it.
+    if not CrossPlay.last_link_log or os.time() - CrossPlay.last_link_log > 60 then
+        CrossPlay.last_link_log = os.time()
+        logger.info("CrossPlay WIFI connected: " .. Meter.describeLink())
+    end
     if not self.ui.document then self:scheduleLogUpload() end
-    if self.ui.document or self.settings.on_wifi == "off" then return end
+    if self.ui.document then return end
     local now = os.time()
     local every = (tonumber(self.settings.check_every_hours) or 6) * 3600
-    if CrossPlay.last_auto and now - CrossPlay.last_auto < every then return end
-    if self.settings.last_check and now - self.settings.last_check < every then return end
-    CrossPlay.last_auto = now
+    local books_due = self.settings.on_wifi ~= "off"
+        and not (CrossPlay.last_auto and now - CrossPlay.last_auto < every)
+        and not (self.settings.last_check and now - self.settings.last_check < every)
+    local news_due = self.settings.on_wifi_news and self.ui.newsdownloader
+        and not (CrossPlay.last_news_auto and now - CrossPlay.last_news_auto < 10 * 60)
+    if not books_due and not news_due then return end
+    if books_due then CrossPlay.last_auto = now end
+    if news_due then CrossPlay.last_news_auto = now end
+    local function news()
+        if news_due and not self.ui.document then self:refreshNews("due", true) end
+    end
     UIManager:scheduleIn(3, function()
-        if self.ui.document or self.settings.on_wifi == "off" then return end
-        self:syncBooks(true)
-        if self.settings.on_wifi_news and self.ui.newsdownloader then
-            UIManager:scheduleIn(1, function()
-                if not CrossPlay.syncing then
-                    self.ui.newsdownloader:loadConfigAndProcessFeedsWithUI()
-                end
-            end)
+        if self.ui.document then return end
+        if books_due and self.settings.on_wifi ~= "off" then
+            self:syncBooks(true, news)
+        else
+            news()
         end
     end)
+end
+
+-- News ---------------------------------------------------------------------
+
+function CrossPlay:onCrossPlayNewsRefresh()
+    self:refreshNews("due", false)
+    return true
+end
+
+function CrossPlay:onCrossPlayNewsRefreshAll()
+    self:refreshNews("all", false)
+    return true
+end
+
+--- scope "due": feeds not read in the last 30 minutes; "all": every feed. Both longest-unread first.
+function CrossPlay:refreshNews(scope, auto)
+    if CrossPlay.news_running or CrossPlay.syncing then
+        if not auto then UIManager:show(InfoMessage:new{ text = _("A refresh or sync is already running."), timeout = 2 }) end
+        return
+    end
+    local run = function()
+        Trapper:wrap(function()
+            CrossPlay.news_running = true
+            local ok, e = pcall(News.runWrapped, self, scope, auto)
+            CrossPlay.news_running = false
+            if not ok then
+                logger.err("CrossPlay NEWS: refresh failed:", e)
+                Trapper:reset()
+                if not auto then UIManager:show(InfoMessage:new{ text = T(_("The news refresh stopped with an error:\n%1"), tostring(e)) }) end
+            end
+        end)
+    end
+    if auto then
+        if NetworkMgr:isOnline() then run() end
+    else
+        NetworkMgr:runWhenOnline(run)
+    end
 end
 
 -- Device log ---------------------------------------------------------------
@@ -383,9 +469,9 @@ end
 function CrossPlay:checkForUpdates()
     NetworkMgr:runWhenOnline(function()
         Trapper:wrap(function()
-            local completed, rel = Trapper:dismissableRunInSubprocess(function()
+            local completed, _c, rel = MeterUI.run(function()
                 return Updater.latest()
-            end, _("Checking GitHub for CrossPlay updates…"))
+            end, { title = _("CrossPlay updates"), detail = _("Checking GitHub for a newer release") })
             Trapper:reset()
             if not completed then return end
             if not (rel and rel.ok) then
@@ -407,9 +493,10 @@ function CrossPlay:checkForUpdates()
                 return
             end
             local plugins_dir = self:pluginsDir()
-            local done, res = Trapper:dismissableRunInSubprocess(function()
+            local done, _c2, res = MeterUI.run(function()
                 return Updater.fetch(rel, plugins_dir)
-            end, _("Downloading the update…"))
+            end, { title = _("CrossPlay updates"), detail = T(_("Downloading CrossPlay %1"), rel.version),
+                total = tonumber(rel.bytes) })
             Trapper:reset()
             if not done then return end
             if not (res and res.ok) then
@@ -440,7 +527,7 @@ end
 function CrossPlay:showAbout()
     local creds = self:getCredentials()
     UIManager:show(InfoMessage:new{
-        text = T(_("CrossPlay %1\n\nServer: %2\nBooks folder: %3\nBooks to sync: %4\nLast check: %5\nLast sync: %6\n%7\n\nPlugins folder: %8"),
+        text = T(_("CrossPlay %1\n\nServer: %2\nBooks folder: %3\nBooks to sync: %4\nLast check: %5\nLast sync: %6\n%7\n\nLast news refresh: %9\n%10\n\nPlugins folder: %8"),
             VERSION,
             creds and (creds.server .. " (" .. creds.username .. ")") or _("not signed in"),
             self.settings.books_dir,
@@ -448,7 +535,9 @@ function CrossPlay:showAbout()
             when(self.settings.last_check),
             when(self.settings.last_sync),
             self.settings.last_result or "",
-            self:pluginsDir()),
+            self:pluginsDir(),
+            when(self.settings.news_last),
+            self.settings.news_result or ""),
     })
 end
 
@@ -460,6 +549,16 @@ function CrossPlay:addToMainMenu(menu_items)
             {
                 text = _("Sync books now"),
                 callback = function() self:syncBooks(false) end,
+            },
+            {
+                text = _("Refresh news (feeds due)"),
+                help_text = _("Reads the news feeds (HOOPS and the rest of News downloader's list) not read in the last 30 minutes, the one read longest ago first, 45 seconds each, with a download meter, Skip and Stop. A stopped refresh carries on where it stopped next time."),
+                callback = function() self:refreshNews("due", false) end,
+            },
+            {
+                text = _("Refresh all news"),
+                help_text = _("Reads every news feed again, however recently it was read, the one read longest ago first."),
+                callback = function() self:refreshNews("all", false) end,
             },
             {
                 text_func = function()
