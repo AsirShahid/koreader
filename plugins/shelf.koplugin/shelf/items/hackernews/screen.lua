@@ -611,12 +611,20 @@ function HackerNews:loadList(explicit)
         -- Algolia itself when the mirror is down or unreadable. A stopped fetch (Back
         -- dismissing the meter) keeps what is on screen and tries nothing else.
         local stories, body, err
+        local source = "origin"
         local mirror = Core.MIRROR_FOR[list.url]
         if mirror then
             body, err = Net.get(mirror)
             stories = decode(body)
             if stories and #stories == 0 then stories = nil end -- an empty mirror file is no answer
             if not body and err == "stopped" then return end
+            if stories then
+                source = "mirror"
+            else
+                -- Named, because a mirror that has quietly stopped updating looks exactly like
+                -- an origin that answered, and the fallback is otherwise invisible.
+                logger.warn("HN: mirror list failed, asking the origin", err)
+            end
         end
         if not stories then
             body, err = Net.get(list.url)
@@ -624,6 +632,7 @@ function HackerNews:loadList(explicit)
             if body and not stories then err = "Hacker News sent something unreadable" end
             if not body and err == "stopped" then return end
         end
+        logger.info("HN: list", list.id, source, stories and #stories or 0, err or "")
         if stories and #stories > 0 then
             self.stories = stories
             self.stories_when = os.time()
@@ -704,9 +713,17 @@ function HackerNews:openArticle(story)
         -- answers one small file; the extractor itself is the fallback for a story it
         -- lacks (one it could not read) or a mirror that is down.
         local resp, err, info
-        if story.id and story.id ~= 0 then resp, err, info = Net.get(Core.mirrorArticleUrl(story.id), opts) end
+        local source = "extractor"
+        if story.id and story.id ~= 0 then
+            resp, err, info = Net.get(Core.mirrorArticleUrl(story.id), opts)
+            if resp then source = "mirror" else logger.info("HN: mirror article had nothing, asking the extractor", story.id, err) end
+        end
         if not resp and err ~= "stopped" then resp, err, info = Net.get(Core.EXTRACTOR_PREFIX .. story.url, opts) end
-        if not resp and err == "stopped" then return end -- Back: the list it was asked from stays
+        if not resp and err == "stopped" then
+            logger.info("HN: stopped with Back", "article", story.id)
+            return -- Back: the list it was asked from stays
+        end
+        if resp then logger.info("HN: article", story.id, source, #resp) end
         if not resp then
             logger.warn("HN: article failed", err)
             return self:unreachableNotice(err)
@@ -754,9 +771,16 @@ function HackerNews:openThread(story)
         -- 2 MB cap: the biggest thread measured was 249 KB.
         local opts = { max_bytes = 2 * 1024 * 1024 }
         local body, err
-        if story.id and story.id ~= 0 then body, err = Net.get(Core.mirrorThreadUrl(story.id), opts) end
+        local source = "origin"
+        if story.id and story.id ~= 0 then
+            body, err = Net.get(Core.mirrorThreadUrl(story.id), opts)
+            if body then source = "mirror" else logger.info("HN: mirror thread had nothing, asking the origin", story.id, err) end
+        end
         if not body and err ~= "stopped" then body, err = Net.get(Core.ITEM_URL_PREFIX .. story.id, opts) end
-        if not body and err == "stopped" then return end -- Back: the screen it was asked from stays
+        if not body and err == "stopped" then
+            logger.info("HN: stopped with Back", "thread", story.id)
+            return -- Back: the screen it was asked from stays
+        end
         if not body or not scanner:feed(body) then
             logger.warn("HN: thread failed", err)
             if entry then
@@ -765,6 +789,7 @@ function HackerNews:openThread(story)
             end
             return self:unreachableNotice(err or "Hacker News sent something unreadable")
         end
+        logger.info("HN: thread", story.id, source, #body, #scanner.comments .. " comments")
         local text = Core.threadDocument(story.title, scanner.comments, {
             has_url = story.url ~= "", truncated = scanner:truncated(), total = scanner:totalSeen(),
             root_paragraphs = scanner.root_paragraphs,
