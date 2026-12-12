@@ -21,6 +21,16 @@ check("colemak loaded", fm.colemak ~= nil)
 check("colemak layout registered",
     require("ui/widget/virtualkeyboard").lang_to_keyboard_layout.colemak == "en_colemak_keyboard")
 fm.crossplay.settings.on_wifi = "off"
+do
+    local items = {}
+    fm.crossplay:addToMainMenu(items)
+    local found = false
+    for _, it in ipairs(items.crossplay.sub_item_table) do
+        if it.text == "Test front light (writes to the log)" then found = true end
+    end
+    check("CrossPlay: Test front light entry", found)
+    check("light probe not installed off PocketBook", require("crossplay_light").installed == false)
+end
 
 fm.menu:onShowMenu()
 UIManager:scheduleIn(1, function()

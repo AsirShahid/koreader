@@ -1,0 +1,210 @@
+--[[--
+Front-light probe for PocketBook readers (CrossPlay).
+
+On the Verta (PB635, firmware 6.12) the light turns on and off from KOReader, but the level does not move:
+min, max, the slider and the +/- buttons all leave it where it is. KOReader sets the level with inkview's
+SetFrontlightState and reads it straight back with GetFrontlightState, so a firmware that ignores the call,
+or answers with a fixed value, both look like this. This module writes what the firmware says to the log:
+
+  * every level or warmth change KOReader makes: "CrossPlay LIGHT set level 40: level=12 on=1 warmth=0 -> ..."
+    (at most MAX_LINES per start, as sliders send many changes);
+  * once per start, the light nodes in /sys/class/backlight and /sys/class/leds (value, max, writable or not)
+    and the light keys in PocketBook's global.cfg;
+  * Light.test(): a fixed sequence (low, high, the raw inkview call, warmth low and high, then restore), with a
+    pause after each step because firmware can apply light changes late.
+
+Nothing here changes how the light is set; it only reads and logs. It is installed for PocketBook devices only.
+]]
+
+local lfs = require("libs/libkoreader-lfs")
+local logger = require("logger")
+
+local Light = {
+    MAX_LINES = 40,
+    lines = 0,
+    installed = false,
+    inventory_logged = false,
+}
+
+local function inkview()
+    local ok, iv = pcall(require, "ffi/inkview")
+    return ok and iv or nil
+end
+
+--- What the firmware reports right now: { level, on, warmth } (numbers, or "err" when the call is missing).
+function Light.state()
+    local iv = inkview()
+    if not iv then return nil end
+    local function get(fn)
+        local ok, v = pcall(function() return iv[fn]() end)
+        return ok and tonumber(v) or "err"
+    end
+    return { level = get("GetFrontlightState"), on = get("GetFrontlightEnabled"), warmth = get("GetFrontlightColor") }
+end
+
+function Light.fmt(s)
+    if not s then return "no inkview" end
+    return string.format("level=%s on=%s warmth=%s", tostring(s.level), tostring(s.on), tostring(s.warmth))
+end
+
+local function readLine(path)
+    local fh = io.open(path, "r")
+    if not fh then return "-" end
+    local v = fh:read("*l") or ""
+    fh:close()
+    return v
+end
+
+local function writable(path)
+    -- Opening for update writes nothing; it only tells whether this user may write the node.
+    local fh = io.open(path, "r+")
+    if fh then fh:close(); return "rw" end
+    return "ro"
+end
+
+--- The light nodes the kernel exposes, one line each.
+function Light.sysfs(bases)
+    local out = {}
+    for _, base in ipairs(bases or { "/sys/class/backlight", "/sys/class/leds" }) do
+        local ok, iter, dir = pcall(lfs.dir, base)
+        if ok and iter then
+            for name in iter, dir do
+                local lname = name:lower()
+                local relevant = base:find("backlight", 1, true) or lname:find("light", 1, true) or lname:find("warm", 1, true)
+                    or lname:find("cold", 1, true) or lname:find("cool", 1, true) or lname:find("front", 1, true)
+                    or lname:find("lcd", 1, true) or lname:find("fl", 1, true)
+                if name ~= "." and name ~= ".." and relevant then
+                    local p = base .. "/" .. name
+                    table.insert(out, string.format("%s brightness=%s(%s) actual=%s max=%s", p,
+                        readLine(p .. "/brightness"), writable(p .. "/brightness"),
+                        readLine(p .. "/actual_brightness"), readLine(p .. "/max_brightness")))
+                end
+            end
+        else
+            table.insert(out, base .. " unreadable")
+        end
+    end
+    if #out == 0 then table.insert(out, "no light nodes found") end
+    return out
+end
+
+--- Light-related lines from PocketBook's own settings (auto light, warmth schedule and the like).
+function Light.configLines(path)
+    local out = {}
+    local fh = io.open(path or "/mnt/ext1/system/config/global.cfg", "r")
+    if not fh then return { "global.cfg unreadable" } end
+    for line in fh:lines() do
+        local l = line:lower()
+        if l:find("light", 1, true) or l:find("bright", 1, true) or l:find("front", 1, true) or l:find("warm", 1, true)
+            or l:find("smart", 1, true) or l:find("temperature", 1, true) or l:find("auto_fl", 1, true) then
+            table.insert(out, line)
+            if #out >= 20 then break end
+        end
+    end
+    fh:close()
+    if #out == 0 then table.insert(out, "no light keys in global.cfg") end
+    return out
+end
+
+function Light.logInventory(force)
+    if Light.inventory_logged and not force then return end
+    Light.inventory_logged = true
+    for _, l in ipairs(Light.sysfs()) do logger.info("CrossPlay LIGHT node " .. l) end
+    for _, l in ipairs(Light.configLines()) do logger.info("CrossPlay LIGHT cfg " .. l) end
+end
+
+function Light.note(text)
+    if Light.lines >= Light.MAX_LINES then return end
+    Light.lines = Light.lines + 1
+    logger.info("CrossPlay LIGHT " .. text)
+    if Light.lines == Light.MAX_LINES then logger.info("CrossPlay LIGHT (more changes not logged this start)") end
+end
+
+--- Wraps the power device's level and warmth setters with before/after logging. PocketBook only.
+function Light.install(Device)
+    if Light.installed then return false end
+    if not (Device and Device.isPocketBook and Device:isPocketBook() and Device:hasFrontlight()) then return false end
+    local powerd = Device:getPowerDevice()
+    if not powerd then return false end
+    Light.installed = true
+    local set_level, set_warmth = powerd.setIntensityHW, powerd.setWarmthHW
+    if set_level then
+        powerd.setIntensityHW = function(pd, v)
+            local before = Light.state()
+            local r = set_level(pd, v)
+            pcall(function()
+                Light.logInventory()
+                Light.note(string.format("set level %s: %s -> %s", tostring(v), Light.fmt(before), Light.fmt(Light.state())))
+            end)
+            return r
+        end
+    end
+    if set_warmth then
+        powerd.setWarmthHW = function(pd, v)
+            local before = Light.state()
+            local r = set_warmth(pd, v)
+            pcall(function()
+                Light.logInventory()
+                Light.note(string.format("set warmth %s: %s -> %s", tostring(v), Light.fmt(before), Light.fmt(Light.state())))
+            end)
+            return r
+        end
+    end
+    return true
+end
+
+--- A fixed test sequence. `wait(seconds, fn)` schedules fn; `done(summary)` gets a short verdict.
+function Light.test(Device, wait, done)
+    local powerd = Device:getPowerDevice()
+    local start = Light.state() or {}
+    Light.lines = 0
+    Light.logInventory(true)
+    logger.info("CrossPlay LIGHT test start: " .. Light.fmt(start) .. " koreader_level=" .. tostring(powerd.fl_intensity))
+    local seen_levels = {}
+    local function record(label)
+        local s = Light.state() or {}
+        seen_levels[#seen_levels + 1] = s.level
+        logger.info(string.format("CrossPlay LIGHT test %s: %s", label, Light.fmt(s)))
+    end
+    local steps = {
+        function() powerd:setIntensity(10) end, function() record("after level 10") end,
+        function() powerd:setIntensity(80) end, function() record("after level 80") end,
+        function()
+            local iv = inkview()
+            if iv then pcall(function() iv.SetFrontlightEnabled(1); iv.SetFrontlightState(30) end) end
+        end, function() record("after raw SetFrontlightState(30)") end,
+    }
+    if Device:hasNaturalLight() then
+        table.insert(steps, function() powerd:setWarmth(0, true) end)
+        table.insert(steps, function() record("after warmth 0") end)
+        table.insert(steps, function() powerd:setWarmth(100, true) end)
+        table.insert(steps, function() record("after warmth 100") end)
+    end
+    local i = 0
+    local function nextStep()
+        i = i + 1
+        if i > #steps then
+            -- Put back what was there; a fixed-level firmware leaves this a no-op anyway.
+            pcall(function()
+                if type(start.level) == "number" and start.level > 0 then powerd:setIntensity(start.level) end
+                if type(start.warmth) == "number" and start.warmth >= 0 and Device:hasNaturalLight() then
+                    powerd:setWarmth(start.warmth, true)
+                end
+            end)
+            local moved = false
+            for _, v in ipairs(seen_levels) do
+                if v ~= start.level then moved = true end
+            end
+            local verdict = moved and "the firmware reports the level changing" or "the firmware reports the same level every time"
+            logger.info("CrossPlay LIGHT test end: " .. verdict)
+            if done then done(verdict) end
+            return
+        end
+        local ok, err = pcall(steps[i])
+        if not ok then logger.warn("CrossPlay LIGHT test step " .. i .. " failed: " .. tostring(err)) end
+        wait(i % 2 == 1 and 1.5 or 0.2, nextStep)
+    end
+    nextStep()
+end
+
+return Light

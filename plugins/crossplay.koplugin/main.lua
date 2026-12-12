@@ -32,6 +32,7 @@ local T = require("ffi/util").template
 
 local BookSync = require("crossplay_booksync")
 local DevLog = require("crossplay_devlog")
+local Light = require("crossplay_light")
 local Meter = require("crossplay_meter")
 local MeterUI = require("crossplay_meterui")
 local News = require("crossplay_news")
@@ -76,6 +77,8 @@ function CrossPlay:init()
     end
     self:onDispatcherRegisterActions()
     self.ui.menu:registerToMainMenu(self)
+    -- PocketBook: log what the firmware reports for each front-light change (see crossplay_light.lua).
+    pcall(Light.install, require("device"))
     -- One line per start, as the X4's BOOT line: which build this log came from, and the memory it had.
     if not CrossPlay.start_logged then
         CrossPlay.start_logged = true
@@ -545,6 +548,14 @@ function CrossPlay:showAbout()
     })
 end
 
+function CrossPlay:testLight()
+    UIManager:show(InfoMessage:new{ text = _("Testing the front light: it will dim, brighten and change warmth for about 10 seconds."), timeout = 3 })
+    Light.test(require("device"), function(seconds, fn) UIManager:scheduleIn(seconds, fn) end, function(verdict)
+        UIManager:show(InfoMessage:new{ text = T(_("Light test done: %1.\nSending the log to your server."), verdict), timeout = 4 })
+        UIManager:scheduleIn(1, function() self:sendLogNow() end)
+    end)
+end
+
 function CrossPlay:addToMainMenu(menu_items)
     menu_items.crossplay = {
         text = _("CrossPlay"),
@@ -637,6 +648,12 @@ function CrossPlay:addToMainMenu(menu_items)
                 end,
                 keep_menu_open = true,
                 separator = true,
+            },
+            {
+                text = _("Test front light (writes to the log)"),
+                help_text = _("Sets the light low, high, warm and cool, a few seconds apart, notes what the reader reports after each step, puts your setting back, and sends the log to your server."),
+                enabled_func = function() return require("device"):isPocketBook() end,
+                callback = function() self:testLight() end,
             },
             {
                 text = _("Send device log to server"),
