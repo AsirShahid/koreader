@@ -18,7 +18,7 @@ is killed.
 local Bg = { jobs = {}, POLL_S = 2 }
 
 local function paths(name)
-    local dir = require("datastorage"):getDataDir() .. "/cache"
+    local dir = require("crossplay_tmp").dir() -- not <data>/cache itself: see crossplay_tmp.lua
     return dir .. "/crossplay-bg-" .. name .. ".json", dir .. "/crossplay-bg-" .. name .. ".status.json"
 end
 

@@ -118,7 +118,12 @@ function CrossPlay:init()
         self:noteBattery("start")
     end
     -- The library opening (at start, or after closing a book with Wi-Fi still on) is a quiet moment.
-    if not self.ui.document then self:scheduleLogUpload() end
+    if not self.ui.document then
+        self:scheduleLogUpload()
+        -- Bookshelf as home screen: Games, Apps and CrossPlay in its start menu (once; crossplay_home.lua).
+        local okb, errb = pcall(Home.addBookshelfShortcuts)
+        if not okb then logger.warn("CrossPlay HOME Bookshelf shortcuts failed:", errb) end
+    end
 end
 
 function CrossPlay:save()
@@ -353,8 +358,11 @@ function CrossPlay:onNetworkConnected()
         and not (self.settings.last_check and now - self.settings.last_check < every)
     local news_due = self.settings.on_wifi_news and self.ui.newsdownloader
         and not (CrossPlay.last_news_auto and now - CrossPlay.last_news_auto < 10 * 60)
-    -- Reading time from the X4 Pro into KOReader's statistics: in the background, at most every 30 minutes.
-    if self.settings.x4_stats ~= false and not (CrossPlay.last_x4_auto and now - CrossPlay.last_x4_auto < 30 * 60) then
+    -- Reading time from the X4 Pro into KOReader's statistics: in the background, at most every 30 minutes,
+    -- or now when a book it was waiting for has been opened since (CrossPlay.x4_due, set on closing a book).
+    if self.settings.x4_stats ~= false
+            and (CrossPlay.x4_due or not (CrossPlay.last_x4_auto and now - CrossPlay.last_x4_auto < 30 * 60)) then
+        CrossPlay.x4_due = nil
         CrossPlay.last_x4_auto = now
         UIManager:scheduleIn(5, function() self:importX4Stats(true) end)
     end
@@ -478,7 +486,7 @@ function CrossPlay:importX4Stats(auto)
     local stats_settings = G_reader_settings:readSetting("statistics") or {}
     local opts = {
         db = DataStorage:getSettingsDir() .. "/statistics.sqlite3",
-        cache = DataStorage:getDataDir() .. "/cache",
+        cache = require("crossplay_tmp").dir(), -- not <data>/cache itself: see crossplay_tmp.lua
         max_sec = tonumber(stats_settings.max_sec) or X4Stats.MAX_SEC,
     }
     local started = Bg.start("x4stats", function() return X4Stats.run(creds, opts) end, function(res, err)
@@ -487,6 +495,10 @@ function CrossPlay:importX4Stats(auto)
         Meter.log("CrossPlay STATS X4 " .. line)
         self.settings.x4_stats_last = os.time()
         self.settings.x4_stats_result = line
+        if res.ok then
+            self.settings.x4_stats_waiting = #(res.waiting or {})
+            self.settings.x4_stats_books = res.local_books
+        end
         self:save()
         if not auto then
             UIManager:show(InfoMessage:new{ text = T(_("Reading time from the X4:\n%1"), (line:gsub("; ", "\n"))) })
@@ -598,6 +610,35 @@ function CrossPlay:onNetworkDisconnected()
     pcall(WifiSaver.stopChecks)
 end
 function CrossPlay:onResume() self:noteBattery("wake") end
+
+--- The X4 import leaves a book waiting until KOReader's statistics know it, which they do once it has been
+--- opened here. Wi-Fi usually connects while that book is open (Progress sync), where the automatic import does
+--- not run, so closing a book brings the X4's time in now (Wi-Fi up) or at the next connection, when some books
+--- wait and the statistics know more books than at the last import, i.e. one was opened here for the first time
+--- since (Asir, Dec 12: The No-Stats All-Star still had no X4 time after he opened it).
+function CrossPlay:onCloseDocument()
+    if self.settings.x4_stats == false or (tonumber(self.settings.x4_stats_waiting) or 0) < 1 then return end
+    local known = tonumber(self.settings.x4_stats_books)
+    local ok, now_books = pcall(function()
+        local SQ3 = require("lua-ljsqlite3/init")
+        local conn = SQ3.open(DataStorage:getSettingsDir() .. "/statistics.sqlite3")
+        local n = tonumber(conn:rowexec("SELECT count(*) FROM book WHERE md5 IS NOT NULL;"))
+        conn:close()
+        return n
+    end)
+    if not ok or not now_books or (known and now_books <= known) then return end
+    CrossPlay.x4_due = true
+    UIManager:scheduleIn(3, function()
+        local FileManager = require("apps/filemanager/filemanager")
+        local cp = FileManager.instance and FileManager.instance.crossplay
+        if not (cp and CrossPlay.x4_due and NetworkMgr:isOnline()) then return end
+        CrossPlay.x4_due = nil
+        CrossPlay.last_x4_auto = os.time()
+        logger.info(string.format("CrossPlay STATS X4 %s book(s) wait and a book was opened here for the first time: importing",
+            tostring(cp.settings.x4_stats_waiting)))
+        cp:importX4Stats(true)
+    end)
+end
 
 -- Device log ---------------------------------------------------------------
 

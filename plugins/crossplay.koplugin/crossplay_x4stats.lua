@@ -189,6 +189,8 @@ function X4Stats.run(creds, opts)
             local_by_md5[md5] = { id = tonumber(row[1]), pages = tonumber(row[2]), title = row[3] and tostring(row[3]) }
         end
     end
+    -- How many books KOReader's statistics know: a later close with more means a book was opened here since.
+    result.local_books = tonumber(conn:rowexec("SELECT count(*) FROM book WHERE md5 IS NOT NULL;")) or 0
 
     -- 3. Which book each key names, and the positions synced per day. The server answers for any key a book
     -- is known by, so the X4's keys and this reader's (which may be an alias, not the server's main key) meet.

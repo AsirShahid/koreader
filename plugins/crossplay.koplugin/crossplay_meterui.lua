@@ -173,7 +173,7 @@ end
 local seq = 0
 local function progressPath()
     seq = seq + 1
-    local dir = DataStorage:getDataDir() .. "/cache"
+    local dir = require("crossplay_tmp").dir() -- not <data>/cache itself: see crossplay_tmp.lua
     return string.format("%s/crossplay-meter-%d-%d.txt", dir, os.time(), seq)
 end
 

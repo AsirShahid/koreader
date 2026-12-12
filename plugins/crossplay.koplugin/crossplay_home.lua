@@ -115,8 +115,74 @@ function M.keepOwnLayouts()
     return marked, seen
 end
 
+--- Games, Apps, CrossPlay and Button shortcuts first in KOReader's Tools tab. As plugins KOReader's menu order
+--- does not list, they came after "More tools": on page 2 of Kinda's Settings > Tools (9 rows a page at the
+--- Verta's size) and of KOReader's own Tools tab, where Asir could not find them (Dec 12).
+M.TOOLS_FIRST = { "shelf_games", "shelf_apps", "crossplay", "buttonshortcuts" }
+function M.menuOrder()
+    local order = require("ui/elements/filemanager_menu_order")
+    if type(order) ~= "table" or type(order.tools) ~= "table" or order.tools[1] == M.TOOLS_FIRST[1] then return false end
+    local listed = {}
+    for _i, id in ipairs(order.tools) do listed[id] = true end
+    local pos = 1
+    for _i, id in ipairs(M.TOOLS_FIRST) do
+        if not listed[id] then
+            table.insert(order.tools, pos, id)
+            pos = pos + 1
+        end
+    end
+    table.insert(order.tools, pos, "----------------------------")
+    return true
+end
+
+--- Bookshelf's start menu (☰) gets Games, Apps and CrossPlay, once (setting crossplay_bookshelf_shortcuts), as
+--- entries of Bookshelf's own kinds: a KOReader menu path for a leaf, and a menu page for CrossPlay's submenu.
+--- Runs where Bookshelf is loaded (its lib/ is on package.path then); removing them later is respected.
+M.BOOKSHELF_SHORTCUTS = {
+    { id = "cp_games", type = "action", label = "Games", icon = "\xEE\xA6\x95",          -- U+E995 gamepad
+      menu_path = { { id = "tools" }, { id = "shelf_games" } } },
+    { id = "cp_apps", type = "action", label = "Apps", icon = "\xEE\x9C\xBA",            -- U+E73A apps
+      menu_path = { { id = "tools" }, { id = "shelf_apps" } } },
+    { id = "cp_crossplay", type = "action", label = "CrossPlay", icon = "\xEF\x80\x93", -- U+F013 cog
+      menu_path = { { id = "tools" }, { id = "crossplay" } }, menu_page = true },
+}
+function M.addBookshelfShortcuts()
+    if G_reader_settings:readSetting("crossplay_bookshelf_shortcuts") then return false end
+    local ok, Model = pcall(require, "lib/bookshelf_start_menu_model")
+    if not ok or type(Model) ~= "table" or not Model.load or not Model.save then return false end
+    local items = Model.load() -- seeds Bookshelf's defaults the first time
+    local have = {}
+    local function walk(list)
+        for _i, it in ipairs(list or {}) do
+            if it.id then have[it.id] = true end
+            if it.type == "folder" then walk(it.children) end
+        end
+    end
+    walk(items)
+    local pos, added = 1, {}
+    -- After Bookshelf's reading-streak card if it leads the menu, so the shortcuts are the first rows.
+    if items[1] and items[1].type == "module" then pos = 2 end
+    for _i, e in ipairs(M.BOOKSHELF_SHORTCUTS) do
+        if not have[e.id] then
+            local copy = {}
+            for k, v in pairs(e) do copy[k] = v end
+            table.insert(items, pos, copy)
+            pos = pos + 1
+            added[#added + 1] = e.label
+        end
+    end
+    if #added > 0 then
+        table.insert(items, pos, { id = "cp_div", type = "divider" })
+        Model.save(items)
+    end
+    G_reader_settings:saveSetting("crossplay_bookshelf_shortcuts", true)
+    logger.info("CrossPlay HOME Bookshelf start menu: added " .. (#added > 0 and table.concat(added, ", ") or "nothing"))
+    return #added > 0
+end
+
 --- Apply the one-time defaults. Returns true when something changed.
 function M.applyDefaults(dir, force)
+    pcall(M.menuOrder)
     -- Before the rev check: devices that got 0.3.8 (rev 1) without this still need it once.
     if plugin(dir, "kinda") and not G_reader_settings:readSetting("crossplay_layout_kept")
             and not disabled().kinda and kindaConf().same_layout ~= false then

@@ -382,7 +382,7 @@ function News.runBackground(cp, scope, on_done)
         return false, "nothing due"
     end
     local DownloadBackend = package.loaded["epubdownloadbackend"] or require("epubdownloadbackend")
-    local part = require("datastorage"):getDataDir() .. "/cache/crossplay-news-bg.part"
+    local part = require("crossplay_tmp").path("crossplay-news-bg.part")
     local user_agent = "KOReader-CrossPlay/" .. require("crossplay_version")
 
     local function job(status)
@@ -543,7 +543,7 @@ function News.runWrapped(cp, scope, auto, opts)
     local failures = {}
     local DownloadBackend = package.loaded["epubdownloadbackend"] or require("epubdownloadbackend")
     local cache = DownloadBackend and DownloadBackend.getCache and DownloadBackend:getCache()
-    local part = require("datastorage"):getDataDir() .. "/cache/crossplay-news.part"
+    local part = require("crossplay_tmp").path("crossplay-news.part")
     local user_agent = "KOReader-CrossPlay/" .. require("crossplay_version")
 
     for pos, idx in ipairs(order) do
