@@ -225,9 +225,13 @@ function M.applyDefaults(dir, force)
     return #changed > 0
 end
 
---- The three Kinda settings the "bookshelf_kinda" choice turns off (they draw a second home screen). Their values
---- before are kept in crossplay_kinda_saved, and put back by any other choice.
+--- The three Kinda settings the "bookshelf_kinda" choice turns off (they draw a second home screen), and the
+--- interface size it sets to Standard (Kinda's default, Large, makes the reading toolbar and sheets heavy on a
+--- plain page: Asir, Dec 12, "looks kinda out of place" / "yeah change it"). Their values before are kept in
+--- crossplay_kinda_saved and put back by any other choice. The size is put back only while it is still the
+--- Standard this set: a size picked by hand inside the mode stays.
 local HYBRID_OFF = { "home", "navbar", "library_header" }
+local HYBRID_SIZE = "standard"
 
 local function restoreKinda()
     local saved = G_reader_settings:readSetting("crossplay_kinda_saved")
@@ -237,6 +241,11 @@ local function restoreKinda()
         local v = saved[key]
         if v == "unset" then v = nil end -- Kinda's own default (on)
         k[key] = v
+    end
+    if saved.ui_size ~= nil and k.ui_size == HYBRID_SIZE then
+        local v = saved.ui_size
+        if v == "unset" then v = nil end -- Kinda's own default (large)
+        k.ui_size = v
     end
     G_reader_settings:saveSetting("kinda", k)
     G_reader_settings:delSetting("crossplay_kinda_saved")
@@ -265,8 +274,14 @@ function M.set(choice, dir)
             for _i, key in ipairs(HYBRID_OFF) do
                 if k[key] == nil then saved[key] = "unset" else saved[key] = k[key] end
             end
-            G_reader_settings:saveSetting("crossplay_kinda_saved", saved)
         end
+        if saved.ui_size == nil then
+            -- First time in the mode: remember the size and set Standard. Choosing the mode again keeps a size
+            -- picked by hand since.
+            saved.ui_size = (k.ui_size == nil) and "unset" or k.ui_size
+            k.ui_size = HYBRID_SIZE
+        end
+        G_reader_settings:saveSetting("crossplay_kinda_saved", saved)
         for _i, key in ipairs(HYBRID_OFF) do k[key] = false end
         G_reader_settings:saveSetting("kinda", k)
         G_reader_settings:saveSetting("start_with", "bookshelf")

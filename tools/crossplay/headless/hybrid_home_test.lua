@@ -116,12 +116,28 @@ if phase == "a" then
         check("hybrid: start_with = bookshelf", G_reader_settings:readSetting("start_with") == "bookshelf")
         check("hybrid: menu reads the hybrid", Home.current(pluginsDir()) == "bookshelf_kinda")
         local saved = G_reader_settings:readSetting("crossplay_kinda_saved")
-        check("hybrid: earlier values kept (home unset, bar off, header unset)",
-            type(saved) == "table" and saved.home == "unset" and saved.navbar == false and saved.library_header == "unset")
+        check("hybrid: earlier values kept (home unset, bar off, header unset, size unset)",
+            type(saved) == "table" and saved.home == "unset" and saved.navbar == false and saved.library_header == "unset"
+            and saved.ui_size == "unset")
+        check("hybrid: Kinda interface size is Standard", k.ui_size == "standard", tostring(k.ui_size))
         -- choosing it again keeps the first record, not the hybrid's own "false"
         Home.set("bookshelf_kinda", pluginsDir())
         saved = G_reader_settings:readSetting("crossplay_kinda_saved")
-        check("hybrid chosen twice: saved values not overwritten", saved and saved.home == "unset" and saved.navbar == false)
+        check("hybrid chosen twice: saved values not overwritten", saved and saved.home == "unset" and saved.navbar == false and saved.ui_size == "unset")
+        -- a size picked by hand inside the mode survives choosing the mode again, and leaving it
+        k = kinda()
+        k.ui_size = "xlarge"
+        G_reader_settings:saveSetting("kinda", k)
+        Home.set("bookshelf_kinda", pluginsDir())
+        check("hybrid chosen again: a size picked by hand is kept", kinda().ui_size == "xlarge", tostring(kinda().ui_size))
+        Home.set("kinda", pluginsDir())
+        check("leaving the hybrid: a size picked by hand is kept", kinda().ui_size == "xlarge", tostring(kinda().ui_size))
+        k = kinda()
+        k.ui_size = nil -- back to Kinda's default for the rest of the test
+        G_reader_settings:saveSetting("kinda", k)
+        Home.set("bookshelf_kinda", pluginsDir())
+        saved = G_reader_settings:readSetting("crossplay_kinda_saved")
+        check("hybrid entered afresh: size recorded unset and set to Standard", saved and saved.ui_size == "unset" and kinda().ui_size == "standard", tostring(kinda().ui_size))
         G_reader_settings:flush()
     end)
 elseif phase == "b" then
@@ -191,7 +207,8 @@ elseif phase == "b" then
             k.home == true and k.navbar == false and k.library_header == nil, "home=" .. tostring(k.home) .. " navbar=" .. tostring(k.navbar) .. " header=" .. tostring(k.library_header))
         check("switch to Kinda: Bookshelf off, Kinda on, start_with not bookshelf",
             d.bookshelf == true and not d.kinda and G_reader_settings:readSetting("start_with") ~= "bookshelf")
-        check("switch to Kinda: saved record removed", G_reader_settings:readSetting("crossplay_kinda_saved") == nil)
+        check("switch to Kinda: saved record removed, size back to Kinda's default (Large)",
+            G_reader_settings:readSetting("crossplay_kinda_saved") == nil and k.ui_size == nil, tostring(k.ui_size))
         check("menu reads Kinda", Home.current(pluginsDir()) == "kinda")
         -- the other routes out of the hybrid restore Kinda's settings too
         Home.set("bookshelf_kinda", pluginsDir())

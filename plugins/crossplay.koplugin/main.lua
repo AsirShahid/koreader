@@ -863,7 +863,7 @@ function CrossPlay:homeScreenMenu()
         text_func = function() return T(_("Home screen: %1"), names[Home.current(dir)]) end,
         sub_item_table = {
             item("kinda", _("A Kindle-like Home: search, your library with the current book large, Up next, New in your library, and a Home | book | Library bar. Tapping the middle of a page shows a Kindle-style reading toolbar. Settings are under Tools > Kinda.\n\nButtons on Home: forward opens your book, back opens the Library.")),
-            item("bookshelf_kinda", _("Bookshelf's shelves as the home screen, with Kinda's menus inside a book: tap the middle of a page for the toolbar (Home, Aa, Go To, Pages, Search, Bookmark, Settings and a page slider), swipe down from the top for the control centre, and a Kindle-style Settings list. Kinda's own Home screen and Library bar are off.")),
+            item("bookshelf_kinda", _("Bookshelf's shelves as the home screen, with Kinda's menus inside a book: tap the middle of a page for the toolbar (Home, Aa, Go To, Pages, Search, Bookmark, Settings and a page slider), swipe down from the top for the control centre, and a Kindle-style Settings list, at Kinda's Standard size so the bars stay slim (Tools > Kinda > Interface size changes it). Kinda's own Home screen and Library bar are off.")),
             item("bookshelf", _("Covers on shelves: the current book on top, then tabs such as Home, Recent, Series and Genres. The page buttons turn its pages. Its settings are in the library's menu under Bookshelf. Inside a book you get KOReader's own menus.")),
             item("filebrowser", _("KOReader's own folder list, as before.")),
         },
