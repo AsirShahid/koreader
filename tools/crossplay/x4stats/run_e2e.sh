@@ -6,6 +6,8 @@ set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 SHOTS=${1:-$(mktemp -d)}
 mkdir -p "$SHOTS"
+# A rebuilt fixture has a new MD5; an old sidecar would keep the old one (KOReader caches it there).
+rm -rf "$SHOTS"/*.sdr
 if [ "${X4_LIVE:-0}" != 1 ]; then
     # A 40-chapter EPUB, so KOReader gives it a real page count.
     python3 - "$SHOTS/fixture.epub" <<'EOF'

@@ -35,6 +35,7 @@ local BookSync = require("crossplay_booksync")
 local Battery = require("crossplay_battery")
 local Bg = require("crossplay_bg")
 local X4Stats = require("crossplay_x4stats")
+local QuietSync = require("crossplay_quietsync")
 local DevLog = require("crossplay_devlog")
 local Light = require("crossplay_light")
 local Meter = require("crossplay_meter")
@@ -564,6 +565,14 @@ function CrossPlay:noteBattery(reason)
 end
 
 -- On PocketBook these also come when KOReader goes to the background (Home), so "sleep" covers both.
+-- Automatic Progress sync without "Connecting to Wi-Fi…" (crossplay_quietsync.lua). Installed when the book is
+-- ready: Progress sync loads after CrossPlay, and its own ReaderReady pull waits for the next tick.
+function CrossPlay:onReaderReady()
+    if self.settings.quiet_sync ~= false and self.ui.kosync then
+        pcall(QuietSync.install, self.ui.kosync, require("device"))
+    end
+end
+
 function CrossPlay:onSuspend() self:noteBattery("sleep") end
 function CrossPlay:onResume() self:noteBattery("wake") end
 
@@ -832,6 +841,16 @@ function CrossPlay:addToMainMenu(menu_items)
                 end,
                 keep_menu_open = true,
                 separator = true,
+            },
+            {
+                text = _("Progress sync connects quietly"),
+                help_text = _("When a book opens or the reader wakes with Wi-Fi off, Progress sync turns Wi-Fi on in the background instead of showing \"Connecting to Wi-Fi…\" and waiting. Going to sleep offline keeps the position for the next connection. Turn this off to get KOReader's own behaviour back."),
+                checked_func = function() return self.settings.quiet_sync ~= false end,
+                callback = function()
+                    self.settings.quiet_sync = self.settings.quiet_sync == false
+                    self:save()
+                    UIManager:show(InfoMessage:new{ text = _("Takes effect the next time a book is opened."), timeout = 3 })
+                end,
             },
             {
                 text_func = function()

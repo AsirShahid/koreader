@@ -1,0 +1,153 @@
+--[[--
+Automatic Progress sync without "Connecting to Wi-Fi…" (PocketBook).
+
+KOReader's Progress sync, with auto sync on (CrossPlay setup turns it on, with wifi_enable_action = turn_on),
+pulls the latest position when a book opens and when the reader wakes, and pushes it when the reader goes to
+sleep. When Wi-Fi is off it first switches Wi-Fi on through NetworkMgr:beforeWifiAction, which shows
+"Connecting to Wi-Fi…" and, on PocketBook, calls inkview's NetConnect: a blocking call, so the reader froze
+behind the box for up to about 7 s (device log, Dec 11: "Time To Connect [6734]"). PocketBook drops Wi-Fi in
+sleep, so this happened after any sleep, and only then: the "sometimes" Asir reported on Dec 12.
+
+Here those automatic calls never take the foreground path. For a call that would have to switch Wi-Fi on
+(ensure_networking, not interactive, not online):
+  * a pull (book opened, reader woke): Wi-Fi is brought up in the background with the firmware's own
+    commands (`netagent wifi on`, `netagent connect`: what NetConnect runs, per the device log), and
+    KOReader's connectivity check announces NetworkConnected when it is up. Progress sync then sends anything
+    queued and pulls (its own NetworkConnected handler), and CrossPlay's background jobs run as on any connect.
+  * a push (going to sleep): the position is queued (KOSyncQueue, as the fork already does when a book is
+    closed offline) and goes up on the next connection.
+Calls made by hand (Push / Pull in the menu: interactive) keep KOReader's own path and its box. While
+Wi-Fi is up, KOReader's sync runs unchanged (no box: it is already connected).
+
+A background attempt that does not connect gives up quietly after GIVE_UP_S and is not retried for
+RETRY_AFTER_S (no known network in range, e.g. on campus). Each attempt writes one "CrossPlay WIFI quiet"
+line to the log.
+]]
+
+local logger = require("logger")
+
+local Quiet = {
+    NETAGENT = "/usr/bin/netagent",
+    GIVE_UP_S = 45,         -- NetworkMgr's connectivity check gives up after 45 s as well
+    RETRY_AFTER_S = 10 * 60,
+    KEEPALIVE_S = 30,       -- as KOReader's keepWifiAlive (inkview NetMgrPing every 30 s)
+    connecting_since = nil,
+    failed_at = nil,
+    force = nil,            -- tests: install off PocketBook
+}
+
+--- What to do with one Progress sync call.
+-- @treturn string "original" (KOReader's own path), "queue" (push later) or "connect" (pull once connected)
+function Quiet.decide(kind, ensure_networking, interactive, online)
+    if not ensure_networking or interactive or online then return "original" end
+    return kind == "push" and "queue" or "connect"
+end
+
+--- Whether a new background attempt may start now.
+function Quiet.mayConnect(now)
+    if Quiet.connecting_since and now - Quiet.connecting_since < Quiet.GIVE_UP_S + 5 then return false, "already connecting" end
+    if Quiet.failed_at and now - Quiet.failed_at < Quiet.RETRY_AFTER_S then return false, "last attempt failed" end
+    return true
+end
+
+--- The shell line that brings Wi-Fi up without waiting for it.
+function Quiet.command(netagent)
+    netagent = netagent or Quiet.NETAGENT
+    return string.format("( %s wifi on; %s connect ) >/dev/null 2>&1 &", netagent, netagent)
+end
+
+-- KOReader side ------------------------------------------------------------------------------------------
+
+local function deps()
+    return {
+        NetworkMgr = require("ui/network/manager"),
+        UIManager = require("ui/uimanager"),
+        lfs = require("libs/libkoreader-lfs"),
+        run = os.execute,
+        now = os.time,
+    }
+end
+Quiet.deps = deps
+
+local function keepAlive()
+    local d = Quiet.deps()
+    d.UIManager:unschedule(keepAlive)
+    if not d.NetworkMgr:isWifiOn() then return end
+    local ok, inkview = pcall(require, "ffi/inkview")
+    if ok and inkview and inkview.NetMgrPing then pcall(inkview.NetMgrPing) end
+    d.UIManager:scheduleIn(Quiet.KEEPALIVE_S, keepAlive)
+end
+Quiet.keepAlive = keepAlive
+
+--- Brings Wi-Fi up in the background. `why` goes in the log.
+function Quiet.connect(why)
+    local d = Quiet.deps()
+    local now = d.now()
+    local may, reason = Quiet.mayConnect(now)
+    if not may then
+        logger.dbg("CrossPlay WIFI quiet: not now (" .. reason .. ") for " .. tostring(why))
+        return false
+    end
+    if d.lfs.attributes(Quiet.NETAGENT, "mode") ~= "file" then
+        logger.info("CrossPlay WIFI quiet: no " .. Quiet.NETAGENT .. "; " .. tostring(why) .. " waits for Wi-Fi")
+        return false
+    end
+    Quiet.connecting_since = now
+    logger.info("CrossPlay WIFI quiet: connecting in the background for " .. tostring(why))
+    d.run(Quiet.command())
+    local started = now
+    -- No widget: no box, and no "Error connecting" message if it fails.
+    d.NetworkMgr:scheduleConnectivityCheck(function()
+        Quiet.connecting_since, Quiet.failed_at = nil, nil
+        logger.info(string.format("CrossPlay WIFI quiet: connected after %d s", d.now() - started))
+        keepAlive()
+    end)
+    d.UIManager:scheduleIn(Quiet.GIVE_UP_S + 2, function()
+        if Quiet.connecting_since == started then
+            Quiet.connecting_since = nil
+            Quiet.failed_at = d.now()
+            logger.info(string.format("CrossPlay WIFI quiet: not connected after %d s; sync waits for Wi-Fi", Quiet.GIVE_UP_S))
+        end
+    end)
+    return true
+end
+
+--- Queues a position the way KOSync:_onCloseDocument does offline.
+function Quiet.queue(kosync)
+    local doc_digest = kosync:getDocumentDigest()
+    if not doc_digest then return false end
+    local Device = require("device")
+    require("KOSyncQueue"):push({
+        document = doc_digest,
+        metadata = kosync.getMetadata and kosync:getMetadata() or nil,
+        progress = kosync:getLastProgress(),
+        percentage = kosync:getLastPercent(),
+        device = kosync.settings.kosync_hostname or Device.model,
+        device_id = kosync.device_id,
+    })
+    logger.info("CrossPlay WIFI quiet: offline at sleep, position queued for the next connection")
+    return true
+end
+
+--- Wraps one Progress sync instance. Returns true when installed.
+function Quiet.install(kosync, Device)
+    if not kosync or kosync._crossplay_quiet then return false end
+    if not (Quiet.force or (Device and Device.isPocketBook and Device:isPocketBook())) then return false end
+    kosync._crossplay_quiet = true
+    local orig_get, orig_update = kosync.getProgress, kosync.updateProgress
+    kosync.getProgress = function(self, ensure_networking, interactive, ...)
+        local NetworkMgr = Quiet.deps().NetworkMgr
+        local what = Quiet.decide("pull", ensure_networking, interactive, ensure_networking and not interactive and NetworkMgr:isOnline())
+        if what == "original" then return orig_get(self, ensure_networking, interactive, ...) end
+        Quiet.connect("Progress sync (pull)")
+    end
+    kosync.updateProgress = function(self, ensure_networking, interactive, on_suspend, ...)
+        local NetworkMgr = Quiet.deps().NetworkMgr
+        local what = Quiet.decide("push", ensure_networking, interactive, ensure_networking and not interactive and NetworkMgr:isOnline())
+        if what == "original" then return orig_update(self, ensure_networking, interactive, on_suspend, ...) end
+        pcall(Quiet.queue, self)
+    end
+    return true
+end
+
+return Quiet

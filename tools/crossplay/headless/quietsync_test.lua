@@ -1,0 +1,132 @@
+-- Automatic Progress sync while Wi-Fi is off, headless: no "Connecting to Wi-Fi…" box and no blocking
+-- connect when a book opens or the reader sleeps; the sync happens once Wi-Fi is up.
+-- Wi-Fi, the PocketBook netagent and the sync server are stand-ins (the emulator has none of them).
+-- QUIET_OLD=1 runs the old path (Tools > CrossPlay quiet_sync off): it must fail.
+-- Run: tools/crossplay/quietsync/run_e2e.sh [SHOTS]
+local UIManager = require("ui/uimanager")
+local Event = require("ui/event")
+local ReaderUI = require("apps/reader/readerui")
+local FM = require("apps/filemanager/filemanager")
+local InfoMessage = require("ui/widget/infomessage")
+local NetworkMgr = require("ui/network/manager")
+local failed = 0
+local function check(name, ok, extra)
+    io.stderr:write(string.format("CHECK %-62s %s %s\n", name, ok and "PASS" or "FAIL", extra or ""))
+    if not ok then failed = failed + 1 end
+end
+local book = os.getenv("QUIET_BOOK")
+local shots = os.getenv("KO_SHOTS")
+local old = os.getenv("QUIET_OLD") == "1"
+
+-- The Verta's settings: automatic Progress sync, Wi-Fi switched on by actions that need it.
+-- Progress sync keeps its own settings file (kosync.lua, key "settings").
+local kcfg = { custom_server = "http://sync.invalid", username = "u", userkey = "k",
+    auto_sync = true, sync_forward = 2, sync_backward = 1, checksum_method = 0 }
+do
+    local LuaSettings = require("luasettings")
+    local ks = LuaSettings:open(require("datastorage"):getSettingsDir() .. "/kosync.lua")
+    local cur = ks:readSetting("settings") or {}
+    for k, v in pairs(kcfg) do cur[k] = v end
+    ks:saveSetting("settings", cur)
+    ks:flush()
+    -- A Progress sync already loaded (file browser) shares the settings table.
+    if FM.instance.kosync and FM.instance.kosync.settings then
+        for k, v in pairs(kcfg) do FM.instance.kosync.settings[k] = v end
+    end
+end
+G_reader_settings:saveSetting("wifi_enable_action", "turn_on")
+FM.instance.crossplay.settings.quiet_sync = not old
+
+-- Wi-Fi: off until the test says otherwise. turnOnWifi is the blocking NetConnect on the Verta.
+local online = false
+local turn_on_calls = 0
+NetworkMgr.isOnline = function() return online end
+NetworkMgr.isWifiOn = function() return online end
+NetworkMgr.isConnected = function() return online end
+NetworkMgr.hasLeaseForCurrentNetwork = function() return true end
+NetworkMgr.getCurrentNetwork = function() return nil end
+NetworkMgr.turnOnWifi = function(_self, cb) turn_on_calls = turn_on_calls + 1 if cb then cb() end end
+
+-- The firmware's netagent: a script that notes its arguments.
+local Quiet = require("crossplay_quietsync")
+Quiet.force = true
+Quiet.NETAGENT = shots .. "/netagent"
+local fh = io.open(Quiet.NETAGENT, "w")
+fh:write("#!/bin/sh\necho \"$*\" >> " .. shots .. "/netagent.calls\n")
+fh:close()
+os.execute("chmod +x '" .. Quiet.NETAGENT .. "'")
+local function netagentCalls()
+    local f = io.open(shots .. "/netagent.calls")
+    if not f then return "" end
+    local t = f:read("*a")
+    f:close()
+    return (t:gsub("\n", " | "))
+end
+
+-- The sync server.
+local pulls, pushes = 0, 0
+package.loaded["KOSyncClient"] = {
+    new = function(self, o) return setmetatable(o or {}, { __index = self }) end,
+    get_progress = function(_self, _u, _k, _doc, cb) pulls = pulls + 1 cb(true, {}) end,
+    update_progress = function(_self, _u, _k, _doc, _m, _p, _pc, _d, _id, cb) pushes = pushes + 1 cb(true, {}) end,
+}
+
+-- Every box shown.
+local boxes = {}
+local orig_show = UIManager.show
+UIManager.show = function(self, w, ...)
+    if getmetatable(w) == InfoMessage then boxes[#boxes + 1] = tostring(w.text) end
+    return orig_show(self, w, ...)
+end
+local function connectingBoxes()
+    local n = 0
+    for _i, t in ipairs(boxes) do if t:find("Connecting to Wi-Fi", 1, true) then n = n + 1 end end
+    return n
+end
+local Queue = require("KOSyncQueue")
+Queue:clear()
+
+ReaderUI:showReader(book)
+UIManager:scheduleIn(4, function()
+    local k = ReaderUI.instance and ReaderUI.instance.kosync
+    check("Progress sync loaded with automatic sync on", k ~= nil and k.settings.auto_sync == true,
+        k and ("auto_sync " .. tostring(k.settings.auto_sync)) or "no kosync")
+    UIManager:forceRePaint()
+    require("device").screen:shot(shots .. "/opened-offline.png")
+    check("open offline: no \"Connecting to Wi-Fi\" box", connectingBoxes() == 0, #boxes .. " box(es): " .. table.concat(boxes, " | "):sub(1, 80))
+    check("open offline: no blocking connect (NetConnect)", turn_on_calls == 0, turn_on_calls .. " call(s)")
+    check("open offline: Wi-Fi asked for in the background", netagentCalls():find("wifi on | connect", 1, true) ~= nil, netagentCalls())
+    check("no pull yet (nothing to pull from)", pulls == 0)
+    -- Wi-Fi comes up: KOReader's connectivity check sees it, announces it, Progress sync pulls.
+    online = true
+    UIManager:scheduleIn(2, function()
+        check("connected: Progress sync pulled", pulls >= 1, pulls .. " pull(s)")
+        check("still no box", connectingBoxes() == 0)
+        -- Wi-Fi drops (PocketBook does in sleep), then the reader goes to sleep with the book open.
+        online = false
+        local pushes_before = pushes
+        UIManager:broadcastEvent(Event:new("Suspend"))
+        UIManager:scheduleIn(2, function()
+            check("sleep offline: no box", connectingBoxes() == 0, table.concat(boxes, " | "):sub(1, 80))
+            check("sleep offline: no blocking connect", turn_on_calls == 0, turn_on_calls .. " call(s)")
+            check("sleep offline: position queued", Queue:count() == 1, Queue:count() .. " queued")
+            check("nothing pushed while offline", pushes == pushes_before)
+            UIManager:broadcastEvent(Event:new("Resume"))
+            online = true
+            UIManager:broadcastEvent(Event:new("NetworkConnected"))
+            UIManager:scheduleIn(3, function()
+                check("next connection: queued position sent", pushes > pushes_before and Queue:count() == 0,
+                    (pushes - pushes_before) .. " push(es), " .. Queue:count() .. " left")
+                -- By hand, offline: KOReader's own path (its box) stays.
+                online = false
+                local n_turn = turn_on_calls
+                ReaderUI.instance.kosync:getProgress(true, true)
+                UIManager:scheduleIn(1, function()
+                    check("Pull by hand offline: KOReader's own connect", turn_on_calls > n_turn and connectingBoxes() >= 1)
+                    io.stderr:write(failed == 0 and "QUIET PASS\n" or ("QUIET FAIL " .. failed .. "\n"))
+                    UIManager:quit()
+                end)
+            end)
+        end)
+    end)
+end)
