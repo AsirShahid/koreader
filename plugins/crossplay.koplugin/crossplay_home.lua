@@ -118,7 +118,7 @@ end
 --- Games, Apps, CrossPlay and Button shortcuts first in KOReader's Tools tab. As plugins KOReader's menu order
 --- does not list, they came after "More tools": on page 2 of Kinda's Settings > Tools (9 rows a page at the
 --- Verta's size) and of KOReader's own Tools tab, where Asir could not find them (Dec 12).
-M.TOOLS_FIRST = { "shelf_games", "shelf_apps", "crossplay", "buttonshortcuts" }
+M.TOOLS_FIRST = { "shelf_games", "shelf_apps", "crossplay", "crossplay_home", "buttonshortcuts" }
 function M.menuOrder()
     local order = require("ui/elements/filemanager_menu_order")
     if type(order) ~= "table" or type(order.tools) ~= "table" or order.tools[1] == M.TOOLS_FIRST[1] then return false end
@@ -132,6 +132,7 @@ function M.menuOrder()
         end
     end
     table.insert(order.tools, pos, "----------------------------")
+    logger.info("CrossPlay HOME Tools order: " .. table.concat(order.tools, " ", 1, math.min(#order.tools, 7)))
     return true
 end
 

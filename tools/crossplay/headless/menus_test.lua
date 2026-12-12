@@ -46,10 +46,10 @@ local function run()
         run()
     end)
 end
-local want = { "Games", "Apps", "CrossPlay", "Button shortcuts" }
+local want = { "Games", "Apps", "CrossPlay", "Home screen" }
 local function firstFour(list)
     local got = {}
-    for k = 1, 4 do got[k] = label(list[k]) end
+    for k = 1, 4 do got[k] = label(list[k]):sub(1, #want[k]) == want[k] and want[k] or label(list[k]) end
     return got
 end
 local function same(got) for k = 1, 4 do if got[k] ~= want[k] then return false end end return true end
@@ -66,7 +66,7 @@ if phase == "k" then
             if tm.tab_item_table[t].id == "tools" then tools = tm.tab_item_table[t] end
         end
         local got = firstFour(tools or {})
-        check("KOReader's Tools tab starts with Games, Apps, CrossPlay, Button shortcuts", same(got), table.concat(got, " | "))
+        check("KOReader's Tools tab starts with Games, Apps, CrossPlay, Home screen", same(got), table.concat(got, " | "))
         fm.menu:onCloseFileManagerMenu()
         require("kinda/settings_page").show()
     end)

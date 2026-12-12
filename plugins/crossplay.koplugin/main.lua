@@ -46,6 +46,7 @@ local Setup = require("crossplay_setup")
 local Updater = require("crossplay_updater")
 local VERSION = require("crossplay_version")
 local Home = require("crossplay_home")
+local Books = require("crossplay_books")
 
 -- Home-screen defaults (crossplay_home.lua) at load time, before any plugin's init runs: Kinda reads its
 -- update-check setting in its own init.
@@ -56,6 +57,9 @@ do
         local ok, err = pcall(Home.applyDefaults, plugins_dir)
         if not ok then logger.warn("CrossPlay HOME defaults failed:", err) end
     end
+    -- Recently read lists books only: HOOPS / RSS posts opened earlier leave the history (crossplay_books.lua).
+    local okh, errh = pcall(Books.cleanHistory)
+    if not okh then logger.warn("CrossPlay BOOKS history clean failed:", errh) end
 end
 
 local function defaultBooksDir()
@@ -95,6 +99,8 @@ function CrossPlay:init()
     end
     self:onDispatcherRegisterActions()
     self.ui.menu:registerToMainMenu(self)
+    -- Kinda's Before you go: the X goes home once the book is marked finished (crossplay_books.lua).
+    pcall(Books.installBeforeYouGo)
     -- PocketBook: log what the firmware reports for each front-light change (see crossplay_light.lua).
     pcall(Light.install, require("device"))
     -- One line per start, as the X4's BOOT line: which build this log came from, and the memory it had.
@@ -617,6 +623,12 @@ function CrossPlay:onResume() self:noteBattery("wake") end
 --- wait and the statistics know more books than at the last import, i.e. one was opened here for the first time
 --- since (Asir, Dec 12: The No-Stats All-Star still had no X4 time after he opened it).
 function CrossPlay:onCloseDocument()
+    -- A HOOPS / RSS post just read does not stay in the reading history (crossplay_books.lua).
+    local closed = self.ui and self.ui.document and self.ui.document.file
+    if closed then
+        local okb, errb = pcall(Books.articleClosed, closed, self.ui)
+        if not okb then logger.warn("CrossPlay BOOKS post close failed:", errb) end
+    end
     if self.settings.x4_stats == false or (tonumber(self.settings.x4_stats_waiting) or 0) < 1 then return end
     local known = tonumber(self.settings.x4_stats_books)
     local ok, now_books = pcall(function()
@@ -856,6 +868,12 @@ function CrossPlay:homeScreenMenu()
 end
 
 function CrossPlay:addToMainMenu(menu_items)
+    -- The home-screen switch also stands on its own as a Tools row ("Home screen: Kindle-style (Kinda) >"), so it is
+    -- readable and one tap from Settings > Tools, not only inside CrossPlay (Asir, Dec 12: "I don't see the
+    -- bookshelf setting" while it sat three taps deep under a row named after the current choice).
+    local home_menu = self:homeScreenMenu()
+    home_menu.sorting_hint = "tools"
+    menu_items.crossplay_home = home_menu
     menu_items.crossplay = {
         text = _("CrossPlay"),
         sorting_hint = "tools",
