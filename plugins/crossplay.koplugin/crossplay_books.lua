@@ -1,0 +1,186 @@
+--[[--
+Books only in "recently read", and Before you go's X after a book is finished.
+
+1. Recently read lists books. A HOOPS or RSS post (an xkcd comic, a Hacker News front page) is an EPUB that
+   News downloader writes under its download folder, and KOReader treats opening it like opening a book: it
+   goes to the top of KOReader's reading history, becomes "lastfile", and so becomes the big "current book"
+   on Kinda's Home, the first row of its Reading history, the cover on the sleep screen and the first row of
+   Bookshelf's recent shelf (Asir, Dec 12: "I don't like xkcd showing up in my recently read. It should be
+   just books. No hoops articles or whatever either").
+
+   A post is any file inside the News downloader folder (`isArticle`). Two things keep posts out of the
+   history, with the history file as the one place every home screen reads from:
+     * `cleanHistory` runs once at load (before any home screen is built): it drops posts already in the
+       history and, when "lastfile" was a post, points it back at the newest real book.
+     * `articleClosed` runs when a document closes (CloseDocument): a post just read leaves the history
+       again, so while it is open it is "lastfile" as usual (HOOPS and RSS use that to return to their list)
+       and afterwards it never was.
+   Nothing else is touched: the post's own sidecar (what marks it opened), HOOPS and RSS's read marks and
+   News downloader's files stay.
+
+2. Kinda's "Before you go" page (the end-of-book page with stars, a review box, Mark as finished and Up
+   next): its X closed the page and left the reader on the book's last page, also after Mark as finished.
+   Now, when the book is marked finished, the X (and the Back key, and Home) closes the book and goes to the
+   home screen, as Kinda's own "‹ Home" does. A book not marked finished still comes back to its last page,
+   so an accidental turn past the end costs nothing, and "Read now" under Up next still opens that book.
+
+Plain functions, no widgets of its own; tested in tools/crossplay/books/.
+]]
+
+local DataStorage = require("datastorage")
+local UIManager = require("ui/uimanager")
+local ffiutil = require("ffi/util")
+local lfs = require("libs/libkoreader-lfs")
+local logger = require("logger")
+
+local Books = {}
+
+--- The folders News downloader keeps its posts in, each with a trailing slash: its default
+-- (<data dir>/news), the folder chosen in its settings (news_settings.lua: custom_dl_dir) and the folder the
+-- running plugin says it uses (`ui.newsdownloader.download_dir`, when ui is given).
+function Books.articleDirs(ui)
+    local dirs, seen = {}, {}
+    local function add(dir)
+        if type(dir) ~= "string" or dir == "" then return end
+        local variants = { dir }
+        local real = ffiutil.realpath(dir)
+        if real then variants[#variants + 1] = real end
+        for _i, d in ipairs(variants) do
+            d = d:gsub("/+$", "") .. "/"
+            if not seen[d] then
+                seen[d] = true
+                dirs[#dirs + 1] = d
+            end
+        end
+    end
+    add(DataStorage:getFullDataDir() .. "/news")
+    add(DataStorage:getDataDir() .. "/news")
+    local path = DataStorage:getSettingsDir() .. "/news_settings.lua"
+    if lfs.attributes(path, "mode") == "file" then
+        local ok, conf = pcall(dofile, path)
+        if ok and type(conf) == "table" then add(conf.custom_dl_dir) end
+    end
+    local nd = ui and ui.newsdownloader
+    if nd and type(nd.download_dir) == "string" then add(nd.download_dir) end
+    return dirs
+end
+
+local function inside(file, dirs)
+    if type(file) ~= "string" then return false end
+    for _i, d in ipairs(dirs) do
+        if file:sub(1, #d) == d then return true end
+    end
+    return false
+end
+
+--- True for a HOOPS / RSS post (a file in News downloader's folder), false for a book.
+function Books.isArticle(file, ui)
+    return inside(file, Books.articleDirs(ui))
+end
+
+--- Takes the posts out of KOReader's reading history and points "lastfile" at a real book.
+-- @treturn int how many entries were dropped
+function Books.cleanHistory(ui)
+    local ReadHistory = require("readhistory")
+    local dirs = Books.articleDirs(ui)
+    local removed, names = 0, {}
+    for i = #(ReadHistory.hist or {}), 1, -1 do
+        local item = ReadHistory.hist[i]
+        if inside(item.file, dirs) then
+            names[#names + 1] = item.file:match("([^/]+)$") or item.file
+            ReadHistory:removeItem(item, i, true) -- no flush yet
+            removed = removed + 1
+        end
+    end
+    local last = G_reader_settings:readSetting("lastfile")
+    if removed > 0 then
+        ReadHistory:_flush() -- also sets lastfile to the newest existing entry
+    elseif inside(last, dirs) then
+        ReadHistory:ensureLastFile()
+    end
+    if removed > 0 then
+        logger.info(string.format("CrossPlay BOOKS history: dropped %d news post(s) (%s%s); lastfile %s", removed,
+            table.concat(names, ", ", 1, math.min(#names, 3)), #names > 3 and ", ..." or "",
+            tostring(G_reader_settings:readSetting("lastfile"))))
+    end
+    return removed
+end
+
+--- A document was closed: a post leaves the history again. Returns true when it was a post.
+function Books.articleClosed(file, ui)
+    if not Books.isArticle(file, ui) then return false end
+    local ReadHistory = require("readhistory")
+    local removed
+    for _i, f in ipairs({ ffiutil.realpath(file) or file, file }) do
+        local index = ReadHistory:getIndexByFile(f)
+        if index then
+            ReadHistory:removeItem(ReadHistory.hist[index], index) -- flushes, and lastfile moves back
+            removed = true
+            break
+        end
+    end
+    if not removed and Books.isArticle(G_reader_settings:readSetting("lastfile"), ui) then
+        ReadHistory:ensureLastFile()
+    end
+    logger.info("CrossPlay BOOKS post closed, not kept in history: " .. (file:match("([^/]+)$") or file))
+    return true
+end
+
+-- Before you go ----------------------------------------------------------------------------------------
+
+local function topPage()
+    local stack = UIManager._window_stack or {}
+    for i = #stack, 1, -1 do
+        local w = stack[i] and stack[i].widget
+        if w and w.name == "kinda_before_you_go" then return w end
+    end
+end
+
+--- Gives one just-shown "Before you go" page its new X. `page` is Kinda's widget, `ui` the reader.
+function Books.finishedGoesHome(page, ui)
+    if not page or page.crossplay_home then return false end
+    page.crossplay_home = true
+    local read_next, close = page.read_next, page.close
+    if type(read_next) ~= "function" or type(close) ~= "function" then return false end
+    -- "Read now" closes the page too, and opens the next book itself: that one must not go home.
+    page.read_next = function(self, ...)
+        self.crossplay_opening_next = true
+        return read_next(self, ...)
+    end
+    page.close = function(self, ...)
+        local finished = false
+        pcall(function() finished = self:summary().status == "complete" end)
+        close(self, ...)
+        if finished and not self.crossplay_opening_next and not self.crossplay_went_home
+                and ui and ui.document and type(ui.onHome) == "function" then
+            self.crossplay_went_home = true
+            logger.info("CrossPlay BOOKS Before you go closed on a finished book: home screen")
+            UIManager:nextTick(function()
+                if ui.document then ui:onHome() end
+            end)
+        end
+    end
+    return true
+end
+
+--- Wraps Kinda's `show` once, so every Before you go page gets `finishedGoesHome`. False when Kinda is not
+-- the active home screen (its module is not loadable) or has changed beyond this hook.
+function Books.installBeforeYouGo()
+    local ok, BYG = pcall(require, "kinda/before_you_go")
+    if not ok or type(BYG) ~= "table" or type(BYG.show) ~= "function" then return false end
+    if BYG.crossplay_wrapped then return true end
+    BYG.crossplay_wrapped = true
+    local show = BYG.show
+    BYG.crossplay_orig_show = show -- the tests' way back to Kinda's own, for a run without this hook
+    BYG.show = function(ui, ...)
+        local shown = show(ui, ...)
+        if shown then
+            local okp, err = pcall(function() Books.finishedGoesHome(topPage(), ui) end)
+            if not okp then logger.warn("CrossPlay BOOKS Before you go hook failed:", err) end
+        end
+        return shown
+    end
+    return true
+end
+
+return Books

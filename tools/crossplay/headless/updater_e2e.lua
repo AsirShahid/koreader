@@ -67,6 +67,7 @@ if got.ok then
                 lfs.attributes(work .. "/" .. p .. ".koplugin/main.lua", "mode") == "file" and marker:find(p, 1, true) ~= nil, marker)
         end
         check("home-screen module installed", lfs.attributes(work .. "/crossplay.koplugin/crossplay_home.lua", "mode") == "file")
+        check("books module installed", lfs.attributes(work .. "/crossplay.koplugin/crossplay_books.lua", "mode") == "file")
     end
 end
 io.stderr:write(failed == 0 and "UPDATER E2E PASS\n" or ("UPDATER E2E FAIL " .. failed .. "\n"))

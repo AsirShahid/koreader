@@ -49,11 +49,21 @@ function Shelf:init()
     local ret = NewsApp and NewsApp.pending_return
     if ret and not self.ui.document then
         NewsApp.pending_return = nil
-        if G_reader_settings:readSetting("lastfile") == ret.path then
+        -- ret.closed: the post's reader just closed (CloseDocument below). Posts do not stay in the reading
+        -- history (crossplay_books.lua), so "lastfile" is no longer the post and cannot say that.
+        if ret.closed or G_reader_settings:readSetting("lastfile") == ret.path then
             logger.info("Shelf: back to " .. tostring(ret.group) .. " after reading a post")
             UIManager:scheduleIn(0.3, function() NewsApp.open(self, ret.group, ret.folder, ret.page) end)
         end
     end
+end
+
+--- The reader of a post opened from HOOPS or RSS closes: remember it, for the return to the list above.
+function Shelf:onCloseDocument()
+    local NewsApp = package.loaded["shelf/lib/newsapp"]
+    local ret = NewsApp and NewsApp.pending_return
+    local file = self.ui and self.ui.document and self.ui.document.file
+    if ret and file and file == ret.path then ret.closed = true end
 end
 
 function Shelf:onDispatcherRegisterActions()
