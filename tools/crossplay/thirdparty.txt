@@ -9,3 +9,4 @@
 audiobook.koplugin    stradichenko/audiobook.koplugin   v0.6.20  audiobook-koplugin-v0.6.20.zip     17f46fb59e2e4e56102fb37dcf9595b5cf73cbd63e188743e354ff4abd9c023b
 kinda.koplugin        RodrickRK/kinda.koplugin          v2.5.0   kinda-v2.5.0.zip                   f0a90407290ce7d61cf57b2e9d8aa12dc99a19636a39fa0fc201d4a5989b1654  ota
 bookshelf.koplugin    AndyHazz/bookshelf.koplugin       v6.9.0   bookshelf.koplugin.zip             ce9f75b82a94db5c9b3a959cbd819140b18f7254f0fabf9953b1701cb3db9187  ota
+glimpse.koplugin      Fank1/glimpse                     v1.6.0   glimpse-v1.6.0.koplugin.zip        74bb5bc73e6f87f72882de18efb151b704e775d76bd2cb7cd2f7ef2740e5e0ce  ota

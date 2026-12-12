@@ -66,15 +66,12 @@ function Updater.latest()
     return best or { ok = false, err = "no CrossPlay release found on GitHub" }
 end
 
---- Downloads and unpacks a release into a staging folder. Runs in a subprocess.
--- @treturn table {ok, plugins = {names}, err}
-function Updater.fetch(release, plugins_dir)
+--- Unpacks a local crossplay-plugins.zip into staging.
+-- @treturn table {ok, plugins = {names}, version, err}
+function Updater.unpackZip(zip, plugins_dir, remove_after)
     local staging = plugins_dir .. "/.crossplay-staging"
     ffiutil.purgeDir(staging)
     util.makePath(staging)
-    local zip = staging .. "/" .. Updater.asset
-    local ok, err = Net.download(release.url, zip, nil, release.bytes, "UPDATE")
-    if not ok then return { ok = false, err = err } end
     local reader = Archiver.Reader:new()
     if not reader:open(zip) then
         return { ok = false, err = "the update file is not a valid zip" }
@@ -104,7 +101,7 @@ function Updater.fetch(release, plugins_dir)
         end
     end
     reader:close()
-    os.remove(zip)
+    if remove_after then os.remove(zip) end
     if #plugins == 0 then
         return { ok = false, err = "the update holds no plugins" }
     end
@@ -113,7 +110,50 @@ function Updater.fetch(release, plugins_dir)
             return { ok = false, err = name .. " is missing main.lua" }
         end
     end
-    return { ok = true, plugins = plugins }
+    local ver
+    local vfh = io.open(staging .. "/crossplay.koplugin/crossplay_version.lua", "r")
+    if vfh then
+        local vt = vfh:read("*a") or ""
+        vfh:close()
+        ver = vt:match('return%s+"([^"]+)"')
+    end
+    return { ok = true, plugins = plugins, version = ver }
+end
+
+--- Looks for an offline crossplay-plugins.zip placed over USB (e.g. on campus where Wi-Fi is unavailable).
+function Updater.findLocalZip(plugins_dir)
+    local env_zip = os.getenv("CROSSPLAY_USB_ZIP")
+    local candidates = {}
+    if type(env_zip) == "string" and env_zip ~= "" then
+        table.insert(candidates, env_zip)
+    end
+    for _, dir in ipairs({ "/mnt/ext1", "/mnt/ext1/applications", plugins_dir and plugins_dir:match("^(.*)/plugins$") or nil }) do
+        if dir then
+            table.insert(candidates, dir .. "/crossplay-plugins.zip")
+            table.insert(candidates, dir .. "/crossplay-plugins (1).zip")
+        end
+    end
+    for _, p in ipairs(candidates) do
+        if lfs.attributes(p, "mode") == "file" then return p end
+    end
+    return nil
+end
+
+--- Downloads and unpacks a release into a staging folder. Runs in a subprocess.
+-- @treturn table {ok, plugins = {names}, err}
+function Updater.fetch(release, plugins_dir)
+    local tmp_dir = plugins_dir .. "/.crossplay-dl"
+    ffiutil.purgeDir(tmp_dir)
+    util.makePath(tmp_dir)
+    local zip = tmp_dir .. "/" .. Updater.asset
+    local ok, err = Net.download(release.url, zip, nil, release.bytes, "UPDATE")
+    if not ok then
+        ffiutil.purgeDir(tmp_dir)
+        return { ok = false, err = err }
+    end
+    local res = Updater.unpackZip(zip, plugins_dir, true)
+    ffiutil.purgeDir(tmp_dir)
+    return res
 end
 
 Updater.MARKER = ".crossplay-thirdparty"

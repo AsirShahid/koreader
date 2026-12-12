@@ -65,6 +65,24 @@ check("third-party not installed before: installed", body("fresh") == "not insta
 check("marker file travels with the installed copy", lfs.attributes(pd .. "/kinda.koplugin/" .. Updater.MARKER, "mode") == "file")
 check("staging and old copies cleaned up", lfs.attributes(st, "mode") == nil and lfs.attributes(pd .. "/.crossplay-old", "mode") == nil)
 check("returned list is what was installed", done and #done == 3, table.concat(done or {}, ","))
+
+-- Test offline USB zip unpack + findLocalZip
+local zsrc = root .. "/zipsrc"
+plugin(zsrc .. "/crossplay-plugins", "crossplay", "0.3.12", "usb crossplay")
+write(zsrc .. "/crossplay-plugins/crossplay.koplugin/crossplay_version.lua", 'return "0.3.12"\n')
+plugin(zsrc .. "/crossplay-plugins", "amboss", "0.1.0", "usb amboss")
+local zpath = root .. "/crossplay-plugins.zip"
+os.execute("cd '" .. zsrc .. "' && python3 -m zipfile -c '" .. zpath .. "' crossplay-plugins")
+local pd2 = root .. "/plugins2"
+plugin(pd2, "crossplay", "0.3.10", "old 0.3.10")
+local ures = Updater.unpackZip(zpath, pd2, false)
+check("unpackZip extracts USB crossplay-plugins.zip and reads version",
+    ures and ures.ok and ures.version == "0.3.12" and #(ures.plugins or {}) == 2,
+    ures and tostring(ures.version) or "nil")
+local ok2, err2 = Updater.install(pd2, ures.plugins)
+check("unpackZip + install upgrades 0.3.10 to 0.3.12 and adds amboss",
+    ok2 and lfs.attributes(pd2 .. "/amboss.koplugin/main.lua", "mode") == "file", tostring(err2))
+
 require("ffi/util").purgeDir(root)
 io.stderr:write(failed == 0 and "UPDATER TP PASS\n" or ("UPDATER TP FAIL " .. failed .. "\n"))
 UIManager:quit()

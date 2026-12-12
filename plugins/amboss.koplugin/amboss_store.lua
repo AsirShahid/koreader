@@ -1,0 +1,723 @@
+--[[--
+Storage, network sync, read-only sidecar inspection, one-time reader defaults,
+and StarDict archive installer for the CrossPlay AMBOSS plugin.
+
+Hard rules enforced here:
+  * Never write to or delete KOReader .sdr sidecar directories (read-only inspection only).
+  * Credentials come solely from KOReader's Progress sync (kosync.lua).
+  * Never log article prose, highlight text, or query strings to crash.log.
+]]
+
+local Archiver = require("ffi/archiver")
+local DataStorage = require("datastorage")
+local Device = require("device")
+local DocSettings = require("docsettings")
+local LuaSettings = require("luasettings")
+local ffiUtil = require("ffi/util")
+local lfs = require("libs/libkoreader-lfs")
+local logger = require("logger")
+local rapidjson = require("rapidjson")
+local util = require("util")
+
+local Store = {}
+
+function Store.stateDir()
+    local d = DataStorage:getDataDir() .. "/amboss"
+    if lfs.attributes(d, "mode") ~= "directory" then
+        util.makePath(d)
+    end
+    return d
+end
+
+function Store.booksDir()
+    local cp = G_reader_settings:readSetting("crossplay")
+    if type(cp) == "table" and type(cp.books_dir) == "string" and cp.books_dir ~= "" then
+        return cp.books_dir:gsub("/+$", "")
+    end
+    local ko_home = os.getenv("KO_HOME")
+    if type(ko_home) == "string" and ko_home ~= "" then
+        local g_home = G_reader_settings:readSetting("home_dir")
+        if type(g_home) == "string" and g_home ~= "" then
+            g_home = g_home:gsub("/+$", "")
+            return g_home:lower():match("/books$") and g_home or (g_home .. "/Books")
+        end
+        return ko_home:gsub("/+$", "") .. "/books"
+    end
+    local home = (Device.home_dir or G_reader_settings:readSetting("home_dir") or DataStorage:getDataDir()):gsub("/+$", "")
+    if home:lower():match("/books$") then
+        return home
+    end
+    return home .. "/Books"
+end
+
+function Store.ambossDir()
+    return Store.booksDir() .. "/AMBOSS"
+end
+
+function Store.isAmbossPath(filepath)
+    if type(filepath) ~= "string" or filepath == "" then return false end
+    local base = Store.ambossDir()
+    if filepath:sub(1, #base + 1) == (base .. "/") then return true end
+    local real_f = ffiUtil.realpath(filepath)
+    local real_b = ffiUtil.realpath(base)
+    if real_f and real_b and real_f:sub(1, #real_b + 1) == (real_b .. "/") then
+        return true
+    end
+    return false
+end
+
+function Store.settings()
+    local s = G_reader_settings:readSetting("amboss_plugin")
+    if type(s) ~= "table" then s = {} end
+    if s.show_as_current_book == nil then
+        -- Default: yes, keep last-read AMBOSS article as Bookshelf's hero Current Book for 1-tap resume,
+        -- while folder-exclude filters still keep AMBOSS out of Home, Recent, Series, and Genres tabs.
+        s.show_as_current_book = true
+    end
+    return s
+end
+
+function Store.saveSettings(s)
+    G_reader_settings:saveSetting("amboss_plugin", s)
+    G_reader_settings:flush()
+end
+
+function Store.getCredentials(ui)
+    local s
+    if ui and ui.kosync and ui.kosync.settings then
+        s = ui.kosync.settings
+    else
+        s = LuaSettings:open(DataStorage:getSettingsDir() .. "/kosync.lua"):readSetting("settings") or {}
+    end
+    if not (s.custom_server and s.username and s.userkey) then
+        return nil, "Sign in to your CrossPlay sync server first (Tools > Progress sync)."
+    end
+    return {
+        server = s.custom_server:gsub("/+$", ""),
+        username = s.username,
+        userkey = s.userkey,
+    }
+end
+
+function Store.authHeaders(creds)
+    return {
+        ["x-auth-user"] = creds.username,
+        ["x-auth-key"] = creds.userkey,
+    }
+end
+
+local function readJSON(path, fallback)
+    local fh = io.open(path, "rb")
+    if not fh then return fallback end
+    local raw = fh:read("*a")
+    fh:close()
+    if not raw or raw == "" then return fallback end
+    local ok, decoded = pcall(rapidjson.decode, raw)
+    if not ok or type(decoded) ~= "table" then return fallback end
+    return decoded
+end
+
+local function writeJSON(path, tbl)
+    local ok, encoded = pcall(rapidjson.encode, tbl)
+    if not ok or type(encoded) ~= "string" then
+        logger.warn("AMBOSS: writeJSON encode failed for " .. tostring(path) .. ": " .. tostring(encoded))
+        return false
+    end
+    local tmp = path .. ".tmp"
+    local fh = io.open(tmp, "wb")
+    if not fh then return false end
+    fh:write(encoded)
+    fh:close()
+    os.remove(path)
+    return os.rename(tmp, path) ~= nil
+end
+
+function Store.loadPlan()
+    return readJSON(Store.stateDir() .. "/plan_cache.json", {
+        v = 1,
+        this_week = {},
+        all_sessions = {},
+        articles = {},
+        review_books = {},
+        pending_anki_proposals = {},
+    })
+end
+
+function Store.savePlan(plan)
+    if type(plan) == "table" then
+        writeJSON(Store.stateDir() .. "/plan_cache.json", plan)
+    end
+end
+
+function Store.loadReturnQueue()
+    return readJSON(Store.stateDir() .. "/return_queue.json", { books = {}, anki_clips = {} })
+end
+
+function Store.saveReturnQueue(q)
+    return writeJSON(Store.stateDir() .. "/return_queue.json", q)
+end
+
+function Store.loadActionQueue()
+    return readJSON(Store.stateDir() .. "/action_queue.json", { actions = {} })
+end
+
+function Store.saveActionQueue(q)
+    return writeJSON(Store.stateDir() .. "/action_queue.json", q)
+end
+
+--- Apply one-time companion style tweaks, popup footnote setting, and directory_defaults for AMBOSS/.
+function Store.applyOneTimeDefaults()
+    local already_v1 = G_reader_settings:readSetting("amboss_defaults_v1")
+    if not already_v1 then
+        if G_reader_settings:readSetting("footnote_link_in_popup") == nil then
+            G_reader_settings:saveSetting("footnote_link_in_popup", true)
+        end
+    end
+
+    -- Idempotently ensure all companion style tweaks exist in <DataStorage>/styletweaks/AMBOSS/
+    -- (Note: CREngine ignores CSS `visibility: hidden`; `color: transparent !important` + child overrides
+    -- blanks Key Exam Info phrases in both light and dark mode while preserving exact inline box width.)
+    local cloze_top_css = table.concat({
+        ".kei-1 {",
+        "    color: transparent !important;",
+        "    background-color: #e8e8e8 !important;",
+        "    border: 1px solid #333333 !important;",
+        "    border-radius: 2px;",
+        "    text-decoration: none !important;",
+        "}",
+        ".kei-1 * {",
+        "    color: transparent !important;",
+        "    background-color: transparent !important;",
+        "    border-color: transparent !important;",
+        "    text-decoration: none !important;",
+        "}",
+    }, "\n") .. "\n"
+
+    local cloze_all_css = table.concat({
+        ".kei-1, .kei-2, .kei-3 {",
+        "    color: transparent !important;",
+        "    background-color: #e8e8e8 !important;",
+        "    border: 1px solid #333333 !important;",
+        "    border-radius: 2px;",
+        "    text-decoration: none !important;",
+        "}",
+        ".kei-1 *, .kei-2 *, .kei-3 * {",
+        "    color: transparent !important;",
+        "    background-color: transparent !important;",
+        "    border-color: transparent !important;",
+        "    text-decoration: none !important;",
+        "}",
+    }, "\n") .. "\n"
+
+    local st_root = DataStorage:getDataDir() .. "/styletweaks"
+    local st_dir = st_root .. "/AMBOSS"
+    util.makePath(st_dir)
+    local tweaks = {
+        ["High_yield_only.css"] = {
+            title = "AMBOSS: High-yield only",
+            css = ".ly { display: none !important; }\n",
+        },
+        ["Clean_self_test.css"] = {
+            title = "AMBOSS: Clean self-test",
+            css = table.concat({
+                ".kei-1 { font-weight: inherit !important; }",
+                ".kei-2 { text-decoration: none !important; }",
+                ".kei-3, .user-hl { background-color: transparent !important; border-bottom: none !important; }",
+                ".missed-q { border-bottom: none !important; }",
+                ".summary-first { display: none !important; }",
+            }, "\n") .. "\n",
+        },
+        ["Hide_clinician_sections.css"] = {
+            title = "AMBOSS: Hide clinician sections",
+            css = ".clinician, .clinician-sec { display: none !important; }\n",
+        },
+        ["Cloze_top_level.css"] = {
+            title = "AMBOSS: Cloze view (top level)",
+            css = cloze_top_css,
+        },
+        ["Cloze_all_levels.css"] = {
+            title = "AMBOSS: Cloze view (all levels)",
+            css = cloze_all_css,
+        },
+        ["Hide_recall_stops.css"] = {
+            title = "AMBOSS: Hide recall stops",
+            css = ".recall-stop { display: none !important; }\n",
+        },
+    }
+    local disp = G_reader_settings:readSetting("style_tweaks_in_dispatcher")
+    if type(disp) ~= "table" then disp = {} end
+    local changed = false
+    for fname, info in pairs(tweaks) do
+        local p = st_dir .. "/" .. fname
+        if lfs.attributes(p, "mode") ~= "file" then
+            local fh = io.open(p, "wb")
+            if fh then fh:write(info.css); fh:close(); changed = true end
+        end
+        if disp[fname] == nil then
+            disp[fname] = info.title
+            changed = true
+        end
+    end
+    if changed or not already_v1 then
+        G_reader_settings:saveSetting("style_tweaks_in_dispatcher", disp)
+    end
+
+    if already_v1 then
+        if changed then G_reader_settings:flush() end
+        return changed
+    end
+
+    -- Preset directory_defaults.lua for <books_dir>/AMBOSS (embedded CSS on, Kinda custom layout preserved)
+    local amboss_dir = Store.ambossDir()
+    util.makePath(amboss_dir)
+    local dd_path = DataStorage:getSettingsDir() .. "/directory_defaults.lua"
+    local dd = LuaSettings:open(dd_path)
+    if not dd:readSetting(amboss_dir) then
+        dd:saveSetting(amboss_dir, {
+            copt_embedded_css = 1,
+            copt_embedded_fonts = 1,
+            hide_nonlinear_flows = true,
+            partial_rerendering = false,
+            kinda_custom_layout = true,
+        })
+        dd:flush()
+    end
+
+    G_reader_settings:saveSetting("amboss_defaults_v1", true)
+    G_reader_settings:flush()
+    return true
+end
+
+--- Read-only sidecar inspection (NEVER calls saveSetting or flush on DocSettings).
+function Store.inspectLocalBook(filepath)
+    if type(filepath) ~= "string" or lfs.attributes(filepath, "mode") ~= "file" then
+        return { exists = false, status = "unread", percent = 0 }
+    end
+    if not DocSettings:hasSidecarFile(filepath) then
+        return { exists = true, status = "unread", percent = 0, annotations = {} }
+    end
+    local ok, ds = pcall(DocSettings.open, DocSettings, filepath)
+    if not ok or not ds then
+        return { exists = true, status = "unread", percent = 0, annotations = {} }
+    end
+    local summary = ds:readSetting("summary") or {}
+    local pct = tonumber(ds:readSetting("percent_finished")) or 0
+    local raw_st = tostring(summary.status or ""):lower()
+    local status = "unread"
+    if raw_st == "complete" or raw_st == "completed" or raw_st == "finished" or pct >= 0.98 then
+        status = "finished"
+    elseif raw_st == "reading" or pct > 0.01 then
+        status = "reading"
+    end
+    local props = ds:readSetting("doc_props") or {}
+    local book_id = nil
+    local ident = tostring(props.identifiers or "")
+    for tok in ident:gmatch("[^\r\n%s,;]+") do
+        if tok:match("^amboss%-") then book_id = tok; break end
+    end
+    local anns = ds:readSetting("annotations")
+    local clean_anns = {}
+    if type(anns) == "table" then
+        for _i, a in ipairs(anns) do
+            if type(a) == "table" and (a.text or a.note) then
+                clean_anns[#clean_anns + 1] = {
+                    text = a.text,
+                    note = a.note,
+                    drawer = a.drawer,
+                    color = a.color,
+                    chapter = a.chapter,
+                    pageno = a.pageno or a.page,
+                    pos0 = a.pos0,
+                    pos1 = a.pos1,
+                    datetime = a.datetime,
+                }
+            end
+        end
+    end
+    return {
+        exists = true,
+        book_id = book_id,
+        status = status,
+        raw_status = summary.status or status,
+        percent = pct,
+        annotations = clean_anns,
+        md5 = ds:readSetting("partial_md5_checksum"),
+    }
+end
+
+--- Resolve book_id for a local path using sidecar dc:identifier or cached plan.
+function Store.resolveBookId(filepath, info)
+    if info and info.book_id then return info.book_id end
+    local plan = Store.loadPlan()
+    local bdir = Store.booksDir() .. "/"
+    local rel = filepath
+    if filepath:sub(1, #bdir) == bdir then
+        rel = filepath:sub(#bdir + 1)
+    end
+    for _eid, art in pairs(plan.articles or {}) do
+        if type(art) == "table" and art.relpath == rel and art.book_id then
+            return art.book_id
+        end
+    end
+    for _i, rb in ipairs(plan.review_books or {}) do
+        if type(rb) == "table" and rb.relpath == rel and rb.book_id then
+            return rb.book_id
+        end
+    end
+    return nil
+end
+
+function Store.relPath(filepath)
+    local bdir = Store.booksDir() .. "/"
+    if type(filepath) == "string" and filepath:sub(1, #bdir) == bdir then
+        return filepath:sub(#bdir + 1)
+    end
+    return filepath
+end
+
+--- Queue a closed AMBOSS book's status, progress, and annotations for upload on next library Wi-Fi.
+function Store.queueClosedBook(filepath)
+    if not Store.isAmbossPath(filepath) then return false end
+    local info = Store.inspectLocalBook(filepath)
+    if not info.exists then return false end
+    local book_id = Store.resolveBookId(filepath, info)
+    local rel = Store.relPath(filepath)
+    local q = Store.loadReturnQueue()
+    q.books = q.books or {}
+    local key = book_id or rel
+    -- Attach any pending Send-to-Anki clips for this book
+    local clips = {}
+    local remaining_clips = {}
+    for _i, c in ipairs(q.anki_clips or {}) do
+        if (book_id and c.book_id == book_id) or c.path == rel then
+            clips[#clips + 1] = c
+        else
+            remaining_clips[#remaining_clips + 1] = c
+        end
+    end
+    local existing = q.books[key]
+    if type(existing) == "table" and type(existing.send_to_anki) == "table" then
+        for _i, old_c in ipairs(existing.send_to_anki) do
+            table.insert(clips, 1, old_c)
+        end
+    end
+    -- Attach any pending committed self-check / figure answers for this book
+    local commits = {}
+    local remaining_commits = {}
+    for _i, ca in ipairs(q.committed_answers or {}) do
+        if (book_id and ca.book_id == book_id) or ca.path == rel then
+            commits[#commits + 1] = ca
+        else
+            remaining_commits[#remaining_commits + 1] = ca
+        end
+    end
+    if type(existing) == "table" and type(existing.committed_answers) == "table" then
+        for _i, old_ca in ipairs(existing.committed_answers) do
+            table.insert(commits, 1, old_ca)
+        end
+    end
+    q.books[key] = {
+        book_id = book_id or "",
+        path = rel,
+        status = info.status,
+        percent_read = info.percent,
+        annotations = info.annotations or {},
+        send_to_anki = clips,
+        committed_answers = commits,
+        queued_at = os.time(),
+    }
+    q.anki_clips = remaining_clips
+    q.committed_answers = remaining_commits
+    Store.saveReturnQueue(q)
+    return true
+end
+
+--- Queue a committed answer before reveal (works 100% offline and tracks local completion).
+function Store.queueCommittedAnswer(filepath, ans)
+    local info = Store.inspectLocalBook(filepath)
+    local book_id = Store.resolveBookId(filepath, info) or ""
+    local rel = Store.relPath(filepath)
+    local q = Store.loadReturnQueue()
+    local commits = {}
+    for _i, old in ipairs(q.committed_answers or {}) do
+        commits[#commits + 1] = old
+    end
+    local entry = {
+        book_id = tostring(book_id),
+        path = tostring(rel or ""),
+        question_id = tostring(ans.question_id or ""),
+        choice = tostring(ans.choice or ""),
+        confidence = tostring(ans.confidence or "sure"),
+        mechanism = tostring(ans.mechanism or "M1_1tap_anchor"),
+        created_at = os.time(),
+    }
+    commits[#commits + 1] = entry
+    q.committed_answers = commits
+    local ok = Store.saveReturnQueue(q)
+
+    -- Also persist local per-book committed question map for finished-count gating
+    local cmap = readJSON(Store.stateDir() .. "/committed.json", {})
+    local bkey = (book_id ~= "" and book_id) or tostring(rel or "")
+    if bkey ~= "" and entry.question_id ~= "" then
+        cmap[bkey] = cmap[bkey] or {}
+        cmap[bkey][entry.question_id] = {
+            choice = entry.choice,
+            confidence = entry.confidence,
+            created_at = entry.created_at,
+        }
+        writeJSON(Store.stateDir() .. "/committed.json", cmap)
+    end
+    return ok
+end
+
+--- Queue an immediate "Send to Anki" selection while reading (works 100% offline).
+function Store.queueSendToAnki(filepath, clip)
+    local info = Store.inspectLocalBook(filepath)
+    local book_id = Store.resolveBookId(filepath, info) or ""
+    local rel = Store.relPath(filepath)
+    local q = Store.loadReturnQueue()
+    local clips = {}
+    for _i, old in ipairs(q.anki_clips or {}) do
+        clips[#clips + 1] = old
+    end
+    clips[#clips + 1] = {
+        book_id = tostring(book_id),
+        path = tostring(rel or ""),
+        text = tostring(clip.text or ""),
+        note = tostring(clip.note or ""),
+        chapter = tostring(clip.chapter or ""),
+        pos0 = tostring(clip.pos0 or ""),
+        pos1 = tostring(clip.pos1 or ""),
+        page = tonumber(clip.page) or 0,
+        created_at = os.time(),
+    }
+    q.anki_clips = clips
+    return Store.saveReturnQueue(q)
+end
+
+function Store.queueAction(action, payload)
+    local q = Store.loadActionQueue()
+    local acts = {}
+    for _i, old in ipairs(q.actions or {}) do
+        acts[#acts + 1] = old
+    end
+    local item = { action = tostring(action) }
+    for k, v in pairs(payload or {}) do item[k] = v end
+    acts[#acts + 1] = item
+    q.actions = acts
+    -- Reflect drop_match immediately in cached plan so the shelf updates offline too
+    if action == "drop_match" and payload and payload.lecture_id and payload.eid then
+        local plan = Store.loadPlan()
+        for _i, sk in ipairs({ "this_week", "all_sessions" }) do
+            for _j, sess in ipairs(plan[sk] or {}) do
+                if sess.lecture_id == payload.lecture_id and type(sess.matches) == "table" then
+                    local kept = {}
+                    for _k, m in ipairs(sess.matches) do
+                        if m.eid ~= payload.eid then kept[#kept + 1] = m end
+                    end
+                    sess.matches = kept
+                end
+            end
+        end
+        Store.savePlan(plan)
+    end
+    Store.saveActionQueue(q)
+    return true
+end
+
+--- Find a local EPUB for an AMBOSS article EID, if present on disk.
+function Store.findLocalArticleByEid(eid)
+    if type(eid) ~= "string" or eid == "" then return nil end
+    local plan = Store.loadPlan()
+    local art = (plan.articles or {})[eid]
+    if type(art) == "table" and type(art.relpath) == "string" then
+        local full = Store.booksDir() .. "/" .. art.relpath
+        if lfs.attributes(full, "mode") == "file" then
+            return full, art
+        end
+    end
+    return nil, art
+end
+
+--- Safe subprocess/inline sync of queued returns, actions, and latest plan.
+function Store.syncWithServer(creds, net_override)
+    local Net = net_override or require("crossplay_net")
+    local headers = Store.authHeaders(creds)
+    local sent_returns, sent_actions = 0, 0
+
+    -- 1. Flush queued actions (article requests, tentative match drops, Anki decisions)
+    local aq = Store.loadActionQueue()
+    local rem_actions = {}
+    for _i, act in ipairs(aq.actions or {}) do
+        local body = rapidjson.encode(act)
+        local res = Net.putJSON(creds.server .. "/inbox/amboss/request", body, headers, "AMBOSS-ACT")
+        if res and res.ok then
+            sent_actions = sent_actions + 1
+        else
+            rem_actions[#rem_actions + 1] = act
+        end
+    end
+    aq.actions = rem_actions
+    Store.saveActionQueue(aq)
+
+    -- 2. Fold any standalone anki_clips into book return payloads and upload
+    local rq = Store.loadReturnQueue()
+    rq.books = rq.books or {}
+    for _i, clip in ipairs(rq.anki_clips or {}) do
+        local key = (clip.book_id ~= "" and clip.book_id) or clip.path
+        if not rq.books[key] then
+            local full = Store.booksDir() .. "/" .. tostring(clip.path or "")
+            local info = Store.inspectLocalBook(full)
+            rq.books[key] = {
+                book_id = clip.book_id or "",
+                path = clip.path or "",
+                status = info.status or "reading",
+                percent_read = info.percent or 0,
+                annotations = info.annotations or {},
+                send_to_anki = {},
+            }
+        end
+        rq.books[key].send_to_anki = rq.books[key].send_to_anki or {}
+        table.insert(rq.books[key].send_to_anki, clip)
+    end
+    rq.anki_clips = {}
+
+    for _i, ca in ipairs(rq.committed_answers or {}) do
+        local key = (ca.book_id ~= "" and ca.book_id) or ca.path
+        if not rq.books[key] then
+            local full = Store.booksDir() .. "/" .. tostring(ca.path or "")
+            local info = Store.inspectLocalBook(full)
+            rq.books[key] = {
+                book_id = ca.book_id or "",
+                path = ca.path or "",
+                status = info.status or "reading",
+                percent_read = info.percent or 0,
+                annotations = info.annotations or {},
+                send_to_anki = {},
+                committed_answers = {},
+            }
+        end
+        rq.books[key].committed_answers = rq.books[key].committed_answers or {}
+        table.insert(rq.books[key].committed_answers, ca)
+    end
+    rq.committed_answers = {}
+
+    local rem_books = {}
+    for key, payload in pairs(rq.books) do
+        local body = rapidjson.encode(payload)
+        local res = Net.putJSON(creds.server .. "/inbox/amboss/annotations", body, headers, "AMBOSS-RET")
+        if res and res.ok then
+            sent_returns = sent_returns + 1
+        else
+            rem_books[key] = payload
+        end
+    end
+    rq.books = rem_books
+    Store.saveReturnQueue(rq)
+
+    -- 3. Pull latest lecture plan
+    local plan, err = Net.getJSON(creds.server .. "/inbox/amboss/plan", headers, "AMBOSS-PLAN")
+    if plan and type(plan) == "table" then
+        Store.savePlan(plan)
+    end
+
+    return {
+        ok = plan ~= nil or (sent_returns + sent_actions > 0),
+        sent_returns = sent_returns,
+        sent_actions = sent_actions,
+        plan_updated = plan ~= nil,
+        err = err,
+    }
+end
+
+--- Download one missing AMBOSS EPUB to its permanent FAT-safe path under <books_dir>/AMBOSS/.
+function Store.downloadBook(creds, book_id, relpath, expected_bytes, net_override)
+    local BookSync = require("crossplay_booksync")
+    local Net = net_override or require("crossplay_net")
+    local safe_rel = BookSync.cardPath(relpath)
+    if not safe_rel then return nil, "invalid target path" end
+    local dest = Store.booksDir() .. "/" .. safe_rel
+    local parent = dest:match("^(.*)/[^/]+$")
+    if parent and lfs.attributes(parent, "mode") ~= "directory" then
+        local ok, perr = util.makePath(parent)
+        if not ok then return nil, "could not create folder: " .. tostring(perr) end
+    end
+    local url = creds.server .. "/inbox/amboss/book/" .. tostring(book_id)
+    local ok, err = Net.download(url, dest, Store.authHeaders(creds), tonumber(expected_bytes) or 0, "AMBOSS-BOOK")
+    if not ok then return nil, err end
+    return dest
+end
+
+--- Download and unpack the authenticated StarDict archive into <DataStorage>/data/dict/.
+function Store.updateDictionary(creds, net_override)
+    local Net = net_override or require("crossplay_net")
+    local headers = Store.authHeaders(creds)
+    local meta, merr = Net.getJSON(creds.server .. "/inbox/amboss/dict/meta", headers, "AMBOSS-DMETA")
+    local dict_root = G_defaults:readSetting("STARDICT_DATA_DIR")
+        or os.getenv("STARDICT_DATA_DIR")
+        or (DataStorage:getDataDir() .. "/data/dict")
+    util.makePath(dict_root)
+
+    local tmp_tar = Store.stateDir() .. "/amboss-terms.tar.gz"
+    os.remove(tmp_tar)
+    local expected = meta and tonumber(meta.archive_bytes or meta.bytes) or nil
+    local ok, derr = Net.download(creds.server .. "/inbox/amboss/dict", tmp_tar, headers, expected, "AMBOSS-DICT")
+    if not ok then
+        os.remove(tmp_tar)
+        return { ok = false, err = derr or merr or "download failed" }
+    end
+
+    local ok_u, uerr = Store.unpackDictionaryArchive(tmp_tar, dict_root)
+    os.remove(tmp_tar)
+    if not ok_u then
+        return { ok = false, err = uerr }
+    end
+    -- Reset ReaderDictionary's cached `available_ifos` upvalue so new dictionaries work immediately without restart
+    local RD = package.loaded["apps/reader/modules/readerdictionary"]
+    if type(RD) == "table" and type(RD.init) == "function" and debug and debug.getupvalue then
+        for i = 1, 30 do
+            local uname = debug.getupvalue(RD.init, i)
+            if not uname then break end
+            if uname == "available_ifos" then
+                debug.setupvalue(RD.init, i, nil)
+                break
+            end
+        end
+    end
+    return {
+        ok = true,
+        term_count = meta and meta.term_count or nil,
+        synonym_count = meta and meta.synonym_count or nil,
+    }
+end
+
+function Store.unpackDictionaryArchive(archive_path, dict_root)
+    util.makePath(dict_root)
+    local arc = Archiver.Reader:new()
+    if not arc:open(archive_path) then
+        return false, "could not open dictionary archive"
+    end
+    for entry in arc:iterate() do
+        local rel = tostring(entry.path or ""):gsub("^/+", "")
+        if rel ~= "" and not rel:find("%.%.", 1, true) then
+            local target = dict_root .. "/" .. rel
+            local parent = target:match("^(.*)/[^/]+$")
+            if parent then util.makePath(parent) end
+            if not arc:extractToPath(entry.path, target) then
+                local aerr = arc.err
+                arc:close()
+                return false, "extract failed: " .. tostring(aerr)
+            end
+        end
+    end
+    local aerr = arc.err
+    arc:close()
+    if aerr then return false, tostring(aerr) end
+    if lfs.attributes(dict_root .. "/amboss-terms/amboss-terms.ifo", "mode") ~= "file" then
+        return false, "amboss-terms.ifo missing after unpack"
+    end
+    logger.info("AMBOSS: updated StarDict medical dictionary in " .. dict_root)
+    return true
+end
+
+return Store

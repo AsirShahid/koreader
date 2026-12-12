@@ -740,7 +740,57 @@ function CrossPlay:pluginsDir()
     return self.path:match("^(.*)/[^/]+$")
 end
 
+function CrossPlay:finishPluginInstall(plugins_dir, res, target_version)
+    local ok, err, installed, notes = Updater.install(plugins_dir, res.plugins)
+    if not ok then
+        UIManager:show(InfoMessage:new{ text = T(_("The update failed:\n%1"), err) })
+        return false
+    end
+    installed = installed or res.plugins
+    local kept = {}
+    for name, why in pairs(notes or {}) do
+        logger.info("CrossPlay UPDATE " .. name .. ": " .. why)
+        if why:find("^kept") or why:find("^version unknown") then kept[#kept + 1] = name end
+    end
+    pcall(Home.applyDefaults, plugins_dir, true)
+    UIManager:show(ConfirmBox:new{
+        text = T(_("CrossPlay %1 installed (%2)."), target_version or res.version or "?", table.concat(installed, ", "))
+            .. (#kept > 0 and ("\n" .. T(_("Kept your newer copy of %1."), table.concat(kept, ", "))) or "")
+            .. "\n\n" .. _("Restart KOReader to use it?"),
+        ok_text = _("Restart"),
+        ok_callback = function() UIManager:restartKOReader() end,
+    })
+    return true
+end
+
 function CrossPlay:checkForUpdates()
+    local plugins_dir = self:pluginsDir()
+    local usb_zip = Updater.findLocalZip(plugins_dir)
+    if usb_zip then
+        local res = Updater.unpackZip(usb_zip, plugins_dir, false)
+        if not (res and res.ok) then
+            UIManager:show(InfoMessage:new{
+                text = T(_("Found %1 on USB storage, but could not unpack it:\n%2"), usb_zip, res and res.err or "?"),
+            })
+            return
+        end
+        local zver = res.version or _("unknown")
+        UIManager:show(ConfirmBox:new{
+            text = T(_("CrossPlay %1 found on USB storage (%2; you have %3).\n\nInstall it offline?"),
+                zver, usb_zip, VERSION),
+            ok_text = _("Install"),
+            cancel_text = _("Not now"),
+            ok_callback = function()
+                if self:finishPluginInstall(plugins_dir, res, zver) then
+                    os.remove(usb_zip)
+                end
+            end,
+            cancel_callback = function()
+                require("ffi/util").purgeDir(plugins_dir .. "/.crossplay-staging")
+            end,
+        })
+        return
+    end
     NetworkMgr:runWhenOnline(function()
         Trapper:wrap(function()
             local completed, _c, rel = MeterUI.run(function()
@@ -766,7 +816,6 @@ function CrossPlay:checkForUpdates()
                 Trapper:reset()
                 return
             end
-            local plugins_dir = self:pluginsDir()
             local done, _c2, res = MeterUI.run(function()
                 return Updater.fetch(rel, plugins_dir)
             end, { title = _("CrossPlay updates"), detail = T(_("Downloading CrossPlay %1"), rel.version),
@@ -777,25 +826,7 @@ function CrossPlay:checkForUpdates()
                 UIManager:show(InfoMessage:new{ text = T(_("The update failed:\n%1"), res and res.err or "?") })
                 return
             end
-            local ok, err, installed, notes = Updater.install(plugins_dir, res.plugins)
-            if not ok then
-                UIManager:show(InfoMessage:new{ text = T(_("The update failed:\n%1"), err) })
-                return
-            end
-            installed = installed or res.plugins
-            local kept = {}
-            for name, why in pairs(notes or {}) do
-                logger.info("CrossPlay UPDATE " .. name .. ": " .. why)
-                if why:find("^kept") or why:find("^version unknown") then kept[#kept + 1] = name end
-            end
-            pcall(Home.applyDefaults, plugins_dir, true)
-            UIManager:show(ConfirmBox:new{
-                text = T(_("CrossPlay %1 installed (%2)."), rel.version, table.concat(installed, ", "))
-                    .. (#kept > 0 and ("\n" .. T(_("Kept your newer copy of %1."), table.concat(kept, ", "))) or "")
-                    .. "\n\n" .. _("Restart KOReader to use it?"),
-                ok_text = _("Restart"),
-                ok_callback = function() UIManager:restartKOReader() end,
-            })
+            self:finishPluginInstall(plugins_dir, res, rel.version)
         end)
     end)
 end

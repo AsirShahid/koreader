@@ -32,7 +32,7 @@ local ORDER = {
     games = { "chess", "battleship", "connections", "solitaire", "hearts", "dungeon", "insider", "jaipur",
               "seasalt", "murdle", "checkers", "connectfour", "yahtzee", "knucklebones", "minesweeper", "sudoku",
               "picross", "toybattle", "forehead", "trivia", "wavelength", "go", "hex", "underhand", "wordle" },
-    apps = { "study", "hackernews", "xkcd", "instapaper", "wallpapers", "wikipedia", "calculator", "notes",
+    apps = { "amboss", "study", "hackernews", "xkcd", "instapaper", "wallpapers", "wikipedia", "calculator", "notes",
              "hoops", "rss", "weather", "readingstats" },
 }
 

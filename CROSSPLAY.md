@@ -24,10 +24,10 @@ Verta's device support itself is upstream's ([#16438](https://github.com/koreade
 | What | From | How |
 | --- | --- | --- |
 | KOReader itself (including Verta fixes) | upstream nightlies | Tools > Update, nightly channel |
-| These plugins | this fork's releases | Tools > CrossPlay > Check for CrossPlay updates |
+| These plugins | this fork's releases | Tools > CrossPlay > Check for CrossPlay updates (or offline from `crossplay-plugins.zip` copied over USB to the device root) |
 
 The plugins are not listed in KOReader's `ota/package.index`, so an upstream update never removes them.
-Third-party plugins marked `ota` in `tools/crossplay/thirdparty.txt` (Kinda, Bookshelf) also come with the CrossPlay
+Third-party plugins marked `ota` in `tools/crossplay/thirdparty.txt` (Kinda, Bookshelf, Glimpse) also come with the CrossPlay
 update, installed only when missing or older than the pinned version (`crossplay_updater.lua`, marker file
 `.crossplay-thirdparty`); the Audiobook plugin is in the full package only. Test: `headless/updater_thirdparty_test.lua`.
 
@@ -48,7 +48,8 @@ update, installed only when missing or older than the pinned version (`crossplay
 | HOOPS, RSS, with REFRESH, due-first order, the 45 s budget and SKIP (firmware 2.1.0-ble.29) | KOReader's News downloader, preloaded by the setup file with the HOOPS feeds, driven by `crossplay_news.lua`: Tools > CrossPlay > Refresh news (feeds due) and Refresh all news (also dispatcher actions), longest-unread first, 45 s per feed behind the download meter with Skip and Stop, whole posts kept from a cut feed. See "Download meter and news" below. |
 | Download meter and its log lines (firmware 2.1.0-ble.29/30) | `crossplay_meter.lua` and `crossplay_meterui.lua`: a box with bytes, speed, time left and a bar on Sync Books, the updater, news and the shelf apps; `CrossPlay NET` lines in the device log. |
 | Audiobooks with BookBridge position sync | Third-party [Audiobook Read-Along](https://github.com/stradichenko/audiobook.koplugin) (pinned in `tools/crossplay/thirdparty.txt`, added to the full package only; it updates itself): browse Audiobookshelf, download, listen over Bluetooth, sync your place with Audiobookshelf. BookBridge then moves the ebook to the same sentence, and back. The Verta has no speaker: pair headphones first. |
-| Games folder (25 games) and Apps folder (Study, Hacker News, xkcd, Instapaper, Wallpapers, Wikipedia packs, Calculator, Notes, Reading Stats) | `shelf` plugin: Tools > Games and Tools > Apps, also as dispatcher actions for a button or gesture. See "Games and apps" below. |
+| Games folder (25 games) and Apps folder (AMBOSS, Study, Hacker News, xkcd, Instapaper, Wallpapers, Wikipedia packs, Calculator, Notes, Reading Stats) | `shelf` plugin: Tools > Games and Tools > Apps, also as dispatcher actions for a button or gesture. See "Games and apps" below. |
+| AMBOSS study reader and Glimpse image zoom | `amboss` plugin + third-party [Glimpse](https://github.com/Fank1/glimpse) (`v1.6.0`, `ota`): a registered Bookshelf shelf source (`AMBOSS` tab: `Continue`, `This week`, `Courses & blocks`, `Review`, `All`) excluded from regular book tabs, `amboss://` cross-article and commit-before-reveal links, `Send to Anki` on text selection, companion style tweaks (`High-yield only`, two-level `Cloze`, `Hide recall stops`, `Clean self-test`), read-only `.sdr` highlight return sync on book close, and StarDict medical dictionary installer. |
 | OPDS catalog, Calibre | Built into KOReader (OPDS, Calibre wireless). |
 | Screen margin 0, fewer full refreshes | Built in (margins down to 0; Screen > Full refresh rate). |
 | Weather on the sleep screen | Not ported (the Wallpapers app sets the sleep screen image instead). |

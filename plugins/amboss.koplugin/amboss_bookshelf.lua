@@ -1,0 +1,627 @@
+--[[--
+Bookshelf v6.9+ integration for AMBOSS:
+  1. One-time setup (amboss_bookshelf_setup_v1, respecting Hard Rule 9):
+     * Adds <books_dir>/AMBOSS to folder-exclude on existing non-AMBOSS book tabs
+       so AMBOSS articles never mix into Home, Recent, Series, or Genres.
+     * Adds one AMBOSS tab to the chip bar (source = { kind = "amboss" }).
+     * Adds one AMBOSS entry near the top of Bookshelf's start menu.
+     * Running setup twice is a no-op; anything Asir later edits or removes stays as he set it.
+  2. Registered SOURCE_API v1 shelf source ("amboss", fetch mode, remote_prefix = "amboss-remote://"):
+     * Top-level folders: Continue, This week ("read before lecture?" with finished/total badges),
+       Courses & Blocks, Review, and All.
+     * Planned but unsynced articles appear under amboss-remote://book/<book_id>; tapping downloads
+       and opens them on the spot.
+     * Opening a never-opened local or just-downloaded article clears ReaderUI.md5_checksum so
+       its sidecar always gets its own partial_md5_checksum.
+]]
+
+local ConfirmBox = require("ui/widget/confirmbox")
+local InfoMessage = require("ui/widget/infomessage")
+local NetworkMgr = require("ui/network/manager")
+local ReaderUI = require("apps/reader/readerui")
+local Trapper = require("ui/trapper")
+local UIManager = require("ui/uimanager")
+local lfs = require("libs/libkoreader-lfs")
+local logger = require("logger")
+local _ = require("gettext")
+local T = require("ffi/util").template
+
+local Store = require("amboss_store")
+
+local BS = {
+    SOURCE_ID = "amboss",
+    REMOTE_PREFIX = "amboss-remote://",
+    ui = nil,
+}
+
+--- One-time Bookshelf tab, folder-exclude, and start-menu setup.
+function BS.applyOneTimeSetup()
+    if G_reader_settings:readSetting("amboss_bookshelf_setup_v1") then
+        return false
+    end
+    local ok_tm, TabModel = pcall(require, "lib/bookshelf_tab_model")
+    if not ok_tm or type(TabModel) ~= "table" or not TabModel.load or not TabModel.save then
+        return false
+    end
+
+    local amboss_dir = Store.ambossDir():gsub("/+$", "")
+    local tabs = TabModel.load()
+    local have_amboss = false
+    for _i, tab in ipairs(tabs) do
+        local sk = type(tab.source) == "table" and tab.source.kind or ""
+        if tab.id == "amboss" or sk == BS.SOURCE_ID then
+            have_amboss = true
+        else
+            tab.filter = type(tab.filter) == "table" and tab.filter or {}
+            tab.filter.folders = type(tab.filter.folders) == "table" and tab.filter.folders or {}
+            tab.filter.folders.exclude = type(tab.filter.folders.exclude) == "table" and tab.filter.folders.exclude or {}
+            tab.filter.folders.exclude[amboss_dir] = true
+        end
+    end
+
+    if not have_amboss then
+        tabs[#tabs + 1] = {
+            id = "amboss",
+            label = _("AMBOSS"),
+            source = { kind = BS.SOURCE_ID },
+            filter = {},
+            enabled = true,
+        }
+    end
+    TabModel.save(tabs)
+
+    -- Add AMBOSS near the top of Bookshelf's Start Menu once
+    local ok_sm, StartModel = pcall(require, "lib/bookshelf_start_menu_model")
+    if ok_sm and type(StartModel) == "table" and StartModel.load and StartModel.save then
+        local items = StartModel.load()
+        local have_sm = false
+        local function walk(list)
+            for _i, it in ipairs(list or {}) do
+                if it.id == "cp_amboss" then have_sm = true end
+                if it.type == "folder" then walk(it.children) end
+            end
+        end
+        walk(items)
+        if not have_sm then
+            local pos = 1
+            if items[1] and items[1].type == "module" then pos = 2 end
+            table.insert(items, pos, {
+                id = "cp_amboss",
+                type = "action",
+                label = _("AMBOSS"),
+                icon = "\xEF\x83\xB1", -- U+F0F1 stethoscope
+                menu_path = { { id = "tools" }, { id = "amboss_menu" } },
+                menu_page = true,
+            })
+            StartModel.save(items)
+        end
+    end
+
+    G_reader_settings:saveSetting("amboss_bookshelf_setup_v1", true)
+    G_reader_settings:flush()
+    logger.info("AMBOSS: applied one-time Bookshelf tab, folder-exclude, and start-menu setup")
+    return true
+end
+
+local function makeBookRecord(meta, lecture_ctx)
+    local bdir = Store.booksDir()
+    local rel = meta.relpath
+    local local_path = (type(rel) == "string" and rel ~= "") and (bdir .. "/" .. rel) or nil
+    local on_disk = local_path and lfs.attributes(local_path, "mode") == "file"
+    local info = on_disk and Store.inspectLocalBook(local_path) or nil
+
+    local status = (info and info.status) or meta.read_status or "unread"
+    local pct = (info and info.percent) or tonumber(meta.percent_read) or 0
+    local fp = on_disk and local_path or (BS.REMOTE_PREFIX .. "book/" .. tostring(meta.book_id or meta.eid or meta.title))
+
+    local display_t = meta.title or "Untitled"
+    if lecture_ctx and lecture_ctx.tentative then
+        display_t = display_t .. " [tentative]"
+    end
+    if not on_disk then
+        display_t = display_t .. " [tap to download]"
+    end
+
+    return {
+        filepath = fp,
+        local_path = on_disk and local_path or nil,
+        relpath = rel,
+        book_id = meta.book_id,
+        eid = meta.eid,
+        lecture_id = lecture_ctx and lecture_ctx.lecture_id or nil,
+        tentative = lecture_ctx and lecture_ctx.tentative or false,
+        exam_weight = lecture_ctx and tonumber(lecture_ctx.exam_weight) or 0,
+        bytes = tonumber(meta.bytes) or 0,
+        title = meta.title or "Untitled",
+        display_title = display_t,
+        author = "AMBOSS",
+        authors = { "AMBOSS" },
+        series_name = meta.course and meta.block and ("AMBOSS · " .. meta.course .. " · " .. meta.block) or "AMBOSS",
+        series_num = tostring(meta.revision or 1),
+        book_pct = pct,
+        percent_finished = pct,
+        status = status,
+        read_status = status,
+        format = "EPUB",
+        pose_key = meta.book_id or meta.eid or fp,
+    }
+end
+
+local function walkLocalAmbossEpubs()
+    local root = Store.ambossDir()
+    local out = {}
+    local function walk(dir)
+        if lfs.attributes(dir, "mode") ~= "directory" then return end
+        for entry in lfs.dir(dir) do
+            if entry ~= "." and entry ~= ".." and not entry:match("%.sdr$") then
+                local full = dir .. "/" .. entry
+                local mode = lfs.attributes(full, "mode")
+                if mode == "directory" then
+                    walk(full)
+                elseif mode == "file" and entry:lower():match("%.epub$") then
+                    out[#out + 1] = full
+                end
+            end
+        end
+    end
+    walk(root)
+    table.sort(out)
+    return out
+end
+
+local function buildLevelItems(drill)
+    local plan = Store.loadPlan()
+    local articles = plan.articles or {}
+
+    -- Build a combined view of plan articles + any local EPUBs on disk
+    local all_records_by_rel = {}
+    local all_records = {}
+    for eid, art in pairs(articles) do
+        if type(art) == "table" and (art.book_id or art.relpath) then
+            local rec = makeBookRecord({
+                eid = eid,
+                title = art.title or eid,
+                course = art.course,
+                block = art.block,
+                book_id = art.book_id,
+                relpath = art.relpath,
+                bytes = art.bytes,
+                revision = art.revision,
+            })
+            all_records[#all_records + 1] = rec
+            if art.relpath then all_records_by_rel[art.relpath] = rec end
+        end
+    end
+    for _i, full in ipairs(walkLocalAmbossEpubs()) do
+        local rel = Store.relPath(full)
+        if not rel:match("^AMBOSS/Review/") and not all_records_by_rel[rel] then
+            local title = (full:match("([^/]+)%-%-r%d+%.epub$") or full:match("([^/]+)%.epub$") or full)
+            local rec = makeBookRecord({ title = title, relpath = rel })
+            all_records[#all_records + 1] = rec
+            all_records_by_rel[rel] = rec
+        end
+    end
+    table.sort(all_records, function(a, b) return tostring(a.title) < tostring(b.title) end)
+
+    local function sessionRecords(sess)
+        local list = {}
+        local fin = 0
+        for _i, m in ipairs(sess.matches or {}) do
+            local art = articles[m.eid] or {}
+            local rel = m.relpath or art.relpath
+            local bid = m.book_id or art.book_id
+            if bid or (rel and lfs.attributes(Store.booksDir() .. "/" .. rel, "mode") == "file") then
+                local rec = makeBookRecord({
+                    eid = m.eid,
+                    title = m.title or art.title or m.eid,
+                    course = sess.course,
+                    block = sess.block,
+                    book_id = bid,
+                    relpath = rel,
+                    bytes = m.bytes or art.bytes,
+                    read_status = m.read_status,
+                    percent_read = m.percent_read,
+                }, {
+                    lecture_id = sess.lecture_id,
+                    tentative = m.tentative,
+                    exam_weight = m.exam_weight,
+                })
+                if rec.status == "finished" then fin = fin + 1 end
+                list[#list + 1] = rec
+            end
+        end
+        -- Exam-weight descending order inside each lecture
+        table.sort(list, function(a, b)
+            if (a.exam_weight or 0) ~= (b.exam_weight or 0) then
+                return (a.exam_weight or 0) > (b.exam_weight or 0)
+            end
+            return tostring(a.title) < tostring(b.title)
+        end)
+        return list, fin
+    end
+
+    if not drill then
+        -- Count Continue
+        local cont_n, cont_fin = 0, 0
+        for _i, r in ipairs(all_records) do
+            if r.status == "reading" then cont_n = cont_n + 1 end
+        end
+        -- Count This week totals
+        local tw_total, tw_fin = 0, 0
+        local seen_tw = {}
+        for _i, sess in ipairs(plan.this_week or {}) do
+            local recs = sessionRecords(sess)
+            for _j, r in ipairs(recs) do
+                local k = r.book_id or r.filepath
+                if not seen_tw[k] then
+                    seen_tw[k] = true
+                    tw_total = tw_total + 1
+                    if r.status == "finished" then tw_fin = tw_fin + 1 end
+                end
+            end
+        end
+        -- Count Courses & Blocks
+        local cb_total, cb_fin = #all_records, 0
+        for _i, r in ipairs(all_records) do
+            if r.status == "finished" then cb_fin = cb_fin + 1 end
+        end
+        -- Count Review books
+        local rev_list = plan.review_books or {}
+        local rev_fin = 0
+        for _i, rb in ipairs(rev_list) do
+            local r = makeBookRecord(rb)
+            if r.status == "finished" then rev_fin = rev_fin + 1 end
+        end
+
+        return {
+            {
+                is_folder = true,
+                title = _("This week (Read before lecture)"),
+                book_count = tw_total,
+                finished_count = tw_fin,
+                drill = { kind = "this_week", label = _("This week") },
+            },
+            {
+                is_folder = true,
+                title = _("Continue reading"),
+                book_count = cont_n,
+                finished_count = cont_fin,
+                drill = { kind = "continue", label = _("Continue") },
+            },
+            {
+                is_folder = true,
+                title = _("Courses & blocks"),
+                book_count = cb_total,
+                finished_count = cb_fin,
+                drill = { kind = "courses", label = _("Courses & blocks") },
+            },
+            {
+                is_folder = true,
+                title = _("Review books"),
+                book_count = #rev_list,
+                finished_count = rev_fin,
+                drill = { kind = "review", label = _("Review") },
+            },
+            {
+                is_folder = true,
+                title = _("All AMBOSS articles"),
+                book_count = cb_total,
+                finished_count = cb_fin,
+                drill = { kind = "all", label = _("All") },
+            },
+        }
+    end
+
+    if drill.kind == "continue" then
+        local out = {}
+        for _i, r in ipairs(all_records) do
+            if r.status == "reading" then out[#out + 1] = r end
+        end
+        return out
+    end
+
+    if drill.kind == "this_week" then
+        local folders = {}
+        for _i, sess in ipairs(plan.this_week or {}) do
+            local recs, fin = sessionRecords(sess)
+            local lbl = string.format("%s · %s", tostring(sess.date or ""):sub(6), tostring(sess.title or "Lecture"))
+            if #recs == 0 and sess.gap_note then
+                lbl = lbl .. " [thin AMBOSS coverage]"
+            end
+            folders[#folders + 1] = {
+                is_folder = true,
+                title = lbl,
+                book_count = #recs,
+                finished_count = fin,
+                drill = {
+                    kind = "lecture",
+                    lecture_id = sess.lecture_id,
+                    label = lbl,
+                    gap_note = sess.gap_note,
+                },
+            }
+        end
+        return folders
+    end
+
+    if drill.kind == "lecture" then
+        for _i, sk in ipairs({ "this_week", "all_sessions" }) do
+            for _j, sess in ipairs(plan[sk] or {}) do
+                if sess.lecture_id == drill.lecture_id then
+                    local recs = sessionRecords(sess)
+                    return recs
+                end
+            end
+        end
+        return {}
+    end
+
+    if drill.kind == "courses" then
+        local groups = {}
+        local order = {}
+        for _i, r in ipairs(all_records) do
+            local g = r.series_name or "AMBOSS"
+            if not groups[g] then
+                groups[g] = { total = 0, fin = 0 }
+                order[#order + 1] = g
+            end
+            groups[g].total = groups[g].total + 1
+            if r.status == "finished" then groups[g].fin = groups[g].fin + 1 end
+        end
+        table.sort(order)
+        local out = {}
+        for _i, g in ipairs(order) do
+            out[#out + 1] = {
+                is_folder = true,
+                title = g:gsub("^AMBOSS · ", ""),
+                book_count = groups[g].total,
+                finished_count = groups[g].fin,
+                drill = { kind = "course_group", group = g, label = g:gsub("^AMBOSS · ", "") },
+            }
+        end
+        return out
+    end
+
+    if drill.kind == "course_group" then
+        local group_label = tostring(drill.group or ""):gsub("^AMBOSS · ", "")
+        local out = {}
+        local flat_articles, flat_fin = {}, 0
+        for _i, r in ipairs(all_records) do
+            if (r.series_name or "AMBOSS") == drill.group then
+                flat_articles[#flat_articles + 1] = r
+                if r.status == "finished" then flat_fin = flat_fin + 1 end
+            end
+        end
+        -- List every lecture (completed so far + upcoming) in chronological date order for this course/block
+        local lec_folders = {}
+        for _i, sess in ipairs(plan.all_sessions or {}) do
+            local sb = (sess.course and sess.block) and ("AMBOSS · " .. sess.course .. " · " .. sess.block) or ""
+            if sb == drill.group and type(sess.matches) == "table" and #sess.matches > 0 then
+                local recs, fin = sessionRecords(sess)
+                local lbl = string.format("%s · %s", tostring(sess.date or ""):sub(6), tostring(sess.title or "Lecture"))
+                lec_folders[#lec_folders + 1] = {
+                    is_folder = true,
+                    title = lbl,
+                    book_count = #recs,
+                    finished_count = fin,
+                    drill = {
+                        kind = "lecture",
+                        lecture_id = sess.lecture_id,
+                        label = lbl,
+                    },
+                }
+            end
+        end
+        if #lec_folders == 0 then
+            return flat_articles
+        end
+        out[#out + 1] = {
+            is_folder = true,
+            title = T(_("All %1 articles"), group_label),
+            book_count = #flat_articles,
+            finished_count = flat_fin,
+            drill = { kind = "course_group_all", group = drill.group, label = group_label },
+        }
+        for _i, lf in ipairs(lec_folders) do
+            out[#out + 1] = lf
+        end
+        return out
+    end
+
+    if drill.kind == "course_group_all" then
+        local out = {}
+        for _i, r in ipairs(all_records) do
+            if (r.series_name or "AMBOSS") == drill.group then
+                out[#out + 1] = r
+            end
+        end
+        return out
+    end
+
+    if drill.kind == "review" then
+        local out = {}
+        local seen_rel = {}
+        for _i, rb in ipairs(plan.review_books or {}) do
+            out[#out + 1] = makeBookRecord(rb)
+            if rb.relpath then seen_rel[rb.relpath] = true end
+        end
+        for _i, full in ipairs(walkLocalAmbossEpubs()) do
+            local rel = Store.relPath(full)
+            if rel:match("^AMBOSS/Review/") and not seen_rel[rel] then
+                local title = (full:match("([^/]+)%-%-r%d+%.epub$") or full:match("([^/]+)%.epub$") or full)
+                out[#out + 1] = makeBookRecord({ title = title, relpath = rel, course = "Review", block = "Exam" })
+            end
+        end
+        return out
+    end
+
+    return all_records
+end
+
+--- Summary string for the Bookshelf micro-module card ("3 of 5 read for Dec 14 · Gouty Arthritis").
+function BS.nextDueSummary()
+    local plan = Store.loadPlan()
+    for _i, sess in ipairs(plan.this_week or {}) do
+        local items = buildLevelItems({ kind = "lecture", lecture_id = sess.lecture_id })
+        if #items > 0 then
+            local fin = 0
+            for _j, r in ipairs(items) do
+                if r.status == "finished" then fin = fin + 1 end
+            end
+            if fin < #items then
+                return {
+                    read = fin,
+                    total = #items,
+                    lecture = string.format("%s · %s", tostring(sess.date or ""):sub(6), tostring(sess.title or "")),
+                }
+            end
+        end
+    end
+    local tw = buildLevelItems(nil)[1]
+    return {
+        read = tw and tw.finished_count or 0,
+        total = tw and tw.book_count or 0,
+        lecture = _("All mapped lectures caught up"),
+    }
+end
+
+function BS.notifyChanged(ui)
+    local u = ui or BS.ui
+    if u and u.bookshelf and u.bookshelf.sourceChanged then
+        pcall(u.bookshelf.sourceChanged, u.bookshelf, BS.SOURCE_ID)
+    end
+end
+
+BS.Spec = {
+    api = 1,
+    label = function() return _("AMBOSS") end,
+    available = function() return true end,
+    remote_prefix = BS.REMOTE_PREFIX,
+    spines = true,
+
+    fetch = function(_source, drill, offset, limit)
+        local items = buildLevelItems(drill)
+        local out = {}
+        local start_i = (tonumber(offset) or 0) + 1
+        local end_i = math.min(#items, (tonumber(offset) or 0) + (tonumber(limit) or #items))
+        for i = start_i, end_i do
+            out[#out + 1] = items[i]
+        end
+        return out, #items
+    end,
+
+    open_folder = function(folder)
+        return folder.drill
+    end,
+
+    empty = function(_source, drill)
+        if drill and drill.gap_note and drill.gap_note ~= "" then
+            return _("No high-confidence AMBOSS article"), tostring(drill.gap_note)
+        end
+        return _("Nothing here yet"), _("Swipe down or run Tools > AMBOSS > Sync plan & highlights.")
+    end,
+
+    open = function(book, ctx)
+        -- Always clear any stale md5_checksum on ReaderUI so a never-opened book gets its own partialMD5
+        ReaderUI.md5_checksum = nil
+        if book.local_path and lfs.attributes(book.local_path, "mode") == "file" then
+            return book.local_path
+        end
+        if not (book.book_id and book.relpath) then
+            UIManager:show(InfoMessage:new{ text = _("This planned article has not been captured on the server yet.") })
+            return true
+        end
+        local creds, cerr = Store.getCredentials(BS.ui)
+        if not creds then
+            UIManager:show(InfoMessage:new{ text = cerr })
+            return true
+        end
+        local function doDownload()
+            Trapper:wrap(function()
+                local ok_m, MeterUI = pcall(require, "crossplay_meterui")
+                local dest, derr
+                if ok_m and MeterUI and MeterUI.run and os.getenv("AMBOSS_HEADLESS_DIRECT") ~= "1" then
+                    local completed, _choice, res = MeterUI.run(function()
+                        local p, e = Store.downloadBook(creds, book.book_id, book.relpath, book.bytes)
+                        return { path = p, err = e }
+                    end, { title = _("AMBOSS"), detail = book.title or book.relpath })
+                    if not completed then Trapper:reset(); return end
+                    dest, derr = res and res.path, res and res.err
+                else
+                    dest, derr = Store.downloadBook(creds, book.book_id, book.relpath, book.bytes)
+                end
+                if not dest then
+                    UIManager:show(InfoMessage:new{ text = T(_("Download failed:\n%1"), tostring(derr)) })
+                    return
+                end
+                BS.notifyChanged()
+                ReaderUI.md5_checksum = nil
+                if ctx and type(ctx.open) == "function" then
+                    ctx.open(dest)
+                else
+                    ReaderUI:showReader(dest)
+                end
+            end)
+        end
+        if os.getenv("AMBOSS_HEADLESS_DIRECT") == "1" then
+            doDownload()
+        else
+            NetworkMgr:runWhenOnline(doDownload)
+        end
+        return true
+    end,
+
+    info = function(book, ctx)
+        if book.tentative and book.lecture_id and book.eid then
+            UIManager:show(ConfirmBox:new{
+                text = T(_("%1\n\nThis article is marked as a tentative match for this lecture. Drop it from this lecture's list?"),
+                    tostring(book.title)),
+                ok_text = _("Drop match"),
+                ok_callback = function()
+                    Store.queueAction("drop_match", { lecture_id = book.lecture_id, eid = book.eid })
+                    BS.notifyChanged()
+                end,
+            })
+            return
+        end
+        UIManager:show(InfoMessage:new{
+            text = string.format("%s\nStatus: %s (%.0f%%)\nPath: %s",
+                tostring(book.title),
+                tostring(book.status),
+                (tonumber(book.book_pct) or 0) * 100,
+                tostring(book.relpath or book.filepath)),
+        })
+    end,
+
+    refresh = function(_source, _drill, done)
+        local creds = Store.getCredentials(BS.ui)
+        if not creds or not NetworkMgr:isOnline() then
+            if done then done() end
+            return
+        end
+        Trapper:wrap(function()
+            Trapper:dismissableRunInSubprocess(function()
+                return Store.syncWithServer(creds)
+            end, true)
+            if done then done() end
+            BS.notifyChanged()
+        end)
+    end,
+}
+
+function BS.register(ui)
+    BS.ui = ui or BS.ui
+    local bs = ui and ui.bookshelf
+    if not (bs and bs.registerSource and (bs.SOURCE_API or 0) >= 1) then
+        return false
+    end
+    local ok, why = bs:registerSource(BS.SOURCE_ID, BS.Spec)
+    if not ok then
+        logger.warn("AMBOSS: Bookshelf registerSource refused:", why)
+        return false
+    end
+    BS.applyOneTimeSetup()
+    return true
+end
+
+return BS

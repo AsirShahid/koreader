@@ -19,6 +19,7 @@ return {
         wifi_enable_action = "turn_on",
         home_dir = "/mnt/ext1/Books",
         full_refresh_count = 20,
+        footnote_link_in_popup = true,
     },
     folder_shortcuts = {
         ["/mnt/ext1/Books"] = { text = "Books" },

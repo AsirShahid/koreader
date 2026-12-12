@@ -18,6 +18,7 @@ check("crossplay loaded", fm.crossplay ~= nil)
 check("weather loaded", fm.weather ~= nil)
 check("buttonshortcuts loaded", fm.buttonshortcuts ~= nil)
 check("colemak loaded", fm.colemak ~= nil)
+check("amboss loaded", fm.amboss ~= nil)
 check("colemak layout registered",
     require("ui/widget/virtualkeyboard").lang_to_keyboard_layout.colemak == "en_colemak_keyboard")
 fm.crossplay.settings.on_wifi = "off"

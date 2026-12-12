@@ -11,6 +11,7 @@ on:
       - "plugins/buttonshortcuts.koplugin/**"
       - "plugins/colemak.koplugin/**"
       - "plugins/shelf.koplugin/**"
+      - "plugins/amboss.koplugin/**"
       - "tools/crossplay/**"
       - ".github/workflows/crossplay-*.yml"
   workflow_dispatch:
