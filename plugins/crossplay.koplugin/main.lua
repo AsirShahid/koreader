@@ -639,7 +639,8 @@ function CrossPlay:onSuspend()
     end
     -- Whether Wi-Fi was on going into the sleep, so the next wake line's drain can be read against it.
     local okw, on = pcall(function() return require("ui/network/manager"):isWifiOn() end)
-    self:noteBattery(okw and on and "sleep, Wi-Fi was on" or "sleep")
+    self:noteBattery((okw and on or WifiSaver.on_since ~= nil) and "sleep, Wi-Fi was on" or "sleep")
+    pcall(QuietSync.onSuspend)
     if self.settings.wifi_saver ~= false and WifiSaver.applies(require("device")) then pcall(WifiSaver.onSuspend) end
 end
 

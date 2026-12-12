@@ -22,8 +22,8 @@ radio's power (inkview WiFiPower(0), the counterpart of the WiFiPower(1) KOReade
 local logger = require("logger")
 
 local WifiSaver = {
-    CHECK_S = 5 * 60,
-    IDLE_CHECKS = 2,            -- 10 minutes without real use
+    CHECK_S = 60,
+    IDLE_CHECKS = 2,            -- 2 quiet minutes without real use once syncs/downloads finish
     IDLE_TX_BYTES = 8 * 1024,   -- per window; pings and DHCP stay far below, a sync or download far above
     force = nil,                -- tests: run off PocketBook
 }
@@ -148,12 +148,26 @@ function WifiSaver.startChecks()
 end
 
 --- At sleep: after the other Suspend handlers (Progress sync pushes or queues first).
+-- Even if REQ_KEYLOCK dropped NET_CONNECTED right before Suspend (so isWifiOn() already reads false while
+-- WifiSaver.on_since is still set), power down the hardware radio with WiFiPower(0).
 function WifiSaver.onSuspend()
     local d = WifiSaver.deps()
+    local was_tracked = WifiSaver.on_since ~= nil
+    local mins = was_tracked and math.floor((d.now() - WifiSaver.on_since) / 60 + 0.5) or nil
     WifiSaver.stopChecks()
-    if not d.NetworkMgr:isWifiOn() then return false end
-    d.UIManager:nextTick(function() WifiSaver.off("sleep") end)
-    return true
+    if d.NetworkMgr:isWifiOn() then
+        d.UIManager:nextTick(function() WifiSaver.off("sleep") end)
+        return true
+    end
+    if was_tracked then
+        WifiSaver.on_since = nil
+        d.UIManager:nextTick(function()
+            if d.inkview and d.inkview.WiFiPower then pcall(d.inkview.WiFiPower, 0) end
+            logger.info(string.format("CrossPlay WIFI off: sleep%s", mins and string.format(" (on %d min)", mins) or ""))
+        end)
+        return true
+    end
+    return false
 end
 
 return WifiSaver

@@ -91,20 +91,28 @@ check(W.onSuspend() == false, "sleep with Wi-Fi already off: nothing")
 -- Awake: connected at t=0, a sync moves 50 KB in the first window, then quiet.
 wifi, disabled, power = true, 0, {}
 check(W.startChecks() == true and #scheduled == 1, "checks start on connect")
-tx = 50000; advance(300)
+tx = 50000; advance(60)
 check(wifi and W.quiet == 0, "first window: a sync, Wi-Fi kept")
-tx = tx + 2000; advance(300)
+tx = tx + 2000; advance(60)
 check(wifi and W.quiet == 1, "one quiet window: kept")
-busy = true; tx = tx + 100; advance(300)
+busy = true; tx = tx + 100; advance(60)
 check(wifi and W.quiet == 0, "a job running: kept, count reset")
-busy = false; tx = tx + 100; advance(300)
-tx = tx + 100; advance(300)
+busy = false; tx = tx + 100; advance(60)
+tx = tx + 100; advance(60)
 check(not wifi and disabled == 1 and power[1] == 0, "two quiet windows: off")
-check(logger.lines[#logger.lines]:find("idle 10 min", 1, true) ~= nil, "logged as idle 10 min")
+check(logger.lines[#logger.lines]:find("idle 2 min", 1, true) ~= nil, "logged as idle 2 min")
 check(#scheduled == 0, "no checks left once off")
 
+-- Sleep when REQ_KEYLOCK dropped NET_CONNECTED right before Suspend (isWifiOn() false, on_since set): still powers radio off.
+wifi, disabled, power = true, 0, {}
+W.startChecks()
+wifi = false
+check(W.onSuspend() == true, "sleep after REQ_KEYLOCK drop still powers radio down")
+ticks[1](); ticks = {}
+check(power[1] == 0, "radio WiFiPower(0) called even after early NET_CONNECTED drop")
+
 -- Wi-Fi switched off by someone else: the checks stop themselves.
-wifi = true; W.startChecks(); wifi = false; advance(300)
+wifi = true; W.startChecks(); wifi = false; advance(60)
 check(#scheduled == 0, "Wi-Fi already off: checks stop")
 
 -- No wireless interface: no checks.

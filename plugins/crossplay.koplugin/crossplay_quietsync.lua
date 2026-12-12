@@ -29,7 +29,7 @@ local logger = require("logger")
 local Quiet = {
     NETAGENT = "/usr/bin/netagent",
     GIVE_UP_S = 45,         -- NetworkMgr's connectivity check gives up after 45 s as well
-    RETRY_AFTER_S = 10 * 60,
+    RETRY_AFTER_S = 30 * 60,
     KEEPALIVE_S = 30,       -- as KOReader's keepWifiAlive (inkview NetMgrPing every 30 s)
     connecting_since = nil,
     failed_at = nil,
@@ -56,6 +56,12 @@ function Quiet.command(netagent)
     return string.format("( %s wifi on; %s connect ) >/dev/null 2>&1 &", netagent, netagent)
 end
 
+--- The shell line that switches the hardware Wi-Fi radio back off after an unconnected scan or sleep.
+function Quiet.offCommand(netagent)
+    netagent = netagent or Quiet.NETAGENT
+    return string.format("%s wifi off >/dev/null 2>&1 &", netagent)
+end
+
 -- KOReader side ------------------------------------------------------------------------------------------
 
 local function deps()
@@ -78,6 +84,29 @@ local function keepAlive()
     d.UIManager:scheduleIn(Quiet.KEEPALIVE_S, keepAlive)
 end
 Quiet.keepAlive = keepAlive
+
+--- Powers the Wi-Fi radio off when a background connect gave up (e.g. on campus) or was interrupted by sleep.
+-- On PocketBook NetworkMgr:isWifiOn() checks NET_CONNECTED, not radio power, so an unconnected `netagent wifi on`
+-- would otherwise leave the radio powered on and scanning for the whole session.
+function Quiet.powerOffRadio(why)
+    local d = Quiet.deps()
+    d.UIManager:unschedule(keepAlive)
+    if d.NetworkMgr and d.NetworkMgr.isWifiOn and d.NetworkMgr:isWifiOn() then return false end
+    if d.lfs.attributes(Quiet.NETAGENT, "mode") == "file" then
+        d.run(Quiet.offCommand())
+    end
+    local ok, inkview = pcall(require, "ffi/inkview")
+    if ok and inkview and inkview.WiFiPower then pcall(inkview.WiFiPower, 0) end
+    logger.info("CrossPlay WIFI quiet: radio powered off (" .. tostring(why) .. ")")
+    return true
+end
+
+function Quiet.onSuspend()
+    if not Quiet.connecting_since then return false end
+    Quiet.connecting_since = nil
+    Quiet.powerOffRadio("sleep during connect")
+    return true
+end
 
 --- Brings Wi-Fi up in the background. `why` goes in the log.
 function Quiet.connect(why)
@@ -107,6 +136,7 @@ function Quiet.connect(why)
             Quiet.connecting_since = nil
             Quiet.failed_at = d.now()
             logger.info(string.format("CrossPlay WIFI quiet: not connected after %d s; sync waits for Wi-Fi", Quiet.GIVE_UP_S))
+            Quiet.powerOffRadio("not connected")
         end
     end)
     return true

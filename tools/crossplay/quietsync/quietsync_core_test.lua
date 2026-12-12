@@ -57,11 +57,18 @@ check(Q.connect("open") == true and #ran == 1, "first attempt runs netagent")
 check(Q.connect("wake") == false and #ran == 1, "a second attempt while connecting does not")
 tick(clock + 48)
 check(Q.failed_at == 1048 and Q.connecting_since == nil, "no connection after 45 s: gave up")
+check(#ran == 2 and ran[2]:find("wifi off", 1, true) ~= nil, "failed attempt powers the Wi-Fi radio back off")
 check(table.concat(logger.lines, "\n"):find("not connected after 45 s", 1, true) ~= nil, "and logged it")
 tick(clock + 60)
-check(Q.connect("open") == false and #ran == 1, "no retry within 10 min of a failure")
-tick(clock + 600)
-check(Q.connect("open") == true and #ran == 2, "retried after 10 min")
+check(Q.connect("open") == false and #ran == 2, "no retry within 30 min of a failure")
+tick(clock + 1800)
+check(Q.connect("open") == true and #ran == 3, "retried after 30 min")
+-- Sleep arriving mid-connect cancels and powers radio off before netagent finishes associating:
+check(Q.onSuspend() == true and Q.connecting_since == nil and #ran == 4 and ran[4]:find("wifi off", 1, true) ~= nil,
+    "sleep mid-connect powers radio off")
+-- Next normal connect succeeds:
+Q.failed_at = nil
+check(Q.connect("open") == true and #ran == 5, "fresh connect starts")
 wifi_on = true
 checks_cb()
 check(Q.connecting_since == nil and Q.failed_at == nil, "connected: state cleared")
@@ -73,9 +80,10 @@ tick(clock + 48)
 check(Q.failed_at == nil, "the give-up timer of a connected attempt does nothing")
 
 -- No netagent (not a PocketBook): nothing runs.
+local ran_before = #ran
 fake.lfs = { attributes = function() return nil end }
 Q.failed_at, Q.connecting_since = nil, nil
-check(Q.connect("open") == false and #ran == 2, "no netagent: nothing runs")
+check(Q.connect("open") == false and #ran == ran_before, "no netagent: nothing runs")
 
 -- install(): wraps one instance, only on PocketBook (or forced), once.
 local calls = {}
