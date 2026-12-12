@@ -71,7 +71,20 @@ local Core = {
     down = {},            -- key name -> state of keys currently held
     tester_open = false,
     bypass = false,       -- true while we run a dispatcher action (do not intercept our own events)
+    -- Power button sleeps (Menu key on the Verta): monotonic ms, which stop while the reader sleeps,
+    -- so the press that wakes it still falls inside the guard and cannot send it straight back to sleep.
+    menu_down_at = nil,
+    menu_guarded = false,
+    sleep_guard_until = nil,
 }
+
+local POWER_HOLD_MS = 1500   -- a longer hold belongs to the firmware (its power-off screen)
+local AFTER_SLEEP_MS = 3000  -- presses this soon after asking for sleep are the wake press, not a new one
+local AFTER_RESUME_MS = 1500
+
+local function monoMs()
+    return time.to_ms(time.monotonic())
+end
 
 ----------------------------------------------------------------------------------------------------
 -- Settings
@@ -86,6 +99,12 @@ local function getConf()
     if type(conf.actions) ~= "table" then conf.actions = {} end
     if type(conf.hold_time) ~= "number" then conf.hold_time = DEFAULT_HOLD_TIME end
     if conf.undo_first_turn == nil then conf.undo_first_turn = true end
+    if conf.power_sleeps == nil then
+        -- On the Verta (PB635) the power button reaches KOReader as the Menu key: a short press opened
+        -- KOReader's menu instead of sleeping. Default the fix on there; other readers keep Menu as Menu.
+        local ok, Device = pcall(require, "device")
+        conf.power_sleeps = ok and Device.model == "PB635" or false
+    end
     return conf
 end
 
@@ -201,6 +220,49 @@ local function cancelTimer(st)
     end
 end
 
+--- Short press of the Menu key (the Verta's power button) puts the reader to sleep. Always consumes.
+function Core.powerSleep(handler)
+    local now = monoMs()
+    if handler == "onKeyPress" then
+        if Core.sleep_guard_until and now < Core.sleep_guard_until then
+            Core.menu_guarded = true
+            logger.info("ButtonShortcuts POWER press right after sleep or wake: ignored")
+            return true
+        end
+        Core.menu_guarded = false
+        Core.menu_down_at = now
+        return true
+    elseif handler == "onKeyRelease" then
+        if Core.menu_guarded then
+            Core.menu_guarded = false
+            return true
+        end
+        local t0 = Core.menu_down_at
+        Core.menu_down_at = nil
+        if not t0 then return true end -- a release whose press we never saw (the wake press)
+        local held = now - t0
+        if held >= POWER_HOLD_MS then
+            logger.info("ButtonShortcuts POWER held " .. held .. " ms: left to the firmware")
+            return true
+        end
+        Core.sleep_guard_until = now + AFTER_SLEEP_MS
+        logger.info("ButtonShortcuts POWER press " .. held .. " ms: sleep")
+        UIManager:nextTick(function()
+            local Device = require("device")
+            local ok, err = pcall(Device.suspend, Device)
+            if not ok then logger.err("ButtonShortcuts POWER sleep failed:", err) end
+        end)
+        return true
+    end
+    return true -- repeats
+end
+
+function Core.onResumed()
+    Core.menu_down_at = nil
+    Core.menu_guarded = false
+    Core.sleep_guard_until = math.max(Core.sleep_guard_until or 0, monoMs() + AFTER_RESUME_MS)
+end
+
 -- Returns true when the event has been consumed.
 function Core.onKey(handler, event)
     if Core.tester_open or Core.bypass then
@@ -211,6 +273,9 @@ function Core.onKey(handler, event)
         return false
     end
     local name = key.key
+    if name == "Menu" and getConf().power_sleeps then
+        return Core.powerSleep(handler)
+    end
     local trigger = HOLD_TRIGGER[name]
     if not trigger then
         return false
@@ -317,6 +382,8 @@ end
 function Core.reset()
     for _name, st in pairs(Core.down) do cancelTimer(st) end
     Core.down = {}
+    Core.menu_down_at = nil
+    Core.menu_guarded = false
 end
 
 ----------------------------------------------------------------------------------------------------
@@ -341,6 +408,10 @@ function ButtonShortcuts:init()
     Core.install()
     self.conf = getConf()
     self.ui.menu:registerToMainMenu(self)
+end
+
+function ButtonShortcuts:onResume()
+    Core.onResumed()
 end
 
 function ButtonShortcuts:onFlushSettings()
@@ -406,6 +477,16 @@ function ButtonShortcuts:genMenu()
         checked_func = function() return self.conf.undo_first_turn end,
         callback = function()
             self.conf.undo_first_turn = not self.conf.undo_first_turn
+            self.updated = true
+        end,
+    })
+    table.insert(items, {
+        text = _("Power button sleeps"),
+        help_text = _("On the PocketBook Verta the power button reaches KOReader as the Menu key, so a short press opened KOReader's menu. With this on, a short press puts the reader to sleep, as on PocketBook's own screens; open the menu by tapping the top of the screen. Holding the button still brings up PocketBook's power-off screen. On readers with a separate Menu button, that button sleeps too while this is on."),
+        checked_func = function() return self.conf.power_sleeps end,
+        callback = function()
+            self.conf.power_sleeps = not self.conf.power_sleeps
+            Core.reset()
             self.updated = true
         end,
     })

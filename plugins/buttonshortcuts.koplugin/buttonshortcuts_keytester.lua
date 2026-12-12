@@ -22,6 +22,7 @@ local UIManager = require("ui/uimanager")
 local VerticalGroup = require("ui/widget/verticalgroup")
 local VerticalSpan = require("ui/widget/verticalspan")
 local time = require("ui/time")
+local logger = require("logger")
 local _ = require("gettext")
 local Screen = Device.screen
 
@@ -120,6 +121,8 @@ function KeyTester:record(kind, key)
         end
     end
     self.count = self.count + 1
+    -- Also to the device log, so key names reach the sync server without a photo.
+    logger.info(string.format("ButtonShortcuts KEY %s %s%s", name, kind, ms and (" " .. tostring(ms) .. " ms") or ""))
     table.insert(self.events, 1, { n = self.count, name = name, kind = kind, ms = ms })
     while #self.events > MAX_ROWS do
         table.remove(self.events)
@@ -135,6 +138,7 @@ end
 
 function KeyTester:onKeyPress(key)
     if isBack(key) then
+        logger.info("ButtonShortcuts KEY " .. tostring(key) .. " press (Back: closed the tester)")
         self:onTapClose()
     else
         self:record("press", key)
