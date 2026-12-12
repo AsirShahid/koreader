@@ -360,6 +360,24 @@ do
     T.ok(math.abs(s - 1072 / 2000) < 1e-9, "originals wider than the screen shrink to fit")
     s = Core.chooseScale(100, 100, 1072, 1200, { smooth = true })
     T.eq(s, 3, "originals are never enlarged past 3x")
+    -- Tall originals: whole on one screen while the lettering stays big enough (#3336 on the Verta, Dec 11).
+    local mw = Core.minWholeScale(300)
+    T.eq(mw, 1.8, "300 ppi: whole down to 1.8x")
+    T.ok(math.abs(Core.minWholeScale(150) - 0.9) < 1e-9, "150 ppi: half that")
+    s = Core.chooseScale(256, 423, 1072, 1010, { smooth = true, min_whole = mw })
+    T.ok(math.abs(s - 1010 / 423) < 1e-9 and 256 * s <= 1072, "#3336 (256x423): whole at 2.39x, not 3x in two parts")
+    s = Core.chooseScale(256, 423, 1072, 1010, { smooth = true })
+    T.eq(s, 3, "without min_whole: 3x as before")
+    s = Core.chooseScale(500, 600, 1072, 1010, { smooth = true, min_whole = mw })
+    T.eq(s, 1072 / 500, "500x600 at 2.14x overflows by under a sixth: the old rule still fits it")
+    s = Core.chooseScale(400, 640, 1072, 1010, { smooth = true, min_whole = mw })
+    T.eq(s, 2.68, "400x640: 1.58x whole would be too small, so 2.68x in parts")
+    s = Core.chooseScale(740, 4000, 1072, 1010, { smooth = true, min_whole = mw })
+    T.eq(s, 1072 / 740, "a long strip (740x4000) still scrolls in parts")
+    s = Core.chooseScale(2000, 1000, 1072, 1010, { smooth = true, min_whole = mw })
+    T.ok(math.abs(s - 1072 / 2000) < 1e-9, "wide originals unchanged")
+    s = Core.chooseScale(480, 800, 1072, 1200, { min_whole = mw })
+    T.ok(s == 2, "480x800: 1.5x whole would be too small, so 2x in parts")
 end
 
 -- Search, info, updates -----------------------------------------------------------------------------------------------

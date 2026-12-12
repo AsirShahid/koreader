@@ -9,7 +9,15 @@ local Store = require("shelf/lib/store")
 local UIManager = require("ui/uimanager")
 local lfs = require("libs/libkoreader-lfs")
 
-local PACK_SRC = "/home/ubuntu/scratch/2026-12-09-verta-games/hn-xkcd-work/pack"
+-- The published pack (Core.PACK_BASE), kept with the headless KOReader cache; fetched on first use.
+local PACK_SRC = os.getenv("XKCD_PACK_SRC") or ((os.getenv("CROSSPLAY_CACHE") or (os.getenv("HOME") .. "/.cache/crossplay-headless")) .. "/xkcd-pack")
+for _i, f in ipairs({ "index.dat", "text.dat", "images.dat" }) do
+    local fh = io.open(PACK_SRC .. "/" .. f, "rb")
+    if fh then fh:close() else
+        os.execute(string.format("mkdir -p '%s' && curl -sSL -o '%s/%s' '%s%s'", PACK_SRC, PACK_SRC, f,
+            require("shelf/items/xkcd/core").PACK_BASE, f))
+    end
+end
 -- Keep everything inside this run's own KO_HOME: the apps store user content under the home folder.
 local home = require("datastorage"):getDataDir() .. "/books"
 G_reader_settings:saveSetting("home_dir", home)
@@ -146,7 +154,10 @@ H.run({
         H.check("latest comic opened", S.view == "reader" and S.comic.num >= 3334, S.view .. " " .. tostring(S.comic and S.comic.num))
         H.check("latest is cached for offline (meta and picture)", lfs.attributes(S:metaPath(S.comic.num), "mode") == "file" and S:originalPath(S.comic.num) ~= nil)
         UIManager:forceRePaint()
-        H.check("the original picture is fitted to the screen width", S.pic and S.pic.kind == "original" and S.pic.bb and S.pic.w <= 1072 and S.pic.w >= 900, S.pic and S.pic.w)
+        -- Fitted: fills the width, or (a tall original such as #3336) whole on one screen when still big enough.
+        local fits = S.pic and S.pic.kind == "original" and S.pic.bb and S.pic.w <= 1072
+            and (S.pic.w >= 900 or (S.pic.layout.rows == 1 and S.pic.scale >= Core.minWholeScale(300)))
+        H.check("the original picture is fitted to the screen", fits, S.pic and string.format("%dx%d at %.2fx, %d part(s)", S.pic.w, S.pic.h, S.pic.scale or 0, S.pic.layout and S.pic.layout.rows or 0))
         H.shot("xk-08-latest")
         H.check("it is marked read", Core.isRead(S.read, S.comic.num))
         tapHit("alt")

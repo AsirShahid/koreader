@@ -334,6 +334,18 @@ end
 -- Choosing a scale ---------------------------------------------------------------------------------------
 
 --[[--
+Showing a tall original whole. xkcd's lettering is about 13 px tall in the 1x pictures (measured on #3336
+"Bank Exchange"), so at 1.8x on a 300 ppi screen capitals stay about 2 mm, the size of 10 pt book text.
+An original that fits on one screen at that size or more is shown whole, not as overlapping parts.
+]]
+Core.MIN_WHOLE_SCALE_300PPI = 1.8
+
+--- The smallest scale an original may be shrunk to so that it fits whole, on a screen of `dpi`.
+function Core.minWholeScale(dpi)
+    return Core.MIN_WHOLE_SCALE_300PPI * (tonumber(dpi) or 300) / 300
+end
+
+--[[--
 How big to draw a picture of w x h in a viewport of vw x vh. Wider than the viewport: 1:1 and pan across,
 unless shrinking by up to a sixth buys the column away (a sliver of a column is not worth a tap). Narrower:
 fill the width, using a whole-number scale (crisp dither) when that is two or more.
@@ -363,6 +375,15 @@ function Core.chooseScale(w, h, vw, vh, opts)
     if h * s > vh and h * s <= vh * 7 / 6 and w * (vh / h) <= vw then
         s = vh / h
         crisp = false
+    end
+    -- opts.min_whole: one that still overflows is drawn whole on one screen when that keeps it at least this
+    -- big (originals: Core.minWholeScale), instead of being cut into overlapping parts.
+    if opts.min_whole and h * s > vh then
+        local page = math.min(vw / w, vh / h)
+        if page >= opts.min_whole then
+            s = page
+            crisp = false
+        end
     end
     if s == 1 then crisp = true end
     return s, crisp

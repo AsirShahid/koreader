@@ -584,7 +584,8 @@ function XKCD:buildPicture(vw, vh)
             return pic
         end
         gw, gh = bb:getWidth(), bb:getHeight()
-        scale, crisp = Core.chooseScale(gw, gh, vw, vh, { smooth = true })
+        scale, crisp = Core.chooseScale(gw, gh, vw, vh,
+            { smooth = true, min_whole = Core.minWholeScale(require("device").screen:getDPI()) })
         local sw, sh = math.max(1, math.floor(gw * scale + 0.5)), math.max(1, math.floor(gh * scale + 0.5))
         -- keep an 8-bit copy for finding gaps when the picture will need more than one panel
         if sh > vh then
