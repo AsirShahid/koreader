@@ -146,6 +146,26 @@ local function poll()
                 end
             end
             check("News downloader built the EPUBs (3 + whole trickle posts + 2)", epubs >= 6, epubs .. " epubs")
+            -- News downloader's "If this is only a summary ... Download full article" note must be gone.
+            local with_note, built = 0, 0
+            local function scan_note(d)
+                for e in lfs.dir(d) do
+                    if e ~= "." and e ~= ".." then
+                        local p = d .. "/" .. e
+                        local mode = lfs.attributes(p, "mode")
+                        if mode == "directory" then scan_note(p)
+                        elseif e:match("%.epub$") then
+                            built = built + 1
+                            local z = io.popen("unzip -p '" .. p .. "' '*.html' '*.xhtml' 2>/dev/null")
+                            local h = z:read("*a")
+                            z:close()
+                            if h:find("If this is only a summary", 1, true) then with_note = with_note + 1 end
+                        end
+                    end
+                end
+            end
+            scan_note(nd.download_dir)
+            check("no post carries News downloader's summary note", built > 0 and with_note == 0, with_note .. " of " .. built)
             check("the trickling feed was cut at the budget, whole posts kept", (cp.settings.news_result or ""):find("1 cut short", 1, true) ~= nil,
                 cp.settings.news_result)
             check("the RSS screen said it was updating", saw_updating ~= nil, saw_updating)

@@ -183,6 +183,26 @@ table.insert(steps, function()
             end
             walk(nd.download_dir)
             check("EPUBs built: 3 + 2 + the trickle's whole posts (" .. epubs .. ")", epubs >= 3 + 2 + 2)
+            -- News downloader's "If this is only a summary ... Download full article" note must be gone.
+            local with_note, built = 0, 0
+            local function scan_note(d)
+                for e in lfs.dir(d) do
+                    if e ~= "." and e ~= ".." then
+                        local p = d .. "/" .. e
+                        local mode = lfs.attributes(p, "mode")
+                        if mode == "directory" then scan_note(p)
+                        elseif e:match("%.epub$") then
+                            built = built + 1
+                            local z = io.popen("unzip -p '" .. p .. "' '*.html' '*.xhtml' 2>/dev/null")
+                            local h = z:read("*a")
+                            z:close()
+                            if h:find("If this is only a summary", 1, true) then with_note = with_note + 1 end
+                        end
+                    end
+                end
+            end
+            scan_note(nd.download_dir)
+            check("no post carries News downloader's summary note", built > 0 and with_note == 0, with_note .. " of " .. built)
             local text = logText()
             local a = text:find("/feed/trickle.xml", 1, true)
             local b = text:find("/feed/fast2.xml", 1, true)

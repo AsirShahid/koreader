@@ -304,6 +304,40 @@ function News.fixFeed(xml)
 end
 
 --- One line for the log and the summary.
+--- News downloader ends every post it builds from a feed's own text with this note (upstream main.lua,
+-- createFromDescription). The feeds here are set up by CrossPlay and "Download full article" is not something
+-- the reader chooses per post, so the note only confuses: on Tom Ziller's feed it points at a setting that
+-- changes nothing, because the feed already carries every word the site shows a reader who is not a paying
+-- subscriber (the paid posts are cut at the site, with "This post is for paying subscribers only").
+News.SUMMARY_NOTE = "If this is only a summary, the full article can be downloaded by going to the News Downloader settings and changing 'Download full article' to 'true'."
+
+--- The html News downloader is about to turn into an EPUB, without that note (in whatever language the note
+-- was translated to: `note` is the text it will use). Other footers (a failed full download) stay.
+function News.stripSummaryNote(html, note)
+    if type(html) ~= "string" then return html, false end
+    note = note or News.SUMMARY_NOTE
+    local a, b = html:find("<footer><small>" .. note .. "</small></footer>", 1, true)
+    if not a then return html, false end
+    -- the <br> News downloader puts before the footer goes with it
+    local head = html:sub(1, a - 1):gsub("<br>%s*$", "")
+    return head .. html:sub(b + 1), true
+end
+
+--- Makes News downloader's EPUB builder drop the note above. Once per run (the flag lives on the class);
+-- the posts already on the reader keep theirs.
+function News.installQuietFooter(Backend)
+    if type(Backend) ~= "table" or type(Backend.createEpub) ~= "function" then return false end
+    if Backend.crossplay_quiet_footer then return true end
+    Backend.crossplay_quiet_footer = true
+    local createEpub = Backend.createEpub
+    local note = require("gettext")(News.SUMMARY_NOTE)
+    Backend.createEpub = function(self, epub_path, html, ...)
+        local ok, clean = pcall(News.stripSummaryNote, html, note)
+        return createEpub(self, epub_path, ok and clean or html, ...)
+    end
+    return true
+end
+
 function News.summary(scope, n, counts, seconds)
     local parts = {
         string.format("%d of %d feeds read", counts.read, n),
@@ -382,6 +416,7 @@ function News.runBackground(cp, scope, on_done)
         return false, "nothing due"
     end
     local DownloadBackend = package.loaded["epubdownloadbackend"] or require("epubdownloadbackend")
+    pcall(News.installQuietFooter, DownloadBackend)
     local part = require("crossplay_tmp").path("crossplay-news-bg.part")
     local user_agent = "KOReader-CrossPlay/" .. require("crossplay_version")
 
@@ -542,6 +577,7 @@ function News.runWrapped(cp, scope, auto, opts)
     local counts = { read = 0, cut = 0, skipped = 0, failed = 0, stopped = false }
     local failures = {}
     local DownloadBackend = package.loaded["epubdownloadbackend"] or require("epubdownloadbackend")
+    pcall(News.installQuietFooter, DownloadBackend)
     local cache = DownloadBackend and DownloadBackend.getCache and DownloadBackend:getCache()
     local part = require("crossplay_tmp").path("crossplay-news.part")
     local user_agent = "KOReader-CrossPlay/" .. require("crossplay_version")
