@@ -262,28 +262,34 @@ function Store.applyOneTimeDefaults()
         G_reader_settings:saveSetting("style_tweaks_in_dispatcher", disp)
     end
 
-    if already_v1 then
+    if already_v1 and G_reader_settings:readSetting("amboss_defaults_v2") then
         if changed then G_reader_settings:flush() end
         return changed
     end
 
-    -- Preset directory_defaults.lua for <books_dir>/AMBOSS (embedded CSS on, Kinda custom layout preserved)
+    -- Preset directory_defaults.lua for <books_dir>/AMBOSS:
+    --   * copt_nightmode_images = 0 (CREngine key in creoptions.lua/readerconfig.lua) + kopt_nightmode_document = 0
+    --     + nightmode_images = false so white-flattened medical diagrams and radiographs NEVER invert in Night Mode.
+    --   * embedded CSS/fonts on, nonlinear flows hidden, partial_rerendering off, Kinda custom layout preserved.
     local amboss_dir = Store.ambossDir()
     util.makePath(amboss_dir)
     local dd_path = DataStorage:getSettingsDir() .. "/directory_defaults.lua"
     local dd = LuaSettings:open(dd_path)
-    if not dd:readSetting(amboss_dir) then
-        dd:saveSetting(amboss_dir, {
-            copt_embedded_css = 1,
-            copt_embedded_fonts = 1,
-            hide_nonlinear_flows = true,
-            partial_rerendering = false,
-            kinda_custom_layout = true,
-        })
-        dd:flush()
-    end
+    local cur_dd = dd:readSetting(amboss_dir)
+    if type(cur_dd) ~= "table" then cur_dd = {} end
+    if cur_dd.copt_embedded_css == nil then cur_dd.copt_embedded_css = 1 end
+    if cur_dd.copt_embedded_fonts == nil then cur_dd.copt_embedded_fonts = 1 end
+    if cur_dd.copt_nightmode_images == nil then cur_dd.copt_nightmode_images = 0 end
+    if cur_dd.kopt_nightmode_document == nil then cur_dd.kopt_nightmode_document = 0 end
+    if cur_dd.nightmode_images == nil then cur_dd.nightmode_images = false end
+    if cur_dd.hide_nonlinear_flows == nil then cur_dd.hide_nonlinear_flows = true end
+    if cur_dd.partial_rerendering == nil then cur_dd.partial_rerendering = false end
+    if cur_dd.kinda_custom_layout == nil then cur_dd.kinda_custom_layout = true end
+    dd:saveSetting(amboss_dir, cur_dd)
+    dd:flush()
 
     G_reader_settings:saveSetting("amboss_defaults_v1", true)
+    G_reader_settings:saveSetting("amboss_defaults_v2", true)
     G_reader_settings:flush()
     return true
 end
@@ -718,6 +724,164 @@ function Store.unpackDictionaryArchive(archive_path, dict_root)
     end
     logger.info("AMBOSS: updated StarDict medical dictionary in " .. dict_root)
     return true
+end
+
+--- Return absolute path on disk if `<books_dir>/<rel>` exists as a file, else nil.
+function Store.resolveLocalPath(rel)
+    if type(rel) ~= "string" or rel == "" then return nil end
+    local bdir = Store.booksDir()
+    local direct = bdir .. "/" .. rel:gsub("^/+", "")
+    if lfs.attributes(direct, "mode") == "file" then
+        return direct
+    end
+    local ok_bs, BookSync = pcall(require, "crossplay_booksync")
+    if ok_bs and BookSync and BookSync.cardPath then
+        local safe_rel = BookSync.cardPath(rel)
+        if safe_rel then
+            local p2 = bdir .. "/" .. safe_rel
+            if lfs.attributes(p2, "mode") == "file" then
+                return p2
+            end
+        end
+    end
+    return nil
+end
+
+--- List deduplicated planned/review AMBOSS items not yet downloaded locally.
+-- @tparam[opt] table filter_ids_map Optional `{ [book_id] = true }` filter
+function Store.listMissingPlannedItems(filter_ids_map)
+    local plan = Store.loadPlan()
+    local out, seen = {}, {}
+    local function consider(m)
+        if type(m) ~= "table" then return end
+        local bid = m.book_id
+        local rel = m.relpath
+        if not (bid and rel and bid ~= "" and rel ~= "") then return end
+        if seen[bid] then return end
+        if filter_ids_map and not filter_ids_map[bid] then return end
+        if Store.resolveLocalPath(rel) then
+            seen[bid] = true
+            return
+        end
+        seen[bid] = true
+        out[#out + 1] = {
+            book_id = bid,
+            relpath = rel,
+            title = m.title or rel:match("([^/]+)%-%-r%d+%.epub$") or rel,
+            eid = m.eid,
+            bytes = tonumber(m.bytes) or 0,
+        }
+    end
+    for _i, sk in ipairs({ "this_week", "completed_sessions", "all_sessions" }) do
+        for _j, sess in ipairs(plan[sk] or {}) do
+            for _k, m in ipairs(sess.matches or {}) do
+                if m.delivered ~= false then consider(m) end
+            end
+        end
+    end
+    for _i, rb in ipairs(plan.review_books or {}) do
+        consider(rb)
+    end
+    if type(plan.articles) == "table" then
+        for eid, a in pairs(plan.articles) do
+            if type(a) == "table" and a.delivered and a.book_id and a.relpath then
+                consider({
+                    book_id = a.book_id,
+                    relpath = a.relpath,
+                    title = a.title,
+                    eid = eid,
+                    bytes = a.bytes,
+                })
+            end
+        end
+    end
+    table.sort(out, function(a, b) return tostring(a.title) < tostring(b.title) end)
+    return out
+end
+
+--- Query `/inbox/manifest?amboss=1` + local `plan_cache.json` and return all missing AMBOSS files.
+function Store.listMissingFromManifest(creds, filter_ids_map, net_override)
+    local BookSync = require("crossplay_booksync")
+    local Net = net_override or require("crossplay_net")
+    local headers = Store.authHeaders(creds)
+    local out, seen = {}, {}
+    local have_count = 0
+
+    local man, merr = Net.getJSON(creds.server .. "/inbox/manifest?amboss=1", headers, "AMBOSS-MAN")
+    if type(man) == "table" and type(man.books) == "table" then
+        for _i, b in ipairs(man.books) do
+            local rel = tostring(b.dest or b.path or "")
+            local bid = tostring(b.id or "")
+            if rel:sub(1, 7) == "AMBOSS/" and bid ~= "" then
+                if not filter_ids_map or filter_ids_map[bid] then
+                    seen[bid] = true
+                    local safe_rel = BookSync.cardPath(rel)
+                    local full = safe_rel and (Store.booksDir() .. "/" .. safe_rel) or nil
+                    if full and lfs.attributes(full, "mode") == "file" then
+                        have_count = have_count + 1
+                    else
+                        out[#out + 1] = {
+                            book_id = bid,
+                            relpath = rel,
+                            title = b.title or rel:match("([^/]+)$") or bid,
+                            eid = b.eid,
+                            bytes = tonumber(b.bytes) or 0,
+                        }
+                    end
+                end
+            end
+        end
+    end
+
+    for _i, item in ipairs(Store.listMissingPlannedItems(filter_ids_map)) do
+        if not seen[item.book_id] then
+            seen[item.book_id] = true
+            out[#out + 1] = item
+        end
+    end
+
+    return out, have_count, merr
+end
+
+--- Batch-download all missing AMBOSS books (optionally filtered to `opts.filter_ids_map`).
+function Store.downloadMissingBooks(creds, opts, net_override)
+    opts = opts or {}
+    if opts.sync_plan ~= false then
+        Store.syncWithServer(creds, net_override)
+    end
+    local missing, have_count, merr = Store.listMissingFromManifest(creds, opts.filter_ids_map, net_override)
+    local downloaded, skipped, failed, got_bytes = 0, 0, 0, 0
+    local last_err = merr
+    for i, item in ipairs(missing) do
+        if opts.should_stop and opts.should_stop() then
+            break
+        end
+        if opts.should_skip and opts.should_skip(item) then
+            skipped = skipped + 1
+        else
+            if opts.on_item then
+                opts.on_item(i, #missing, item)
+            end
+            local dest, derr = Store.downloadBook(creds, item.book_id, item.relpath, item.bytes, net_override)
+            if dest then
+                downloaded = downloaded + 1
+                got_bytes = got_bytes + (tonumber(item.bytes) or 0)
+            else
+                failed = failed + 1
+                last_err = derr
+            end
+        end
+    end
+    return {
+        ok = failed == 0,
+        downloaded = downloaded,
+        skipped = skipped,
+        failed = failed,
+        total = #missing,
+        already_have = have_count,
+        bytes = got_bytes,
+        last_error = last_err,
+    }
 end
 
 return Store

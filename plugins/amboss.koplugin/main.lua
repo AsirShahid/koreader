@@ -76,6 +76,9 @@ function Amboss:init()
     end
 
     -- Library / Bookshelf hooks
+    BS.bulkDownloadHandler = function(ids_map, label)
+        self:runBulkDownload({ filter_ids_map = ids_map, title = label })
+    end
     if self.ui and not self.ui.document then
         if not BS.register(self.ui) then
             UIManager:nextTick(function() BS.register(self.ui) end)
@@ -89,6 +92,9 @@ end
 function Amboss:onDispatcherRegisterActions()
     Dispatcher:registerAction("amboss_open_app", {
         category = "none", event = "AmbossOpenApp", title = _("AMBOSS: open study app"), general = true,
+    })
+    Dispatcher:registerAction("amboss_download_all", {
+        category = "none", event = "AmbossDownloadAll", title = _("AMBOSS: download all missing articles"), general = true,
     })
     Dispatcher:registerAction("amboss_request_article", {
         category = "none", event = "AmbossRequestArticle", title = _("AMBOSS: request article by title"), general = true,
@@ -125,7 +131,19 @@ local function parseQueryParams(qstr)
     return out
 end
 
-local function showGlossaryTargetPopup(ui, target_id)
+function Amboss:onReaderReady()
+    if not (self.ui and self.ui.document and Store.isAmbossPath(self.ui.document.file)) then
+        return
+    end
+    -- directory_defaults.lua only runs when document.is_new is true; also enforce non-inverted medical
+    -- images/radiographs in memory via KOReader's own ReaderTypeset handler (never touching .sdr directly).
+    if self.ui.rolling and self.ui.document.configurable
+            and self.ui.document.configurable.nightmode_images == 1 then
+        self.ui:handleEvent(Event:new("ToggleNightmodeImages", false))
+    end
+end
+
+local function showGlossaryTargetPopup(ui, target_id, flag_qid)
     if not (ui and ui.document and type(target_id) == "string" and target_id ~= "") then
         return false
     end
@@ -147,12 +165,25 @@ local function showGlossaryTargetPopup(ui, target_id)
     if not resolved_xp then return false end
     local html = doc:getHTMLFromXPointer(resolved_xp, 0x1001, true)
     if not html or html == "" then return false end
+    local follow_cb = nil
+    if type(flag_qid) == "string" and flag_qid ~= "" then
+        html = html .. "<p><small><i>Swipe left on this popup to flag a bad question.</i></small></p>"
+        follow_cb = function()
+            local file = ui.document and ui.document.file
+            local info = file and Store.inspectLocalBook(file) or nil
+            local bid = (file and Store.resolveBookId(file, info)) or ""
+            Store.queueAction("flag_question", { book_id = bid, question_id = flag_qid, reason = "m1_popup_swipe_flag" })
+            UIManager:show(Notification:new{ text = T(_("Flagged question %1."), tostring(flag_qid)) })
+            return true
+        end
+    end
     local FootnoteWidget = require("ui/widget/footnotewidget")
     local popup = FootnoteWidget:new{
         html = html,
         doc_font_name = ui.font and ui.font.font_face or nil,
         doc_font_size = Screen:scaleBySize(doc.configurable and doc.configurable.font_size or 20),
         doc_margins = doc:getPageMargins(),
+        follow_callback = follow_cb,
     }
     UIManager:show(popup)
     return true
@@ -190,7 +221,7 @@ function Amboss:installLinkHook()
                 end
                 if mech == "M1_1tap_anchor" then
                     local target_id = string.format("commit-%s-%s-%s", qid, choice, conf)
-                    if showGlossaryTargetPopup(plugin_ui, target_id) then
+                    if showGlossaryTargetPopup(plugin_ui, target_id, qid) then
                         return true
                     end
                 end
@@ -230,7 +261,7 @@ function Amboss:installLinkHook()
                             })
                         end
                         if target ~= "" then
-                            showGlossaryTargetPopup(plugin_ui, target)
+                            showGlossaryTargetPopup(plugin_ui, target, qid)
                         end
                     end
                     dlg = ButtonDialog:new{
@@ -631,9 +662,172 @@ function Amboss:showStatusDialog()
     })
 end
 
+function Amboss:thisWeekFilterIdsMap()
+    local plan = Store.loadPlan()
+    local ids = {}
+    for _i, sess in ipairs(plan.this_week or {}) do
+        for _j, m in ipairs(sess.matches or {}) do
+            if m.delivered ~= false and m.book_id then
+                ids[m.book_id] = true
+            end
+        end
+    end
+    return ids
+end
+
+function Amboss:onAmbossDownloadAll()
+    self:runBulkDownload({ title = _("AMBOSS Bulk Download") })
+    return true
+end
+
+function Amboss:runBulkDownload(opts)
+    opts = opts or {}
+    local creds, cerr = Store.getCredentials(self.ui)
+    if not creds then
+        UIManager:show(InfoMessage:new{ text = cerr })
+        return
+    end
+    local function doBulk()
+        Trapper:wrap(function()
+            local ok_m, MeterUI = pcall(require, "crossplay_meterui")
+            local ok_bs, BookSync = pcall(require, "crossplay_booksync")
+            local humanSize = (ok_bs and BookSync and BookSync.humanSize) or function(n)
+                return string.format("%.1f MB", (tonumber(n) or 0) / 1048576)
+            end
+            local use_meter = ok_m and MeterUI and MeterUI.run and os.getenv("AMBOSS_HEADLESS_DIRECT") ~= "1"
+            if not use_meter then
+                local res = Store.downloadMissingBooks(creds, { filter_ids_map = opts.filter_ids_map })
+                BS.notifyChanged()
+                if res.total == 0 then
+                    UIManager:show(InfoMessage:new{
+                        text = T(_("All %1 AMBOSS articles in this scope are already downloaded offline."), res.already_have or 0),
+                        timeout = 3,
+                    })
+                elseif res.failed == 0 then
+                    UIManager:show(InfoMessage:new{
+                        text = T(_("Downloaded %1 AMBOSS article(s) offline (%2)."), res.downloaded, humanSize(res.bytes)),
+                        timeout = 3,
+                    })
+                else
+                    UIManager:show(InfoMessage:new{
+                        text = T(_("Downloaded %1 of %2 (%3 failed: %4)."), res.downloaded, res.total, res.failed, tostring(res.last_error or "?")),
+                    })
+                end
+                return
+            end
+
+            local completed, _c, prep = MeterUI.run(function()
+                Store.syncWithServer(creds)
+                local missing, have_n, merr = Store.listMissingFromManifest(creds, opts.filter_ids_map)
+                return { missing = missing, have_n = have_n, err = merr }
+            end, {
+                title = opts.title or _("AMBOSS Bulk Download"),
+                detail = _("Checking server for missing AMBOSS articles..."),
+            })
+            if not completed or not prep then
+                Trapper:reset()
+                return
+            end
+            local missing = prep.missing or {}
+            if #missing == 0 then
+                Trapper:reset()
+                BS.notifyChanged()
+                UIManager:show(InfoMessage:new{
+                    text = T(_("All %1 AMBOSS articles are already downloaded offline."), prep.have_n or 0),
+                    timeout = 3,
+                })
+                return
+            end
+
+            local left = 0
+            for _i, it in ipairs(missing) do left = left + (tonumber(it.bytes) or 0) end
+            local dialog = MeterUI.dialog{
+                title = opts.title or _("AMBOSS Bulk Download"),
+                buttons = { { id = "skip", text = _("Skip") }, { id = "stop", text = _("Stop") } },
+            }
+            local got, skipped_n, failed_n, got_bytes = 0, 0, 0, 0
+            local last_err
+            for i, item in ipairs(missing) do
+                local detail = T(_("Article %1 of %2: %3"), i, #missing, tostring(item.title or item.relpath))
+                if #missing > 1 and left > 0 then
+                    detail = detail .. "\n" .. T(_("%1 remaining"), humanSize(left))
+                end
+                local done, choice, res = MeterUI.run(function()
+                    local p, e = Store.downloadBook(creds, item.book_id, item.relpath, item.bytes)
+                    return { path = p, err = e }
+                end, {
+                    dialog = dialog,
+                    keep = true,
+                    detail = detail,
+                    total = (tonumber(item.bytes) or 0) > 0 and tonumber(item.bytes) or nil,
+                })
+                left = math.max(0, left - (tonumber(item.bytes) or 0))
+                if choice == "skip" then
+                    os.remove(Store.booksDir() .. "/" .. tostring(item.relpath) .. ".part")
+                    skipped_n = skipped_n + 1
+                elseif not done or choice == "stop" then
+                    os.remove(Store.booksDir() .. "/" .. tostring(item.relpath) .. ".part")
+                    break
+                elseif res and res.path then
+                    got = got + 1
+                    got_bytes = got_bytes + (tonumber(item.bytes) or 0)
+                else
+                    failed_n = failed_n + 1
+                    last_err = res and res.err or "download failed"
+                end
+            end
+            MeterUI.close(dialog)
+            Trapper:reset()
+            BS.notifyChanged()
+            if failed_n == 0 then
+                UIManager:show(InfoMessage:new{
+                    text = T(_("Downloaded %1 AMBOSS article(s) offline (%2)."), got, humanSize(got_bytes)),
+                    timeout = 4,
+                })
+            else
+                UIManager:show(InfoMessage:new{
+                    text = T(_("Downloaded %1 of %2 (%3 failed: %4)."), got, #missing, failed_n, tostring(last_err or "?")),
+                })
+            end
+        end)
+    end
+    if os.getenv("AMBOSS_HEADLESS_DIRECT") == "1" then
+        doBulk()
+    else
+        NetworkMgr:runWhenOnline(doBulk)
+    end
+end
+
 function Amboss:buildMenuTable()
-    local due = BS.nextDueSummary()
     return {
+        {
+            text_func = function()
+                local n = #Store.listMissingPlannedItems(nil)
+                if n > 0 then
+                    return T(_("Download all missing articles (%1)"), n)
+                end
+                return _("Download all missing articles (all offline)")
+            end,
+            callback = function()
+                self:runBulkDownload({ title = _("AMBOSS Bulk Download") })
+            end,
+        },
+        {
+            text_func = function()
+                local n = #Store.listMissingPlannedItems(self:thisWeekFilterIdsMap())
+                if n > 0 then
+                    return T(_("Download this week's missing articles (%1)"), n)
+                end
+                return _("Download this week's articles (all offline)")
+            end,
+            callback = function()
+                self:runBulkDownload({
+                    filter_ids_map = self:thisWeekFilterIdsMap(),
+                    title = _("This Week's AMBOSS Articles"),
+                })
+            end,
+            separator = true,
+        },
         {
             text_func = function()
                 local d = BS.nextDueSummary()

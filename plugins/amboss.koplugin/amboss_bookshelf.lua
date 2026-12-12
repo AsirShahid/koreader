@@ -32,7 +32,53 @@ local BS = {
     SOURCE_ID = "amboss",
     REMOTE_PREFIX = "amboss-remote://",
     ui = nil,
+    bulkDownloadHandler = nil,
 }
+
+local function makeBulkDownloadItem(records, scope_key, min_missing, custom_title, allow_all_manifest)
+    local ids_map = {}
+    local count = 0
+    local total_bytes = 0
+    for _i, r in ipairs(records or {}) do
+        local bid = r.book_id
+        local rel = r.relpath
+        local is_missing = (r.is_cloud == true) or (rel and not Store.resolveLocalPath(rel))
+        if not r.is_bulk_download and is_missing and bid and rel and not ids_map[bid] then
+            ids_map[bid] = true
+            count = count + 1
+            total_bytes = total_bytes + (tonumber(r.bytes) or 0)
+        end
+    end
+    if count < (min_missing or 2) then
+        return nil
+    end
+    return {
+        filepath = BS.REMOTE_PREFIX .. "bulk/" .. tostring(scope_key or "all"),
+        title = custom_title or T(_("Download all %1 missing here"), count),
+        author = _("AMBOSS Bulk Download"),
+        series_name = _("Tap once to save offline"),
+        status = "new",
+        percent_finished = 0,
+        book_pct = 0,
+        is_cloud = true,
+        is_bulk_download = true,
+        bulk_ids_map = (not allow_all_manifest) and ids_map or nil,
+        bulk_count = count,
+        bytes = total_bytes,
+    }
+end
+
+local function withBulkTile(records, scope_key, min_missing, custom_title)
+    local tile = makeBulkDownloadItem(records, scope_key, min_missing, custom_title, false)
+    if not tile then
+        return records
+    end
+    local out = { tile }
+    for _i, r in ipairs(records) do
+        out[#out + 1] = r
+    end
+    return out
+end
 
 --- One-time Bookshelf tab, folder-exclude, and start-menu setup.
 function BS.applyOneTimeSetup()
@@ -70,7 +116,8 @@ function BS.applyOneTimeSetup()
     end
     TabModel.save(tabs)
 
-    -- Add AMBOSS near the top of Bookshelf's Start Menu once
+    -- Add AMBOSS right below Games, Apps, CrossPlay in Bookshelf's Start Menu once
+    pcall(function() require("crossplay_home").addBookshelfShortcuts() end)
     local ok_sm, StartModel = pcall(require, "lib/bookshelf_start_menu_model")
     if ok_sm and type(StartModel) == "table" and StartModel.load and StartModel.save then
         local items = StartModel.load()
@@ -85,6 +132,11 @@ function BS.applyOneTimeSetup()
         if not have_sm then
             local pos = 1
             if items[1] and items[1].type == "module" then pos = 2 end
+            for idx, it in ipairs(items) do
+                if it.id == "cp_games" or it.id == "cp_apps" or it.id == "cp_crossplay" then
+                    pos = idx + 1
+                end
+            end
             table.insert(items, pos, {
                 id = "cp_amboss",
                 type = "action",
@@ -273,7 +325,7 @@ local function buildLevelItems(drill)
             if r.status == "finished" then rev_fin = rev_fin + 1 end
         end
 
-        return {
+        local top_items = {
             {
                 is_folder = true,
                 title = _("This week (Read before lecture)"),
@@ -310,6 +362,23 @@ local function buildLevelItems(drill)
                 drill = { kind = "all", label = _("All") },
             },
         }
+        local missing_planned = Store.listMissingPlannedItems(nil)
+        if #missing_planned > 0 then
+            table.insert(top_items, 1, {
+                filepath = BS.REMOTE_PREFIX .. "bulk/all",
+                title = T(_("Download all missing (%1)"), #missing_planned),
+                author = _("AMBOSS Bulk Download"),
+                series_name = _("Tap once to save offline"),
+                status = "new",
+                percent_finished = 0,
+                book_pct = 0,
+                is_cloud = true,
+                is_bulk_download = true,
+                bulk_ids_map = nil,
+                bulk_count = #missing_planned,
+            })
+        end
+        return top_items
     end
 
     if drill.kind == "continue" then
@@ -349,7 +418,7 @@ local function buildLevelItems(drill)
             for _j, sess in ipairs(plan[sk] or {}) do
                 if sess.lecture_id == drill.lecture_id then
                     local recs = sessionRecords(sess)
-                    return recs
+                    return withBulkTile(recs, "lecture/" .. tostring(drill.lecture_id), 2)
                 end
             end
         end
@@ -413,7 +482,18 @@ local function buildLevelItems(drill)
             end
         end
         if #lec_folders == 0 then
-            return flat_articles
+            return withBulkTile(flat_articles, "group/" .. tostring(drill.group), 2)
+        end
+        local group_bulk = makeBulkDownloadItem(
+            flat_articles,
+            "group/" .. tostring(drill.group),
+            2,
+            nil,
+            false
+        )
+        if group_bulk then
+            group_bulk.title = T(_("Download all %1 missing %2 articles"), group_bulk.bulk_count, group_label)
+            out[#out + 1] = group_bulk
         end
         out[#out + 1] = {
             is_folder = true,
@@ -435,7 +515,7 @@ local function buildLevelItems(drill)
                 out[#out + 1] = r
             end
         end
-        return out
+        return withBulkTile(out, "group_all/" .. tostring(drill.group), 2)
     end
 
     if drill.kind == "review" then
@@ -452,10 +532,10 @@ local function buildLevelItems(drill)
                 out[#out + 1] = makeBookRecord({ title = title, relpath = rel, course = "Review", block = "Exam" })
             end
         end
-        return out
+        return withBulkTile(out, "review", 2)
     end
 
-    return all_records
+    return withBulkTile(all_records, "all", 2)
 end
 
 --- Summary string for the Bookshelf micro-module card ("3 of 5 read for Dec 14 · Gouty Arthritis").
@@ -463,21 +543,31 @@ function BS.nextDueSummary()
     local plan = Store.loadPlan()
     for _i, sess in ipairs(plan.this_week or {}) do
         local items = buildLevelItems({ kind = "lecture", lecture_id = sess.lecture_id })
-        if #items > 0 then
+        local real_items = {}
+        for _j, r in ipairs(items) do
+            if not r.is_bulk_download then real_items[#real_items + 1] = r end
+        end
+        if #real_items > 0 then
             local fin = 0
-            for _j, r in ipairs(items) do
+            for _j, r in ipairs(real_items) do
                 if r.status == "finished" then fin = fin + 1 end
             end
-            if fin < #items then
+            if fin < #real_items then
                 return {
                     read = fin,
-                    total = #items,
+                    total = #real_items,
                     lecture = string.format("%s · %s", tostring(sess.date or ""):sub(6), tostring(sess.title or "")),
                 }
             end
         end
     end
-    local tw = buildLevelItems(nil)[1]
+    local tw
+    for _i, it in ipairs(buildLevelItems(nil)) do
+        if it.drill and it.drill.kind == "this_week" then
+            tw = it
+            break
+        end
+    end
     return {
         read = tw and tw.finished_count or 0,
         total = tw and tw.book_count or 0,
@@ -524,6 +614,12 @@ BS.Spec = {
     open = function(book, ctx)
         -- Always clear any stale md5_checksum on ReaderUI so a never-opened book gets its own partialMD5
         ReaderUI.md5_checksum = nil
+        if book.is_bulk_download then
+            if BS.bulkDownloadHandler then
+                BS.bulkDownloadHandler(book.bulk_ids_map, book.title)
+            end
+            return true
+        end
         if book.local_path and lfs.attributes(book.local_path, "mode") == "file" then
             return book.local_path
         end
@@ -605,6 +701,11 @@ BS.Spec = {
             end, true)
             if done then done() end
             BS.notifyChanged()
+            if BS.bulkDownloadHandler and #Store.listMissingPlannedItems(nil) > 0 then
+                UIManager:nextTick(function()
+                    BS.bulkDownloadHandler(nil, _("AMBOSS Bulk Download"))
+                end)
+            end
         end)
     end,
 }
