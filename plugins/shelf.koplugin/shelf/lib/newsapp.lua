@@ -140,9 +140,16 @@ function NewsScreen:updateStatus()
     local parts = { unread > 0 and T(_("%1 unread"), unread) or _("All read") }
     local cp = self.ui and self.ui.crossplay
     local last = cp and cp.settings and cp.settings.news_last
-    if last then parts[#parts + 1] = T(_("refreshed %1"), News.ageText(last)) end
+    local ok, Bg = pcall(require, "crossplay_bg")
+    local st = ok and Bg.running("news") and Bg.status("news")
+    if ok and Bg.running("news") then
+        parts[#parts + 1] = st and st.total and T(_("updating %1 of %2"), st.pos, st.total) or _("updating")
+    elseif last then
+        parts[#parts + 1] = T(_("refreshed %1"), News.ageText(last))
+    end
     self.status = table.concat(parts, " \u{00B7} ")
-    if self.title_bar then self:setStatus(self.status) end
+    -- Only the title bar repaints (background progress changes it once per feed).
+    if self.title_bar then self.title_bar:setSubTitle(self.status) end
 end
 
 --- What the list shows now: { kind = "post"|"feed", ... }.
@@ -356,6 +363,15 @@ function NewsScreen:markAllRead()
     markRead(rels)
     self:reloadPosts()
     self:refreshBody()
+end
+
+-- From CrossPlay's background refresh: progress in the title line, and new posts when it ends.
+function NewsScreen:onCrossPlayNewsProgress()
+    self:updateStatus()
+end
+
+function NewsScreen:onCrossPlayNewsUpdated()
+    self:reloadAndShow()
 end
 
 function NewsScreen:reloadAndShow()

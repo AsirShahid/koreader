@@ -27,11 +27,13 @@ local UIManager = require("ui/uimanager")
 local WidgetContainer = require("ui/widget/container/widgetcontainer")
 local logger = require("logger")
 local util = require("util")
+local Event = require("ui/event")
 local _ = require("gettext")
 local T = require("ffi/util").template
 
 local BookSync = require("crossplay_booksync")
 local Battery = require("crossplay_battery")
+local Bg = require("crossplay_bg")
 local DevLog = require("crossplay_devlog")
 local Light = require("crossplay_light")
 local Meter = require("crossplay_meter")
@@ -162,6 +164,10 @@ end
 --- Entry point for both the menu (interactive) and the Wi-Fi check (auto). `after` runs when it is over,
 -- however it ended (the Wi-Fi check refreshes news then).
 function CrossPlay:syncBooks(auto, after)
+    if not auto and (Bg.running("books") or Bg.running("books-check")) then
+        UIManager:show(InfoMessage:new{ text = _("Books are already syncing in the background. They appear in the library when they arrive."), timeout = 3 })
+        return
+    end
     if CrossPlay.syncing then
         if not auto then UIManager:show(InfoMessage:new{ text = _("Sync Books is already running."), timeout = 2 }) end
         if after then after() end
@@ -322,7 +328,7 @@ function CrossPlay:onNetworkConnected()
         CrossPlay.last_link_log = os.time()
         logger.info("CrossPlay WIFI connected: " .. Meter.describeLink())
     end
-    if not self.ui.document then self:scheduleLogUpload() end
+    self:scheduleLogUpload()
     if self.ui.document then return end
     local now = os.time()
     local every = (tonumber(self.settings.check_every_hours) or 6) * 3600
@@ -335,16 +341,121 @@ function CrossPlay:onNetworkConnected()
     if books_due then CrossPlay.last_auto = now end
     if news_due then CrossPlay.last_news_auto = now end
     local function news()
-        if news_due and not self.ui.document then self:refreshNews("due", true) end
+        if news_due then self:refreshNewsBackground() end
     end
     UIManager:scheduleIn(3, function()
-        if self.ui.document then return end
         if books_due and self.settings.on_wifi ~= "off" then
-            self:syncBooks(true, news)
+            self:syncBooksBackground(news)
         else
             news()
         end
     end)
+end
+
+-- In the background ----------------------------------------------------------
+-- What Wi-Fi starts on its own runs in a low-priority subprocess (crossplay_bg.lua): the screen and buttons
+-- stay free, nothing pops up, and the results go to the log. Asked for by Asir on Dec 11, after the news
+-- refresh covered the Tools menu with "News 13 of 13: hnrss.org".
+
+function CrossPlay:refreshNewsBackground()
+    if not NetworkMgr:isOnline() or CrossPlay.news_running then return end
+    News.runBackground(self, "due", function()
+        UIManager:broadcastEvent(Event:new("CrossPlayNewsUpdated"))
+    end)
+end
+
+--- Books: the server's list is checked in the background. New books download in the background too, after
+-- one question when Wi-Fi sync is set to "ask" (asked in the library only; otherwise next time).
+function CrossPlay:syncBooksBackground(after)
+    local function done() if after then after() end end
+    if CrossPlay.syncing or Bg.running("books") or Bg.running("books-check") or not NetworkMgr:isOnline() then return done() end
+    local creds = self:getCredentials()
+    if not creds then return done() end
+    local books_dir = self.settings.books_dir
+    local opts = { scope = self.settings.scope, originals = self.settings.originals }
+    local started = Bg.start("books-check", function()
+        local result = BookSync.fetchManifest(creds, opts)
+        if not (result and result.ok) then return { ok = false, err = result and result.err or "?" } end
+        local missing, have, skipped = BookSync.plan(result.books, books_dir)
+        return { ok = true, missing = missing, have = have, skipped = skipped }
+    end, function(res, err)
+        if not (res and res.ok) then
+            logger.warn("CrossPlay SYNC background check failed:", err or (res and res.err))
+            return done()
+        end
+        self.settings.last_check = os.time()
+        self:save()
+        local missing = res.missing or {}
+        if #missing == 0 then
+            Meter.log(string.format("CrossPlay SYNC background check: all %d books here", res.have or 0))
+            return done()
+        end
+        local total = 0
+        for _i, b in ipairs(missing) do total = total + (b.bytes or 0) end
+        if self.settings.on_wifi == "download" then
+            return self:downloadBooksBackground(creds, missing, res.have or 0, done)
+        end
+        -- "ask": only where a question belongs, the library; otherwise the next Wi-Fi check asks.
+        local FileManager = require("apps/filemanager/filemanager")
+        if self.settings.on_wifi ~= "ask" or not FileManager.instance or self.ui ~= FileManager.instance then
+            self.settings.last_check = nil
+            self:save()
+            return done()
+        end
+        local ConfirmBox = require("ui/widget/confirmbox")
+        UIManager:show(ConfirmBox:new{
+            text = T(_("%1 new books are on your server (%2).\n\nDownload them in the background?"), #missing, BookSync.humanSize(total)),
+            cancel_text = _("Later"),
+            ok_text = _("Download"),
+            ok_callback = function() self:downloadBooksBackground(creds, missing, res.have or 0, done) end,
+            cancel_callback = done,
+        })
+    end, { max_s = 300 })
+    if not started then done() end
+end
+
+function CrossPlay:downloadBooksBackground(creds, missing, have, after)
+    local books_dir = self.settings.books_dir
+    util.makePath(books_dir)
+    local started = Bg.start("books", function(status)
+        local got, failed = 0, {}
+        local t0 = os.time()
+        for i, book in ipairs(missing) do
+            status{ pos = i, total = #missing, label = BookSync.label(book) }
+            local ok, err = BookSync.download(creds, book)
+            if ok then got = got + 1 else failed[#failed + 1] = BookSync.label(book) .. ": " .. tostring(err) end
+        end
+        Meter.log(string.format("CrossPlay SYNC %d of %d downloaded (background), %d failed, %d already here, %d s",
+            got, #missing, #failed, have, os.time() - t0))
+        return { got = got, failed = failed }
+    end, function(res, err)
+        self.settings.last_sync = os.time()
+        self.settings.last_result = res and string.format("%d downloaded, %d already here, %d failed (background)",
+            res.got, have, #res.failed) or ("background sync: " .. tostring(err))
+        self:save()
+        self:refreshFileBrowser()
+        if after then after() end
+    end, { max_s = 3600 })
+    if not started and after then after() end
+end
+
+--- The device log, in the background: no cancel box, so it can go up with a book open too.
+function CrossPlay:uploadLogBackground()
+    if self.settings.send_log then self:noteBattery("log") end
+    local args = self:logArgs()
+    if not args then return end
+    CrossPlay.last_log_upload = os.time()
+    Bg.start("log", function() return DevLog.upload(args) end, function(res, err)
+        res = res or { ok = false, err = err }
+        if res.cursor then self.settings.log_cursor = res.cursor end
+        self.settings.log_last = os.time()
+        self.settings.log_result = res.ok
+            and string.format("sent %d KB in %d part(s)%s", math.ceil((res.sent_bytes or 0) / 1024), res.chunks or 0,
+                (res.remaining or 0) > 0 and string.format(", %d KB left for next time", math.ceil(res.remaining / 1024)) or "")
+            or ("failed: " .. tostring(res.err))
+        self:save()
+        logger.info("CrossPlay: device log", self.settings.log_result)
+    end, { max_s = 300 })
 end
 
 -- News ---------------------------------------------------------------------
@@ -363,6 +474,15 @@ end
 -- opts (from HOOPS or RSS): only(entry) picks the feeds, title names the meter, on_done() replaces the
 -- closing question.
 function CrossPlay:refreshNews(scope, auto, opts)
+    if Bg.running("news") then
+        local st = Bg.status("news")
+        UIManager:show(InfoMessage:new{
+            text = st and st.total and T(_("News is updating in the background (%1 of %2). It finishes on its own."), st.pos, st.total)
+                or _("News is updating in the background. It finishes on its own."),
+            timeout = 3,
+        })
+        return
+    end
     if CrossPlay.news_running or CrossPlay.syncing then
         if not auto then UIManager:show(InfoMessage:new{ text = _("A refresh or sync is already running."), timeout = 2 }) end
         return
@@ -466,14 +586,9 @@ function CrossPlay:scheduleLogUpload()
     CrossPlay.log_scheduled = true
     UIManager:scheduleIn(20, function()
         CrossPlay.log_scheduled = false
-        -- Never with a book open: the invisible cancel box would eat a page-turn tap. Lines from reading
-        -- wait in crash.log and go up from the library (this runs again when the library opens).
-        if CrossPlay.syncing or self.ui.document or not NetworkMgr:isOnline() then return end
-        Trapper:wrap(function()
-            CrossPlay.syncing = true
-            pcall(self.uploadLogWrapped, self, false)
-            CrossPlay.syncing = false
-        end)
+        -- In the background, so a book may be open: nothing on screen takes a tap.
+        if Bg.running("log") or not NetworkMgr:isOnline() then return end
+        self:uploadLogBackground()
     end)
 end
 

@@ -169,8 +169,9 @@ function News.fetchTo(url, part, opts)
         ["Accept-Encoding"] = "identity",
     }
     if opts.authorization then headers["Authorization"] = opts.authorization end
-    -- The budget is enforced from the screen; this is a backstop for a subprocess left on its own.
-    socketutil:set_timeout(15, (opts.budget_s or News.BUDGET_S) + 30)
+    -- On screen the budget is enforced by the meter and this is a backstop; in the background (no screen)
+    -- opts.total_s is the budget itself.
+    socketutil:set_timeout(15, opts.total_s or ((opts.budget_s or News.BUDGET_S) + 30))
     local code, resp, status = socket.skip(1, http.request{
         url = url, method = "GET", headers = headers, sink = socketutil.file_sink(fh),
     })
@@ -194,6 +195,117 @@ local function readAll(path)
     local s = fh:read("*a")
     fh:close()
     return s
+end
+
+--- In the background (Wi-Fi connecting): the whole refresh, fetch and EPUBs, in a low-priority subprocess
+-- (crossplay_bg.lua), nothing on screen. on_done(line) runs in KOReader afterwards. Returns false and why
+-- when it did not start (nothing due, no feeds, already running).
+function News.runBackground(cp, scope, on_done)
+    local logger = require("logger")
+    local Bg = require("crossplay_bg")
+    local Meter = require("crossplay_meter")
+    if Bg.running("news") then return false, "already running" end
+    local nd = cp.ui and cp.ui.newsdownloader
+    if not nd then return false, "News downloader is off" end
+    if type(nd.lazyInitialization) == "function" then nd:lazyInitialization() end
+    if type(nd.processFeedSource) ~= "function" or not nd.feed_config_path then return false, "News downloader has changed" end
+    local ok, config = pcall(dofile, nd.feed_config_path)
+    if not ok or type(config) ~= "table" then return false, "feed list unreadable" end
+    local never_images = nd.settings and nd.settings.isTrue and nd.settings:isTrue("never_download_images")
+    local feeds = News.entries(config, never_images)
+    local checked = cp.settings.news_checked or {}
+    local order = News.order(feeds, checked, os.time(), scope == "due" and News.FRESH_S or 0)
+    if #order == 0 then
+        Meter.log(string.format("CrossPlay NEWS refresh (%s, background): nothing due, %d feeds read in the last %d min",
+            scope, #feeds, News.FRESH_S / 60))
+        return false, "nothing due"
+    end
+    local DownloadBackend = package.loaded["epubdownloadbackend"] or require("epubdownloadbackend")
+    local part = require("datastorage"):getDataDir() .. "/cache/crossplay-news-bg.part"
+    local user_agent = "KOReader-CrossPlay/" .. require("crossplay_version")
+
+    local function job(status)
+        local cache = DownloadBackend and DownloadBackend.getCache and DownloadBackend:getCache()
+        local started = os.time()
+        local counts = { read = 0, cut = 0, skipped = 0, failed = 0, stopped = false }
+        local failures, done = {}, {}
+        for pos, idx in ipairs(order) do
+            local f = feeds[idx]
+            status{ pos = pos, total = #order, label = f.label }
+            local body, headers, how
+            if f.credentials then
+                how = "direct"
+            else
+                local auth
+                if f.http_auth and f.http_auth.username and f.http_auth.password then
+                    auth = "Basic " .. require("mime").b64(f.http_auth.username .. ":" .. f.http_auth.password)
+                end
+                local fok, res = pcall(Meter.track, "NEWS", f.url, function()
+                    return News.fetchTo(f.url, part, { authorization = auth, user_agent = user_agent, total_s = News.BUDGET_S })
+                end, { outcome = function(t, r)
+                    if r and r.ok then return "complete" end
+                    return Meter.outcomeOf(t, nil, r and r.err)
+                end })
+                res = fok and res or { ok = false, err = tostring(res) }
+                if res.ok then
+                    body, headers, how = readAll(part), res.headers, "read"
+                else
+                    local salvaged, posts = News.salvage(readAll(part))
+                    local why = "failed: " .. tostring(res.err or res.status)
+                    if salvaged then
+                        body, headers, how = salvaged, res.headers, "cut"
+                        Meter.log(string.format("CrossPlay NEWS %s: %s, kept %d whole posts", f.url, why, posts))
+                    else
+                        how = "failed"
+                        Meter.log(string.format("CrossPlay NEWS %s: %s, no whole post arrived", f.url, why))
+                    end
+                end
+                os.remove(part)
+            end
+            done[f.url] = os.time()
+            if body or how == "direct" then
+                if body and cache then cache:insert(f.url, News.cacheEntry(headers, body, os.time())) end
+                local unsupported = {}
+                local pok, perr = pcall(nd.processFeedSource, nd, f.url, f.credentials, f.http_auth, f.limit, unsupported,
+                    f.download_full_article, f.include_images, f.label, f.enable_filter, f.filter_element,
+                    f.block_element, f.max_age)
+                if not pok or #unsupported > 0 then
+                    counts.failed = counts.failed + 1
+                    local why = not pok and tostring(perr) or tostring(unsupported[1][2])
+                    failures[#failures + 1] = f.label .. ": " .. why
+                    Meter.log("CrossPlay NEWS " .. f.url .. ": News downloader could not use it: " .. why)
+                elseif how == "cut" then
+                    counts.cut = counts.cut + 1
+                else
+                    counts.read = counts.read + 1
+                end
+            else
+                counts.failed = counts.failed + 1
+                failures[#failures + 1] = f.label
+            end
+        end
+        local line = News.summary(scope .. ", background", #order, counts, os.time() - started)
+        Meter.log("CrossPlay NEWS " .. line)
+        return { checked = done, counts = counts, failures = failures, line = line }
+    end
+
+    local started, why = Bg.start("news", job, function(res, err)
+        -- Each feed that had its turn starts the next refresh after it, even if the job was cut off.
+        local got = res and res.checked or {}
+        local c = cp.settings.news_checked or {}
+        for url, t in pairs(got) do c[url] = t end
+        cp.settings.news_checked = c
+        cp.settings.news_last = os.time()
+        cp.settings.news_result = res and res.line or ("background refresh: " .. tostring(err))
+        cp:save()
+        if err then logger.warn("CrossPlay NEWS background refresh:", err) end
+        if on_done then on_done(res and res.line, err) end
+    end, { max_s = (#order + 2) * (News.BUDGET_S + 90), on_status = function(st)
+        local UIManager = require("ui/uimanager")
+        local Event = require("ui/event")
+        UIManager:broadcastEvent(Event:new("CrossPlayNewsProgress", st))
+    end })
+    return started, why
 end
 
 --- Refreshes news. scope "due" (on its own: only feeds not read lately) or "all" (by hand). `cp` is the
