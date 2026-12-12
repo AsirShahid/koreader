@@ -41,6 +41,10 @@ cp "$(dirname "$0")/2-harness.lua" "$HOME_DIR/patches/"
 while read -r p; do
   [ -n "$p" ] && ln -sfn "$ROOT/plugins/$p.koplugin" "$HOME_DIR/plugins/$p.koplugin"
 done < "$ROOT/tools/crossplay/plugins.txt"
+# KO_EXTRA_PLUGINS="dir1 dir2": more <name>.koplugin folders to link in (e.g. from tools/crossplay/thirdparty.sh).
+for p in ${KO_EXTRA_PLUGINS:-}; do
+  ln -sfn "$p" "$HOME_DIR/plugins/$(basename "$p")"
+done
 [ -n "${KO_TEST_BOOK:-}" ] && cp "$KO_TEST_BOOK" "$HOME_DIR/books/"
 
 DISP=${KO_DISPLAY:-:91}
@@ -50,7 +54,7 @@ sleep 0.5
 set +e
 (cd "$KO" && DISPLAY=$DISP KO_HOME=$HOME_DIR KO_HARNESS=$TEST KO_SHOTS=$SHOTS CROSSPLAY_ROOT=$ROOT \
   EMULATE_READER_W=1072 EMULATE_READER_H=1448 EMULATE_READER_DPI=300 SDL_AUDIODRIVER=dummy \
-  timeout "$TIMEOUT" ./reader.lua "$HOME_DIR/books" 2>&1)
+  timeout -k 10 "$TIMEOUT" ./reader.lua "$HOME_DIR/books" 2>&1)
 rc=$?
 kill "$XPID" 2> /dev/null
 echo "KO_HOME kept at $HOME_DIR; screenshots in $SHOTS; exit $rc"

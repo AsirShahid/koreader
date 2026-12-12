@@ -1,11 +1,32 @@
 # Button shortcuts plugin
 
 Menu: Tools > Button shortcuts. Triggers: Hold Home, Hold Menu, Hold Page back, Hold Page forward, Both page buttons.
-Each opens the standard action chooser. Default: Both page buttons = Full screen refresh. Everything else is unassigned,
-so stock behavior is unchanged until you assign something. Also: Hold time (0.5 to 1.5 s, default 0.7), Undo first page turn on combo, Key tester.
+Each opens the standard action chooser. Defaults: Both page buttons = Full screen refresh, Hold Page forward = Next
+chapter, Hold Page back = Previous chapter (start of this chapter when inside one). Hold Home and Hold Menu are
+unassigned. A hold is intercepted only where one of its actions can run, so in the library (where Next chapter
+cannot) the page buttons stay instant. Also: Hold time (0.5 to 1.5 s, default 0.7), Undo first page turn on combo,
+Home and page buttons navigate, Key tester.
 
-Settings: G_reader_settings["buttonshortcuts"] = { hold_time, undo_first_turn, actions = { hold_home, hold_menu, hold_page_back, hold_page_fwd, combo } }.
+Settings: G_reader_settings["buttonshortcuts"] = { hold_time, undo_first_turn, nav_keys, defaults_rev, actions = {
+hold_home, hold_menu, hold_page_back, hold_page_fwd, combo } }. defaults_rev 2 (CrossPlay 0.3.8) added the chapter
+holds and navigation: settings saved before it get them once, and a hold already assigned is kept.
 See the header of main.lua for how key events are intercepted.
+
+## Home and page buttons navigate (on by default)
+
+For readers whose only keys are Home, the page buttons and power (the Verta):
+
+| Where | Home | Page forward | Page back |
+| --- | --- | --- | --- |
+| In a book | close it, go to the home screen (stock) | next page; hold: next chapter | previous page; hold: chapter start / previous chapter |
+| Menu, dialog, contents, Kinda toolbar or Settings on top | its own Home if it has one (Games and apps: back to the library); otherwise Back: up one menu level or close it, the book stays open | that window's own paging | same |
+| Kinda Home | stays | open the book being read | open the Library |
+| Library (file browser) | the home screen: Kinda Home (Kinda's hook on KOReader's Home) or Bookshelf's top shelf | next page | previous page |
+| Bookshelf | its top shelf (Bookshelf's own "go to home screen") | left to Bookshelf (pages) | left to Bookshelf |
+
+Both page buttons together: full refresh everywhere. On Home the page buttons act on release, so the combo still works.
+PocketBook firmware takes Home itself until its single press is set to None (Settings > Personalize > Key mapping).
+Log lines: `ButtonShortcuts NAV ...`. Test: `tools/crossplay/nav/run_e2e.sh`.
 
 ## Power button sleeps (PocketBook Verta)
 

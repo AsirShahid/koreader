@@ -21,12 +21,22 @@ How it works
     If the first key had a hold action, its press was still pending, so it is simply cancelled
     and no page turn happens at all.
   Page keys with no hold action are never delayed: a short press turns the page instantly.
+  A hold whose actions cannot run where you are (Next chapter in the library) is not intercepted either.
+
+Button navigation (nav_keys, on by default), for readers whose only keys are Home and the page buttons:
+  Home with a menu, dialog or toolbar on top: a window with its own Home binding keeps it (Games and apps
+    close to the library); otherwise Home acts as Back (closes the window, or goes up one menu level), and
+    only a window that takes no Back gets KOReader's generic Home. Home in the reader or the library is
+    stock KOReader (close the book / go to the home screen).
+  Page buttons on Kinda's Home screen: forward opens the book you are reading, back opens the Library.
+    They act on release, so both page buttons together still do the combo.
 
 Settings are stored in G_reader_settings under "buttonshortcuts":
-  { hold_time = 0.7, undo_first_turn = true,
+  { hold_time = 0.7, undo_first_turn = true, nav_keys = true, defaults_rev = 2,
     actions = { hold_home = <dispatcher table>, hold_menu = ..., hold_page_back = ...,
                 hold_page_fwd = ..., combo = ... } }
 The dispatcher tables are the same format gestures and profiles use.
+Defaults: both page buttons = full refresh; hold forward = next chapter, hold back = previous chapter.
 ]]
 
 local Dispatcher = require("dispatcher")
@@ -48,10 +58,17 @@ local STALE_MS = 15000 -- ignore a "held" key we have not heard about for this l
 local DEFAULTS = {
     hold_time = DEFAULT_HOLD_TIME,
     undo_first_turn = true,
+    nav_keys = true,
+    defaults_rev = 2,
     actions = {
         combo = { full_refresh = true },
+        hold_page_fwd = { next_chapter = true },
+        hold_page_back = { prev_chapter = true },
     },
 }
+-- Revision 2 added the chapter holds and button navigation. Settings saved before it get them once;
+-- a hold the user had already assigned is kept.
+local DEFAULTS_REV = 2
 
 -- key name -> trigger used for its hold action
 local HOLD_TRIGGER = {
@@ -98,6 +115,15 @@ local function getConf()
     end
     if type(conf.actions) ~= "table" then conf.actions = {} end
     if type(conf.hold_time) ~= "number" then conf.hold_time = DEFAULT_HOLD_TIME end
+    if (tonumber(conf.defaults_rev) or 1) < DEFAULTS_REV then
+        for _i, trig in ipairs({ "hold_page_fwd", "hold_page_back" }) do
+            if conf.actions[trig] == nil then conf.actions[trig] = util.tableDeepCopy(DEFAULTS.actions[trig]) end
+        end
+        if conf.nav_keys == nil then conf.nav_keys = true end
+        conf.defaults_rev = DEFAULTS_REV
+        G_reader_settings:saveSetting(SETTING, conf)
+    end
+    if conf.nav_keys == nil then conf.nav_keys = true end
     if conf.undo_first_turn == nil then conf.undo_first_turn = true end
     if conf.wake_rotation_sync == nil then conf.wake_rotation_sync = true end
     if conf.power_sleeps == nil then
@@ -122,6 +148,43 @@ local function nowMs()
     return time.to_ms(time.now())
 end
 
+-- Dispatcher keeps its action definitions in a local table; reach it through a function that uses it.
+local function actionDefs()
+    if Core.defs ~= nil then return Core.defs or nil end
+    Core.defs = false
+    for _i, fn in ipairs({ Dispatcher.getDisplayList, Dispatcher.getNameFromItem, Dispatcher.registerAction }) do
+        if type(fn) == "function" then
+            for i = 1, 60 do
+                local n, v = debug.getupvalue(fn, i)
+                if n == nil then break end
+                if n == "settingsList" and type(v) == "table" then
+                    Core.defs = v
+                    return v
+                end
+            end
+        end
+    end
+    return nil
+end
+
+--- Can any action of this trigger run where the user is now? Next chapter cannot in the library, so a
+-- hold there is not intercepted and the page button stays instant. Unknown actions count as usable.
+local function usableHere(trigger)
+    local t = getConf().actions[trigger]
+    if type(t) ~= "table" then return false end
+    local defs = actionDefs()
+    if not defs then return true end
+    for k in pairs(t) do
+        if k ~= "settings" then
+            local def = defs[k]
+            if def == nil then return true end
+            local ok, enabled = pcall(Dispatcher.isActionEnabled, Dispatcher, def)
+            if not ok or enabled then return true end
+        end
+    end
+    return false
+end
+
 ----------------------------------------------------------------------------------------------------
 -- Window helpers
 ----------------------------------------------------------------------------------------------------
@@ -139,6 +202,151 @@ local function topIsMain()
         end
     end
     return false
+end
+
+-- The topmost window that takes keys (toasts and passing notifications do not).
+local function topWidget()
+    local stack = UIManager._window_stack
+    for i = #stack, 1, -1 do
+        local w = stack[i].widget
+        if not w.toast then return w end
+    end
+end
+Core.topWidget = topWidget
+
+----------------------------------------------------------------------------------------------------
+-- Button navigation
+----------------------------------------------------------------------------------------------------
+
+local function kindaHome()
+    local ok, home = pcall(require, "kinda/home")
+    if ok and type(home) == "table" and home.is_shown and home.is_shown() then return home end
+end
+
+--- Forward on Kinda's Home screen: open the book being read. Back: the Library.
+function Core.homePage(dir)
+    local home = kindaHome()
+    if not home then return end
+    if dir == "back" then
+        logger.info("ButtonShortcuts NAV back on Home: Library")
+        home.close()
+        return
+    end
+    local file
+    local okd, Data = pcall(require, "kinda/data")
+    if okd and type(Data) == "table" and Data.current_book then file = Data.current_book() end
+    if not file then
+        local last = G_reader_settings:readSetting("lastfile")
+        local lfs = require("libs/libkoreader-lfs")
+        if last and lfs.attributes(last, "mode") == "file" then file = last end
+    end
+    if not file then
+        logger.info("ButtonShortcuts NAV forward on Home: no book to open")
+        return
+    end
+    logger.info("ButtonShortcuts NAV forward on Home: open current book")
+    home.close()
+    local FileManager = package.loaded["apps/filemanager/filemanager"]
+    local ok, err = pcall(function()
+        require("apps/filemanager/filemanagerutil").openFile(FileManager and FileManager.instance, file)
+    end)
+    if not ok then
+        logger.warn("ButtonShortcuts NAV open failed:", err)
+        require("apps/reader/readerui"):showReader(file)
+    end
+end
+
+-- Find a key binding in a window or any widget inside it: returns the widget that owns it, the binding's
+-- name and its table. `pred(name, seq)` picks the binding.
+local function findBinding(w, pred, depth)
+    depth = depth or 0
+    if type(w) ~= "table" or depth > 10 then return end
+    local ke = w.key_events
+    if type(ke) == "table" then
+        for name, seq in pairs(ke) do
+            if type(seq) == "table" and not seq.is_inactive and pred(name, seq) then return w, name, seq end
+        end
+    end
+    for _i, child in ipairs(w) do
+        local o, n, s = findBinding(child, pred, depth + 1)
+        if o then return o, n, s end
+    end
+end
+
+local function seqHasKey(seq, keyname)
+    for _i, one in ipairs(seq) do
+        if type(one) == "table" then
+            for _j, k in ipairs(one) do
+                if k == keyname or (type(k) == "table" and util.arrayContains(k, keyname)) then return true end
+            end
+        end
+    end
+    return false
+end
+
+-- Run a binding the way InputContainer:onKeyPress does.
+local function fire(owner, name, seq, key)
+    owner:handleEvent(Event:new(seq.event or name, seq.args, key))
+end
+
+-- Bookshelf as the home screen (start_with = bookshelf, plugin loaded): its module in the file browser.
+local function bookshelfHome()
+    if G_reader_settings:readSetting("start_with") ~= "bookshelf" then return end
+    local FileManager = package.loaded["apps/filemanager/filemanager"]
+    local fm = FileManager and FileManager.instance
+    local bs = fm and fm.bookshelf
+    if type(bs) == "table" and bs.onBookshelfGoHome ~= nil then return bs, fm end -- a callable table in v6.9
+end
+
+--- Home with a menu, dialog or toolbar on top. Returns true when handled here.
+-- Order:
+--   1. the window's own Home binding (Shelf's games and apps: ShelfHome, back to the library);
+--   2. its Back binding, then its Close binding (TouchMenu: up one level; dialogs, lists, Kinda: close),
+--      then anything bound to the Back key under another name;
+--   3. KOReader's generic Home binding, which every focus-managed menu gets (close it, then go Home; from a
+--      book's menu that would close the book, so it comes last).
+-- Bindings are looked up rather than judged by handleEvent's return value: TouchMenu:onBack returns nil.
+-- With Bookshelf as the home screen, Home on the shelf or in the file browser goes to its top shelf (its
+-- own "go to home screen"); in a book Bookshelf already handles Home.
+function Core.navHome(handler, event)
+    if handler ~= "onKeyPress" then
+        if Core.home_nav then
+            if handler == "onKeyRelease" then Core.home_nav = nil end
+            return true
+        end
+        return false
+    end
+    Core.home_nav = nil
+    local w = topWidget()
+    local bs, fm = bookshelfHome()
+    if bs and w and (w.name == "bookshelf" or w == fm) then
+        Core.home_nav = true
+        logger.info("ButtonShortcuts NAV Home: Bookshelf top shelf")
+        UIManager:nextTick(function() bs:handleEvent(Event:new("BookshelfGoHome")) end)
+        return true
+    end
+    if topIsMain() then return false end -- reader / library: stock Home
+    if not w or w.name == "kinda_home" or w.name == "bookshelf" then return false end
+    Core.home_nav = true
+    local key = event.args and event.args[1]
+    local label = tostring(w.name or "window")
+    local tries = {
+        { "own Home", function(name, seq) return name ~= "Home" and seq.event ~= "Home" and seqHasKey(seq, "Home") end },
+        { "Back", function(name, seq) return name == "Back" or seq.event == "Back" end },
+        { "Close", function(name, seq) return name == "Close" or seq.event == "Close" end },
+        { "Back key", function(_name, seq) return seqHasKey(seq, "Back") end },
+        { "generic Home", function(name, seq) return name == "Home" or seq.event == "Home" end },
+    }
+    for _i, t in ipairs(tries) do
+        local owner, name, seq = findBinding(w, t[2])
+        if owner then
+            logger.info(string.format("ButtonShortcuts NAV Home on %s: %s (%s)", label, t[1], tostring(seq.event or name)))
+            fire(owner, name, seq, key)
+            return true
+        end
+    end
+    logger.info("ButtonShortcuts NAV Home: nothing on " .. label .. " takes it")
+    return true
 end
 
 -- Remember where the view is, so a page turn can be undone.
@@ -294,6 +502,10 @@ function Core.onKey(handler, event)
         end
     end
 
+    if name == "Home" and getConf().nav_keys and Core.navHome(handler, event) then
+        return true
+    end
+
     local now = nowMs()
 
     if handler == "onKeyPress" then
@@ -322,7 +534,17 @@ function Core.onKey(handler, event)
             end
         end
 
-        if hasAction(trigger) and topIsMain() then
+        if dir and getConf().nav_keys then
+            local w = topWidget()
+            if w and w.name == "kinda_home" then
+                -- Acts on release, so pressing the other page button still makes the combo.
+                st.swallowed = true
+                st.nav = dir
+                return true
+            end
+        end
+
+        if hasAction(trigger) and topIsMain() and usableHere(trigger) then
             st.swallowed = true
             st.hold = true
             st.timer = function()
@@ -355,7 +577,10 @@ function Core.onKey(handler, event)
         if not st then return false end
         cancelTimer(st)
         if st.swallowed then
-            if st.hold and not st.fired and not st.discard then
+            if st.nav and not st.discard and not st.combo then
+                local dir = st.nav
+                UIManager:nextTick(function() Core.homePage(dir) end)
+            elseif st.hold and not st.fired and not st.discard then
                 -- Short press: do what stock KOReader would have done, now.
                 local orig = Core.orig_sendEvent
                 orig(UIManager, Event:new("KeyPress", st.key))
@@ -522,6 +747,7 @@ function Core.reset()
     Core.down = {}
     Core.menu_down_at = nil
     Core.menu_guarded = false
+    Core.home_nav = nil
 end
 
 ----------------------------------------------------------------------------------------------------
@@ -533,6 +759,7 @@ local ButtonShortcuts = WidgetContainer:extend{
     is_doc_only = false,
     Core = Core, -- exposed for tests
 }
+Core.getConf = getConf -- for tests
 
 local TRIGGERS = {
     { "hold_home", _("Hold Home") },
@@ -637,6 +864,16 @@ function ButtonShortcuts:genMenu()
         checked_func = function() return self.conf.undo_first_turn end,
         callback = function()
             self.conf.undo_first_turn = not self.conf.undo_first_turn
+            self.updated = true
+        end,
+    })
+    table.insert(items, {
+        text = _("Home and page buttons navigate"),
+        help_text = _("Home closes the menu, dialog or toolbar on top one step at a time (it acts as Back); with nothing on top it does what KOReader does: from a book it goes to the home screen. On Kinda's Home screen the forward button opens the book you are reading and the back button opens the Library. With Bookshelf as the home screen, Home goes to its top shelf.\n\nOn PocketBook, Home reaches KOReader only after its single press is set to None in Settings > Personalize > Key mapping."),
+        checked_func = function() return self.conf.nav_keys end,
+        callback = function()
+            self.conf.nav_keys = not self.conf.nav_keys
+            Core.reset()
             self.updated = true
         end,
     })

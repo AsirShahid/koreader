@@ -69,17 +69,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p out/thirdparty out/thirdparty-dl
-          grep -v '^#' tools/crossplay/thirdparty.txt | while read -r folder repo tag asset sha; do
+          chmod +x tools/crossplay/thirdparty.sh
+          tools/crossplay/thirdparty.sh out/thirdparty out/thirdparty-dl
+          mv out/thirdparty/thirdparty.list out/thirdparty.list
+          # The ones marked "ota" also go in crossplay-plugins.zip (marker file inside: install only when
+          # missing or older, see crossplay_updater.lua).
+          while read -r folder; do
             [ -n "$folder" ] || continue
-            gh release download "$tag" -R "$repo" -p "$asset" -D out/thirdparty-dl --clobber
-            echo "$sha  out/thirdparty-dl/$asset" | sha256sum -c -
-            unzip -q "out/thirdparty-dl/$asset" -d out/thirdparty
-            test -f "out/thirdparty/$folder/_meta.lua" && test -f "out/thirdparty/$folder/main.lua" \
-              || { echo "$asset has no $folder/main.lua"; exit 1; }
-            echo "$folder ($repo $tag)" >> out/thirdparty.list
-          done
-          cat out/thirdparty.list
+            cp -r "out/thirdparty/$folder" out/crossplay-plugins/
+            echo "OTA: $folder"
+          done < out/thirdparty/ota.list
+          mv out/thirdparty/ota.list out/ota.list
+          (cd out && rm -f crossplay-plugins.zip && zip -qr crossplay-plugins.zip crossplay-plugins)
+          ls -la out/crossplay-plugins.zip
 
       - name: Full package (upstream pocketbookhf nightly + plugins)
         env:
@@ -114,6 +116,8 @@ jobs:
             echo "Plugins: $(tr '\n' ' ' < ../tools/crossplay/plugins.txt)"
             echo
             echo "Third-party plugins in the full package (they update themselves): $(paste -sd ';' thirdparty.list | sed 's/;/; /g')"
+            echo
+            echo "Also in crossplay-plugins.zip (installed only when missing or older): $(paste -sd ' ' ota.list)"
           } > release-notes.md
           if gh release view "$TAG" > /dev/null 2>&1; then
             gh release upload "$TAG" crossplay-plugins.zip "$PKG" SHA256SUMS --clobber

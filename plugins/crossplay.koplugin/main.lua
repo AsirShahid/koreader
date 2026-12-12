@@ -45,6 +45,18 @@ local News = require("crossplay_news")
 local Setup = require("crossplay_setup")
 local Updater = require("crossplay_updater")
 local VERSION = require("crossplay_version")
+local Home = require("crossplay_home")
+
+-- Home-screen defaults (crossplay_home.lua) at load time, before any plugin's init runs: Kinda reads its
+-- update-check setting in its own init.
+do
+    local src = debug.getinfo(1, "S").source or ""
+    local plugins_dir = src:match("^@(.*)/[^/]+%.koplugin/main%.lua$")
+    if plugins_dir then
+        local ok, err = pcall(Home.applyDefaults, plugins_dir)
+        if not ok then logger.warn("CrossPlay HOME defaults failed:", err) end
+    end
+end
 
 local function defaultBooksDir()
     local Device = require("device")
@@ -712,13 +724,22 @@ function CrossPlay:checkForUpdates()
                 UIManager:show(InfoMessage:new{ text = T(_("The update failed:\n%1"), res and res.err or "?") })
                 return
             end
-            local ok, err = Updater.install(plugins_dir, res.plugins)
+            local ok, err, installed, notes = Updater.install(plugins_dir, res.plugins)
             if not ok then
                 UIManager:show(InfoMessage:new{ text = T(_("The update failed:\n%1"), err) })
                 return
             end
+            installed = installed or res.plugins
+            local kept = {}
+            for name, why in pairs(notes or {}) do
+                logger.info("CrossPlay UPDATE " .. name .. ": " .. why)
+                if why:find("^kept") or why:find("^version unknown") then kept[#kept + 1] = name end
+            end
+            pcall(Home.applyDefaults, plugins_dir, true)
             UIManager:show(ConfirmBox:new{
-                text = T(_("CrossPlay %1 installed (%2).\n\nRestart KOReader to use it?"), rel.version, table.concat(res.plugins, ", ")),
+                text = T(_("CrossPlay %1 installed (%2)."), rel.version, table.concat(installed, ", "))
+                    .. (#kept > 0 and ("\n" .. T(_("Kept your newer copy of %1."), table.concat(kept, ", "))) or "")
+                    .. "\n\n" .. _("Restart KOReader to use it?"),
                 ok_text = _("Restart"),
                 ok_callback = function() UIManager:restartKOReader() end,
             })
@@ -760,11 +781,45 @@ function CrossPlay:testLight()
     end)
 end
 
+function CrossPlay:homeScreenMenu()
+    local dir = self:pluginsDir()
+    local names = {
+        kinda = _("Kindle-style (Kinda)"),
+        bookshelf = _("Bookshelf"),
+        filebrowser = _("KOReader's file browser"),
+    }
+    local function item(choice, help)
+        return {
+            text = names[choice],
+            help_text = help,
+            radio = true,
+            enabled_func = function()
+                return choice == "filebrowser" or Home.installed(dir, choice)
+            end,
+            checked_func = function() return Home.current(dir) == choice end,
+            callback = function()
+                if Home.current(dir) == choice then return end
+                Home.set(choice, dir)
+                UIManager:askForRestart(T(_("The home screen will be %1 after a restart."), names[choice]))
+            end,
+        }
+    end
+    return {
+        text_func = function() return T(_("Home screen: %1"), names[Home.current(dir)]) end,
+        sub_item_table = {
+            item("kinda", _("A Kindle-like Home: search, your library with the current book large, Up next, New in your library, and a Home | book | Library bar. Tapping the middle of a page shows a Kindle-style reading toolbar. Settings are under Tools > Kinda.\n\nButtons on Home: forward opens your book, back opens the Library.")),
+            item("bookshelf", _("Covers on shelves: the current book on top, then tabs such as Home, Recent, Series and Genres. The page buttons turn its pages. Its settings are in the library's menu under Bookshelf.")),
+            item("filebrowser", _("KOReader's own folder list, as before.")),
+        },
+    }
+end
+
 function CrossPlay:addToMainMenu(menu_items)
     menu_items.crossplay = {
         text = _("CrossPlay"),
         sorting_hint = "tools",
         sub_item_table = {
+            self:homeScreenMenu(),
             {
                 text = _("Sync books now"),
                 callback = function() self:syncBooks(false) end,

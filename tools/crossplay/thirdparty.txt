@@ -1,6 +1,11 @@
 # Third-party KOReader plugins added to the full Verta package (koreader-crossplay-*.zip) by
-# .github/workflows/crossplay-release.yml. Pinned by release tag and SHA-256; the zip must hold one
-# top-level <folder>.koplugin. They are NOT in crossplay-plugins.zip: each updates itself.
+# .github/workflows/crossplay-release.yml through tools/crossplay/thirdparty.sh. Pinned by release tag and
+# SHA-256; the zip must hold one top-level <folder>.koplugin.
+# Column 6 "ota": also put it in crossplay-plugins.zip, so Tools > CrossPlay > Check for CrossPlay updates
+# installs it. The updater installs these only when missing or older than the pinned copy: they update
+# themselves, and a newer copy on the reader is kept. Without "ota", only the full package has it.
 #
-# folder              repo                              tag      asset                              sha256
+# folder              repo                              tag      asset                              sha256                                                            ota
 audiobook.koplugin    stradichenko/audiobook.koplugin   v0.6.20  audiobook-koplugin-v0.6.20.zip     17f46fb59e2e4e56102fb37dcf9595b5cf73cbd63e188743e354ff4abd9c023b
+kinda.koplugin        RodrickRK/kinda.koplugin          v2.5.0   kinda-v2.5.0.zip                   f0a90407290ce7d61cf57b2e9d8aa12dc99a19636a39fa0fc201d4a5989b1654  ota
+bookshelf.koplugin    AndyHazz/bookshelf.koplugin       v6.9.0   bookshelf.koplugin.zip             ce9f75b82a94db5c9b3a959cbd819140b18f7254f0fabf9953b1701cb3db9187  ota

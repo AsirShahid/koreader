@@ -27,6 +27,9 @@ Verta's device support itself is upstream's ([#16438](https://github.com/koreade
 | These plugins | this fork's releases | Tools > CrossPlay > Check for CrossPlay updates |
 
 The plugins are not listed in KOReader's `ota/package.index`, so an upstream update never removes them.
+Third-party plugins marked `ota` in `tools/crossplay/thirdparty.txt` (Kinda, Bookshelf) also come with the CrossPlay
+update, installed only when missing or older than the pinned version (`crossplay_updater.lua`, marker file
+`.crossplay-thirdparty`); the Audiobook plugin is in the full package only. Test: `headless/updater_thirdparty_test.lua`.
 
 ## What carries over from CrossPlay
 
@@ -36,7 +39,8 @@ The plugins are not listed in KOReader's `ota/package.index`, so an upstream upd
 | Progress sync, Sync On Sleep, Sync On Book Open | KOReader's Progress sync (kosync) against the same server: pull on open and resume, push on close and suspend. Binary document matching, so BookBridge audiobook positions arrive as XPointers. |
 | Check for updates from the fork | Tools > CrossPlay > Check for CrossPlay updates (plugins); KOReader's own updater for the core. |
 | Weather app | `weather` plugin (Open-Meteo, no key): now, next 12 hours, 7 days, location search, offline cache. Dispatcher action "Show weather". |
-| Power + side-button shortcuts, hold both side keys to refresh | `buttonshortcuts` plugin: actions for holding Home, Menu or either page button, and for both page buttons together (default: full refresh). Includes a key tester. The power button belongs to the PocketBook system, so Power combos are not possible. |
+| Power + side-button shortcuts, hold both side keys to refresh | `buttonshortcuts` plugin: actions for holding Home, Menu or either page button, and for both page buttons together (default: full refresh; hold forward / back: next chapter / chapter start or previous chapter, only where they can run). "Home and page buttons navigate": Home closes the menu, dialog or toolbar on top one step at a time (Back), otherwise goes home; on Kinda's Home the forward button opens the current book and back opens the Library. Includes a key tester. The short power press sleeps on the Verta; holds belong to the PocketBook system, so Power combos are not possible. See `plugins/buttonshortcuts.koplugin/README.md`. |
+| Home screen (the X4's library view) | Tools > CrossPlay > Home screen: Kindle-style (third-party [Kinda](https://github.com/RodrickRK/kinda.koplugin): search, your library with the current book large, Up next, New in your library, a Home / book / Library bar, a Kindle-style reading toolbar and Settings list), [Bookshelf](https://github.com/AndyHazz/bookshelf.koplugin) (cover shelves), or KOReader's file browser. Both are pinned in `tools/crossplay/thirdparty.txt` with `ota` and ride in `crossplay-plugins.zip`; the updater installs them only when missing or older, so their own updates are kept. Only one is active (`crossplay_home.lua`); the default is Kinda, with its Z-Library / Anna's Archive store sources and its update pop-up off. |
 | Colemak on-screen keyboard | `colemak` plugin: a Colemak layout in the keyboard layout list. |
 | HOOPS, RSS, with REFRESH, due-first order, the 45 s budget and SKIP (firmware 2.1.0-ble.29) | KOReader's News downloader, preloaded by the setup file with the HOOPS feeds, driven by `crossplay_news.lua`: Tools > CrossPlay > Refresh news (feeds due) and Refresh all news (also dispatcher actions), longest-unread first, 45 s per feed behind the download meter with Skip and Stop, whole posts kept from a cut feed. See "Download meter and news" below. |
 | Download meter and its log lines (firmware 2.1.0-ble.29/30) | `crossplay_meter.lua` and `crossplay_meterui.lua`: a box with bytes, speed, time left and a bar on Sync Books, the updater, news and the shelf apps; `CrossPlay NET` lines in the device log. |

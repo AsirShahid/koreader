@@ -5,6 +5,10 @@ KOReader itself keeps updating from upstream (Tools > Update, nightly channel), 
 Verta's device support lives. The fork's plugins are not in KOReader's package index, so an upstream
 update leaves them alone; this module updates them from releases tagged crossplay-v<version> that carry
 a crossplay-plugins.zip asset laid out as crossplay-plugins/<name>.koplugin/...
+
+Third-party plugins (Kinda, Bookshelf) ride in the same zip with a .crossplay-thirdparty marker file. They
+update themselves too, so the pinned copy is installed only when the plugin is missing or its _meta.lua
+version is older; a newer copy already on the reader is kept as it is.
 ]]
 
 local Archiver = require("ffi/archiver")
@@ -112,28 +116,60 @@ function Updater.fetch(release, plugins_dir)
     return { ok = true, plugins = plugins }
 end
 
+Updater.MARKER = ".crossplay-thirdparty"
+
+--- The version string in a plugin folder's _meta.lua (read as text: some _meta files require their own
+-- modules, which are not on the path here).
+function Updater.metaVersion(dir)
+    local fh = io.open(dir .. "/_meta.lua", "r")
+    if not fh then return nil end
+    local text = fh:read("*a") or ""
+    fh:close()
+    return text:match("version%s*=%s*[\"']([^\"']+)[\"']")
+end
+
+--- Should the staged copy of `name` replace what is installed? Always for CrossPlay's own plugins; for a
+-- third-party one only when it is missing or older than the staged copy.
+function Updater.shouldInstall(plugins_dir, name)
+    local staged = plugins_dir .. "/.crossplay-staging/" .. name
+    if lfs.attributes(staged .. "/" .. Updater.MARKER, "mode") ~= "file" then return true end
+    local live = plugins_dir .. "/" .. name
+    if lfs.attributes(live .. "/main.lua", "mode") ~= "file" then return true, "new" end
+    local have, pinned = Updater.metaVersion(live), Updater.metaVersion(staged)
+    if not (have and pinned) then return false, "version unknown, kept " .. tostring(have) end
+    if Updater.newer(pinned, have) then return true, have .. " -> " .. pinned end
+    return false, "kept " .. have .. " (update has " .. pinned .. ")"
+end
+
 --- Swaps the staged plugins into place. Runs in the main process (fast renames).
+-- @treturn bool ok, string err, table names actually installed, table notes (name -> why)
 function Updater.install(plugins_dir, plugins)
     local staging = plugins_dir .. "/.crossplay-staging"
     local old = plugins_dir .. "/.crossplay-old"
     ffiutil.purgeDir(old)
     util.makePath(old)
+    local done, notes = {}, {}
     for _, name in ipairs(plugins) do
-        local live = plugins_dir .. "/" .. name
-        if lfs.attributes(live, "mode") == "directory" then
-            local ok, err = os.rename(live, old .. "/" .. name)
-            if not ok then return false, "could not move " .. name .. " aside: " .. tostring(err) end
-        end
-        local ok, err = os.rename(staging .. "/" .. name, live)
-        if not ok then
-            -- Put the old copy back so KOReader still starts.
-            os.rename(old .. "/" .. name, live)
-            return false, "could not install " .. name .. ": " .. tostring(err)
+        local go, why = Updater.shouldInstall(plugins_dir, name)
+        if why then notes[name] = why end
+        if go then
+            local live = plugins_dir .. "/" .. name
+            if lfs.attributes(live, "mode") == "directory" then
+                local ok, err = os.rename(live, old .. "/" .. name)
+                if not ok then return false, "could not move " .. name .. " aside: " .. tostring(err) end
+            end
+            local ok, err = os.rename(staging .. "/" .. name, live)
+            if not ok then
+                -- Put the old copy back so KOReader still starts.
+                os.rename(old .. "/" .. name, live)
+                return false, "could not install " .. name .. ": " .. tostring(err)
+            end
+            table.insert(done, name)
         end
     end
     ffiutil.purgeDir(old)
     ffiutil.purgeDir(staging)
-    return true
+    return true, nil, done, notes
 end
 
 return Updater

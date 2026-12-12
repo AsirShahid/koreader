@@ -156,9 +156,12 @@ UIManager:scheduleIn(4, function()
         check("wake: one reading per wake", reads == 1, reads .. " reads")
         -- 10. Key names after the wake: first press of each name logged.
         lines = {}
+        -- Real Key objects, as input delivers them: with a hold on the page buttons the press is replayed
+        -- on release, and KOReader matches the replayed key with key:match.
+        local Key = require("device/key")
         for _i, name in ipairs({ "LPgFwd", "LPgFwd", "Up", "Down", "Up" }) do
-            Core.onKey("onKeyPress", Event:new("KeyPress", { key = name }))
-            Core.onKey("onKeyRelease", Event:new("KeyRelease", { key = name }))
+            Core.onKey("onKeyPress", Event:new("KeyPress", Key:new(name, {})))
+            Core.onKey("onKeyRelease", Event:new("KeyRelease", Key:new(name, {})))
         end
         local n_first = 0
         for _i, l in ipairs(lines) do if l:find("KEY first", 1, true) then n_first = n_first + 1 end end
