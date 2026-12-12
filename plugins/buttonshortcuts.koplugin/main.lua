@@ -273,6 +273,7 @@ function Core.onKey(handler, event)
         return false
     end
     local name = key.key
+    if handler == "onKeyPress" then pcall(Core.notePageKey, name) end
     if name == "Menu" and getConf().power_sleeps then
         return Core.powerSleep(handler)
     end
@@ -360,6 +361,52 @@ function Core.onKey(handler, event)
     return false
 end
 
+----------------------------------------------------------------------------------------------------
+-- Page buttons follow the screen on the Verta
+----------------------------------------------------------------------------------------------------
+-- The Verta's buttons sit on the bottom edge: Home, Back, Forward, Menu, left to right (Verta manual,
+-- firmware 6.12.1004, "Appearance"). KOReader's rotation table assumes Kindle-style buttons on the side
+-- edge with Back above Forward (device/input.lua rotation_map), so on the Verta it swaps the wrong
+-- landscape:
+--   turned clockwise (1):         the row is on the left edge, Back above Forward  -> no swap (KOReader swapped)
+--   turned counter-clockwise (3): the row is on the right edge, Forward above Back -> swap (KOReader did not)
+--   upside down (2):              the row is on the top edge, Forward on the left   -> swap (as KOReader does)
+-- So in landscape the lower button now turns forward and the upper one back, either way round; upside down
+-- the right one turns forward. PocketBook firmware 6.10 and later no longer translates buttons itself
+-- (koreader#15157) and KOReader treats the Verta that way, so this table is the only translation.
+Core.VERTA_PAGE_SWAP = { [0] = false, [1] = false, [2] = true, [3] = true }
+
+function Core.fixPageRotation(Device)
+    if Core.page_rotation_fixed then return false end
+    if not (Device and Device.model == "PB635") or Device.inkview_translates_buttons then return false end
+    local map = Device.input and Device.input.rotation_map
+    if type(map) ~= "table" then return false end
+    for rota, swap in pairs(Core.VERTA_PAGE_SWAP) do
+        local t = {}
+        for k, v in pairs(map[rota] or {}) do t[k] = v end   -- a copy: leave the arrow keys as they are
+        for _i, side in ipairs({ "L", "R" }) do
+            t[side .. "PgBack"] = swap and (side .. "PgFwd") or nil
+            t[side .. "PgFwd"] = swap and (side .. "PgBack") or nil
+        end
+        map[rota] = t
+    end
+    Core.page_rotation_fixed = true
+    logger.info("ButtonShortcuts ROTATION Verta page buttons follow the screen (lower or right button turns forward)")
+    return true
+end
+
+-- The first page-button press after each rotation goes to the log, so normal reading shows the table at work.
+local PAGE_KEYS = { LPgBack = true, LPgFwd = true, RPgBack = true, RPgFwd = true }
+function Core.notePageKey(name)
+    if not (Core.page_rotation_fixed and PAGE_KEYS[name]) then return end
+    local ok, rota = pcall(function() return require("device").screen:getRotationMode() end)
+    if not ok or rota == Core.page_logged_rota then return end
+    Core.page_logged_rota = rota
+    local where = ({ [0] = "portrait", [1] = "landscape, turned clockwise", [2] = "upside down",
+        [3] = "landscape, turned counter-clockwise" })[rota] or tostring(rota)
+    logger.info(string.format("ButtonShortcuts ROTATION first page press at rotation %s (%s): %s", tostring(rota), where, name))
+end
+
 function Core.install()
     if Core.installed then return end
     Core.installed = true
@@ -380,6 +427,7 @@ function Core.install()
 end
 
 function Core.reset()
+    Core.page_logged_rota = nil
     for _name, st in pairs(Core.down) do cancelTimer(st) end
     Core.down = {}
     Core.menu_down_at = nil
@@ -407,6 +455,7 @@ local TRIGGERS = {
 function ButtonShortcuts:init()
     Core.install()
     self.conf = getConf()
+    pcall(Core.fixPageRotation, require("device"))
     self.ui.menu:registerToMainMenu(self)
 end
 
