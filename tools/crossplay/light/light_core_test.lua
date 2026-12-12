@@ -62,14 +62,17 @@ check("at most MAX_LINES change lines", grep("CrossPlay LIGHT set level") <= Lig
 -- The test sequence, with an immediate scheduler.
 local verdict
 local function now(_, fn) fn() end
-Light.test(Device, now, function(v) verdict = v end)
+local shown
+Light.test(Device, now, function(v, t) verdict, shown = v, t end)
 check("ignored level reported as same level", verdict == "the firmware reports the same level every time")
+check("the reader is told to turn PocketBook's automatic light off", type(shown) == "string" and shown:find("automatic switch off", 1, true) ~= nil)
 check("raw call step logged", grep("after raw SetFrontlightState(30): level=12") == 1)
 check("warmth steps logged", grep("test after warmth 0") == 1 and grep("test after warmth 100") == 1)
 
 fw.honour = true; fw.level = 12; log = {}
-Light.test(Device, now, function(v) verdict = v end)
+Light.test(Device, now, function(v, t) verdict, shown = v, t end)
 check("honoured level reported as changing", verdict == "the firmware reports the level changing")
+check("and no automatic-light advice then", type(shown) == "string" and not shown:find("automatic", 1, true))
 check("level 80 seen", grep("after level 80: level=80") == 1)
 check("restored to the starting level", fw.level == 12)
 check("restored warmth", fw.warmth == 40)

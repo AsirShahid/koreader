@@ -18,6 +18,8 @@ Nothing here changes how the light is set; it only reads and logs. It is install
 
 local lfs = require("libs/libkoreader-lfs")
 local logger = require("logger")
+local has_gettext, gettext = pcall(require, "gettext")
+local _ = has_gettext and gettext or function(text) return text end
 
 local Light = {
     MAX_LINES = 40,
@@ -197,7 +199,11 @@ function Light.test(Device, wait, done)
             end
             local verdict = moved and "the firmware reports the level changing" or "the firmware reports the same level every time"
             logger.info("CrossPlay LIGHT test end: " .. verdict)
-            if done then done(verdict) end
+            -- What the reader is shown. A level that never moves is PocketBook's automatic light (brightness
+            -- and SMARTlight follow its hourly schedule) holding it: Verta manual, firmware 6.12, "Frontlight".
+            local shown = moved and _("the light level changes as it should.")
+                or _("the light level never changed.\n\nPocketBook's automatic light is probably on, and it keeps setting the brightness itself. Leave KOReader, swipe down from the top of the screen, and in the light panel turn the automatic switch off. Then the brightness slider here works.")
+            if done then done(verdict, shown) end
             return
         end
         local ok, err = pcall(steps[i])

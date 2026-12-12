@@ -689,8 +689,10 @@ end
 
 function CrossPlay:testLight()
     UIManager:show(InfoMessage:new{ text = _("Testing the front light: it will dim, brighten and change warmth for about 10 seconds."), timeout = 3 })
-    Light.test(require("device"), function(seconds, fn) UIManager:scheduleIn(seconds, fn) end, function(verdict)
-        UIManager:show(InfoMessage:new{ text = T(_("Light test done: %1.\nSending the log to your server."), verdict), timeout = 4 })
+    Light.test(require("device"), function(seconds, fn) UIManager:scheduleIn(seconds, fn) end, function(verdict, shown)
+        -- No timeout when the level never moved: the fix is in the text, so it stays until tapped.
+        local stuck = verdict:find("same level", 1, true) ~= nil
+        UIManager:show(InfoMessage:new{ text = T(_("Light test done: %1\n\nSending the log to your server."), shown or verdict), timeout = (not stuck) and 4 or nil })
         UIManager:scheduleIn(1, function() self:sendLogNow() end)
     end)
 end
