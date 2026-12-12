@@ -88,8 +88,12 @@ function CrossPlay:init()
             fh:close()
             mem = (text:match("MemAvailable:%s*(%d+)") or "?") .. " kB available"
         end
-        logger.info(string.format("CrossPlay: start plugins=%s koreader=%s model=%s %s", VERSION,
-            require("version"):getCurrentRevision() or "?", tostring(Device.model), mem))
+        -- The keyboard in use, and whether the Colemak layout registered (both settable only in KOReader's keyboard).
+        local kb = tostring(G_reader_settings:readSetting("keyboard_layout") or "default")
+        local ok_vk, VK = pcall(require, "ui/widget/virtualkeyboard")
+        local colemak = ok_vk and VK.lang_to_keyboard_layout and VK.lang_to_keyboard_layout.colemak and "registered" or "missing"
+        logger.info(string.format("CrossPlay: start plugins=%s koreader=%s model=%s %s keyboard=%s colemak=%s", VERSION,
+            require("version"):getCurrentRevision() or "?", tostring(Device.model), mem, kb, colemak))
     end
     -- The library opening (at start, or after closing a book with Wi-Fi still on) is a quiet moment.
     if not self.ui.document then self:scheduleLogUpload() end

@@ -108,9 +108,13 @@ function Meter.parseWireless(text)
             local link, level = rest:match("^%x+%s+([%-%d%.]+)%s+([%-%d%.]+)")
             if link then
                 local lvl = tonumber((level:gsub("%.$", "")))
+                local lnk = tonumber((link:gsub("%.$", "")))
                 -- Some drivers report an unsigned byte (200 for -56 dBm).
                 if lvl and lvl > 0 then lvl = lvl - 256 end
-                return { iface = iface, link = tonumber((link:gsub("%.$", ""))), level = lvl }
+                -- The Verta's driver lists eth0 but leaves every field at 0: that is no reading, not 0 dBm.
+                if lvl == 0 then lvl = nil end
+                if lnk == 0 and lvl == nil then lnk = nil end
+                return { iface = iface, link = lnk, level = lvl }
             end
         end
     end
@@ -131,6 +135,7 @@ end
 function Meter.describeLink()
     local w = Meter.wifi()
     if not w then return "no wireless stats" end
+    if not w.level and not w.link then return w.iface .. " signal unknown (driver gives no reading)" end
     return string.format("%s signal %s dBm, link %s", w.iface, w.level and tostring(w.level) or "?",
         w.link and tostring(w.link) or "?")
 end

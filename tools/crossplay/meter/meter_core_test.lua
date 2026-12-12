@@ -45,6 +45,9 @@ check(w and w.iface == "wlan0" and w.level == -61 and w.link == 54, "wireless li
 local w2 = Meter.parseWireless(" eth0: 0000   70.  195.  0  0 0 0 0 0 0\n")
 check(w2 and w2.level == -61, "unsigned level converted to dBm")
 check(Meter.parseWireless("Inter-| sta-|\n face | tus |\n") == nil, "no interface, no reading")
+-- PocketBook Verta (firmware 6.12): eth0 is listed but the driver leaves every field at 0.
+local w3 = Meter.parseWireless(" eth0: 0000    0.    0.    0.       0      0      0      0      0        0\n")
+check(w3 and w3.iface == "eth0" and w3.level == nil and w3.link == nil, "all-zero line is no reading, not 0 dBm")
 eq(Meter.memAvailableKB(), 204800, "MemAvailable")
 eq(Meter.describeLink(), "wlan0 signal -61 dBm, link 54", "link phrase")
 
