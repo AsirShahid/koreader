@@ -10,4 +10,4 @@ if [ ! -x "$KO/luajit" ]; then
   exit 2
 fi
 cd "$KO"
-exec ./luajit -e "package.path = '$ROOT/plugins/shelf.koplugin/?.lua;' .. package.path" "$ROOT/tools/crossplay/news/news_core_test.lua"
+exec ./luajit -e "package.path = '$ROOT/plugins/shelf.koplugin/?.lua;$ROOT/plugins/crossplay.koplugin/?.lua;' .. package.path" "$ROOT/tools/crossplay/news/news_core_test.lua"

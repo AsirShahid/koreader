@@ -302,5 +302,31 @@ do
         "refresh (due): 6 of 8 feeds read, 1 cut short, 0 skipped, 1 failed, 123 s", "summary")
 end
 
+-- Feed names from the Lua comments CrossPlay setup writes (the Verta's file, Dec 11).
+do
+    -- crossplay_setup needs KOReader only to apply a setup; serializeFeeds is plain.
+    for _i, m in ipairs({ "luasettings", "datastorage", "libs/libkoreader-lfs", "util", "logger", "gettext" }) do
+        if not package.loaded[m] then package.preload[m] = function() return setmetatable({}, { __call = function(_s, x) return x end }) end end
+    end
+    local Setup = require("crossplay_setup")
+    local text = Setup.serializeFeeds({
+        { "https://crossplay.asir.dev/feeds/lloyd.xml", limit = 4, download_full_article = false, comment = "HOOPS: Basketball Monster: Josh Lloyd" },
+        { "https://hnrss.org/frontpage?points=150", limit = 10, download_full_article = true, include_images = false, comment = "Hacker News front page (150+ points)" },
+        { "https://xkcd.com/atom.xml", limit = 4 },
+    })
+    local names = News.lineComments(text)
+    eq(names["https://crossplay.asir.dev/feeds/lloyd.xml"], "HOOPS: Basketball Monster: Josh Lloyd", "a HOOPS name with a colon in it")
+    eq(names["https://hnrss.org/frontpage?points=150"], "Hacker News front page (150+ points)", "a name with brackets")
+    eq(names["https://xkcd.com/atom.xml"], nil, "no comment, no name")
+    local config = News.withComments(assert(loadstring(text))(), text)
+    eq(config[1].comment, "HOOPS: Basketball Monster: Josh Lloyd", "loaded config gets the name back")
+    local e = News.entries(config)
+    eq(e[1].label, "HOOPS: Basketball Monster: Josh Lloyd", "entries label from the comment (was the host before)")
+    eq(e[3].label, "xkcd.com", "still the host without one")
+    local mine = { { "https://a.example/f", limit = 1, comment = "Mine" } }
+    eq(News.withComments(mine, '{ "https://a.example/f", limit = 1 }, -- Other')[1].comment, "Mine", "a comment field wins")
+    eq(next(News.lineComments(" -- set limit to \"0\" means no limit.\n { \"https://b/\", limit = 0 },")), nil, "help text lines are not names")
+end
+
 print(string.format("%d checks, %d failed", checks, failed))
 os.exit(failed == 0 and 0 or 1)

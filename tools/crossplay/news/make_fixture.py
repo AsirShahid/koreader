@@ -73,7 +73,9 @@ for url, comment, channel, posts in FEEDS:
         t = NOW - timedelta(hours=hours)
         name = t.strftime("%y-%m-%d_%H-%M_") + safe(title) + ".epub"
         epub(os.path.join(folder, name), title)
-    cfg.append(f'  {{ "{url}", limit = 5, download_full_article = false, include_images = false, comment = "{comment}" }},')
+    # The format CrossPlay setup writes on the Verta (crossplay_setup.lua serializeFeeds): the feed's name is a
+    # Lua comment after the entry, gone once the file is loaded. A `comment = ...` field here hid that (Dec 11).
+    cfg.append(f'  {{ "{url}", limit = 5, download_full_article = false, include_images = false }}, -- {comment}')
     xml = f'<?xml version="1.0"?><rss version="2.0"><channel><title>{esc(channel)}</title><item><title>x</title></item></channel></rss>'
     feeds_lua.append(f'  ["{url}"] = [==[{xml}]==],')
 cfg.append("}")

@@ -77,6 +77,18 @@ eq(#hoops, 2, "HOOPS filter")
 local feeds = News.feeds(News.filter(posts, "rss"))
 check("feeds with counts", #feeds == 2 and feeds[1].label == "Hacker News front page" and feeds[1].unread == 1)
 eq(News.unreadCount(posts), 3, "unread count")
+-- 0.3.6 on the Verta saved every folder as RSS (names were in comments it could not see). The feed list
+-- now wins over that saved map, even for a feed whose XML is not cached.
+do
+    local saved = { ["Basketball Monster_ Josh Lloyd"] = { label = "Basketball Monster_ Josh Lloyd", group = "rss", url = "https://x/lloyd.xml" },
+        ["Gone feed"] = { label = "Gone feed", group = "rss", url = "https://x/gone.xml" } }
+    local cfg = { { "https://x/lloyd.xml", limit = 4, comment = "HOOPS: Josh Lloyd's BBM notes (private)" } }
+    local ix = News.folderIndex(cfg, function() return nil end, safe, saved)
+    eq(ix["Basketball Monster_ Josh Lloyd"].group, "hoops", "saved RSS folder moves to HOOPS without its XML")
+    eq(ix["Basketball Monster_ Josh Lloyd"].label, "Josh Lloyd's BBM notes", "and takes the feed's name")
+    eq(ix["Gone feed"].group, "rss", "a folder whose feed left the list keeps its saved entry")
+end
+
 os.execute("rm -rf '" .. root .. "'")
 print(string.format("%d checks, %d failed", total, failed))
 os.exit(failed == 0 and 0 or 1)

@@ -52,6 +52,31 @@ os.execute(string.format("cp -r '%s/news/.' '%s' && cp '%s/feed_config.lua' '%s'
 local cache = require("epubdownloadbackend"):getCache()
 for url, xml in pairs(dofile(fx .. "/feeds.lua")) do cache:insert(url, { headers = {}, content = xml }) end
 fm.crossplay.settings.news_last = os.time() - 600
+-- The Verta after 0.3.6: every folder saved as RSS (the feed names were in Lua comments it could not read).
+do
+    local LuaSettings = require("luasettings")
+    local DataStorage = require("datastorage")
+    local st = LuaSettings:open(DataStorage:getSettingsDir() .. "/crossplay_news.lua")
+    local folders = {}
+    for url in pairs(dofile(fx .. "/feeds.lua")) do
+        local xml = dofile(fx .. "/feeds.lua")[url]
+        local title = xml:match("<title>(.-)</title>")
+        folders[require("util").getSafeFilename(require("util").htmlEntitiesToUtf8(title))] = { label = title, group = "rss", url = url }
+    end
+    st:saveSetting("folders", folders)
+    st:flush()
+end
+-- What HOOPS's Refresh reads: only the feeds named "HOOPS: ..." in the list (0 on the Verta in 0.3.6).
+do
+    local CPNews = require("crossplay_news")
+    local ShelfNews = require("shelf/lib/news")
+    local ok, cfg = CPNews.loadConfig(nd.feed_config_path)
+    local hoops, rss = 0, 0
+    for _i, e in ipairs(CPNews.entries(ok and cfg or {})) do
+        if ShelfNews.groupOf(e.label) == "hoops" then hoops = hoops + 1 else rss = rss + 1 end
+    end
+    check("HOOPS Refresh would read the HOOPS feeds (7), RSS the rest (2)", hoops == 7 and rss == 2, hoops .. " / " .. rss)
+end
 fm.crossplay.settings.on_wifi = "off"
 
 local apps = fm.shelf:showFolder("apps")

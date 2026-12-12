@@ -44,6 +44,46 @@ local function hostOf(url)
     return (tostring(url or "")):match("^%a[%w+.%-]*://([^/?#:]+)") or tostring(url or "")
 end
 
+--- The feed names written as Lua comments after each entry, { [url] = name }. CrossPlay setup writes the
+-- feed list that way ({ "https://...", limit = 4 }, -- HOOPS: Josh Lloyd), and Lua drops comments when it
+-- loads the file, so the names (and "HOOPS:") have to be read from the text. Only a comment on the same
+-- line as the entry counts; comment-only lines (News downloader's own help text) are not names.
+function News.lineComments(text)
+    local out = {}
+    for line in tostring(text or ""):gmatch("[^\r\n]+") do
+        local url, rest = line:match('^%s*{%s*"([^"]+)"(.*)$')
+        if not url then url, rest = line:match("^%s*{%s*'([^']+)'(.*)$") end
+        if url then
+            -- the comment after the entry's closing brace; text inside strings never holds "}, --" here
+            local name = rest:match("}%s*,?%s*%-%-%s*(.-)%s*$")
+            if name and name ~= "" then out[url] = name end
+        end
+    end
+    return out
+end
+
+--- Fills each feed's `comment` (when the entry has none) from those line comments.
+function News.withComments(config, text)
+    local names = News.lineComments(text)
+    for _i, feed in ipairs(type(config) == "table" and config or {}) do
+        if type(feed) == "table" and type(feed[1]) == "string" and (type(feed.comment) ~= "string" or feed.comment == "")
+                and names[feed[1]] then
+            feed.comment = names[feed[1]]
+        end
+    end
+    return config
+end
+
+--- News downloader's feed list, names included. Returns ok, config (or the error).
+function News.loadConfig(path)
+    local ok, config = pcall(dofile, path)
+    if not ok or type(config) ~= "table" then return false, config end
+    local fh = io.open(path, "rb")
+    local text = fh and fh:read("*a")
+    if fh then fh:close() end
+    return true, News.withComments(config, text)
+end
+
 --- The feeds in News downloader's config, with the options its processFeedSource takes.
 function News.entries(config, never_download_images)
     local out = {}
@@ -142,6 +182,127 @@ function News.cacheEntry(headers, body, now)
     return { headers = h, content = body }
 end
 
+--- Wraps HTML written raw inside <description>, <content:encoded> and <summary> in CDATA, as RSS expects
+-- (escaped or CDATA). News downloader's XML parser fails on such a feed at the second repeated tag
+-- ("handler.lua:230: bad argument #1 to 'insert'"); Josh Lloyd's enriched feed puts <p> and <br/> there,
+-- which the X4's own parser reads, so the feed stays as it is and the Verta's copy is fixed here.
+-- Content already in CDATA, or with no "<" in it, is left alone. Returns the XML and how many it wrapped.
+local RAW_TAGS = { "description", "content:encoded", "summary" }
+function News.cdataRawHtml(xml)
+    if type(xml) ~= "string" then return xml, 0 end
+    local wrapped = 0
+    for _i, tag in ipairs(RAW_TAGS) do
+        local out, pos = {}, 1
+        local open, close = "<" .. tag, "</" .. tag .. ">"
+        while true do
+            local a = xml:find(open, pos, true)
+            if not a then break end
+            local after = xml:sub(a + #open, a + #open)
+            local gt = xml:find(">", a, true)
+            -- the tag itself (not <descriptionX>), not self-closing, and closed later
+            local c = gt and xml:find(close, gt, true)
+            if not (gt and c and (after == ">" or after:match("%s")) and xml:sub(gt - 1, gt - 1) ~= "/") then
+                out[#out + 1] = xml:sub(pos, (gt or a + #open - 1))
+                pos = (gt or a + #open - 1) + 1
+            else
+                local inner = xml:sub(gt + 1, c - 1)
+                out[#out + 1] = xml:sub(pos, gt)
+                if inner:find("<", 1, true) and not inner:match("^%s*<!%[CDATA%[") then
+                    out[#out + 1] = "<![CDATA[" .. inner:gsub("%]%]>", "]]]]><![CDATA[>") .. "]]>"
+                    wrapped = wrapped + 1
+                else
+                    out[#out + 1] = inner
+                end
+                out[#out + 1] = close
+                pos = c + #close
+            end
+        end
+        out[#out + 1] = xml:sub(pos)
+        xml = table.concat(out)
+    end
+    return xml, wrapped
+end
+
+local ENTITIES = { amp = "&", lt = "<", gt = ">", quot = '"', apos = "'", nbsp = " " }
+local function decodeEntities(t)
+    t = t:gsub("&#[xX](%x+);", function(h) local n = tonumber(h, 16) return n and n < 128 and string.char(n) or " " end)
+    t = t:gsub("&#(%d+);", function(d) local n = tonumber(d) return n and n < 128 and string.char(n) or " " end)
+    return (t:gsub("&(%a+);", function(e) return ENTITIES[e] end))
+end
+local function xmlEscape(t) return (t:gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;")) end
+
+--- A headline from a post's description: the text before its first paragraph or line break (else all of
+-- it), first sentence, at most `max` characters at a word boundary.
+function News.headlineFrom(desc, max)
+    max = max or 90
+    local inner = tostring(desc or ""):gsub("^%s*<!%[CDATA%[(.-)%]%]>%s*$", "%1")
+    local head = inner:match("^(.-)<[pP][%s>]") or inner:match("^(.-)<[bB][rR]")
+    local function plain(t)
+        t = decodeEntities(t:gsub("<[^>]*>", " "))
+        return (t:gsub("%s+", " "):gsub("^ ", ""):gsub(" $", ""))
+    end
+    local text = head and plain(head) or ""
+    if text == "" then text = plain(inner) end
+    if text == "" then return nil end
+    local sentence = text:match("^(.-[%.%?!])%s")
+    if sentence and #sentence >= 20 then text = sentence end
+    if #text > max then
+        local cut = text:sub(1, max):match("^(.*)%s") or text:sub(1, max)
+        -- don't end inside a UTF-8 character
+        cut = cut:gsub("[\192-\255][\128-\191]*$", "")
+        text = cut .. "\u{2026}"
+    end
+    return text
+end
+
+--- RSS items with no <title> (Bluesky's feeds) get one from their description: News downloader turns away
+-- a feed whose first item has none, and names each post's EPUB after it. Returns the XML and how many.
+function News.titleUntitled(xml)
+    if type(xml) ~= "string" then return xml, 0 end
+    local added, out, pos = 0, {}, 1
+    while true do
+        local a = xml:find("<item", pos, true)
+        if not a then break end
+        local nxt = xml:sub(a + 5, a + 5)
+        local gt = xml:find(">", a, true)
+        local c = gt and xml:find("</item>", gt, true)
+        if not (gt and c and (nxt == ">" or nxt:match("%s"))) then
+            out[#out + 1] = xml:sub(pos, a + 4)
+            pos = a + 5
+        else
+            local body = xml:sub(gt + 1, c - 1)
+            out[#out + 1] = xml:sub(pos, gt)
+            -- a <title> of the item itself, not one inside its CDATA description
+            local bare = body:gsub("<!%[CDATA%[.-%]%]>", "")
+            if not bare:find("<title[%s>]") then
+                local desc = body:match("<description[^>]*>(.-)</description>")
+                local title = desc and News.headlineFrom(desc)
+                if title then
+                    out[#out + 1] = "<title>" .. xmlEscape(title) .. "</title>"
+                    added = added + 1
+                end
+            end
+            out[#out + 1] = body .. "</item>"
+            pos = c + 7
+        end
+    end
+    out[#out + 1] = xml:sub(pos)
+    return table.concat(out), added
+end
+
+--- What CrossPlay does to a feed's XML before News downloader reads it. Returns the XML and a note for the
+-- log (nil when nothing changed).
+function News.fixFeed(xml)
+    local wrapped, titled
+    xml, wrapped = News.cdataRawHtml(xml)
+    xml, titled = News.titleUntitled(xml)
+    local note
+    if wrapped > 0 or titled > 0 then
+        note = string.format("wrapped raw HTML in %d descriptions, gave %d untitled posts a title", wrapped, titled)
+    end
+    return xml, note
+end
+
 --- One line for the log and the summary.
 function News.summary(scope, n, counts, seconds)
     local parts = {
@@ -209,7 +370,7 @@ function News.runBackground(cp, scope, on_done)
     if not nd then return false, "News downloader is off" end
     if type(nd.lazyInitialization) == "function" then nd:lazyInitialization() end
     if type(nd.processFeedSource) ~= "function" or not nd.feed_config_path then return false, "News downloader has changed" end
-    local ok, config = pcall(dofile, nd.feed_config_path)
+    local ok, config = News.loadConfig(nd.feed_config_path)
     if not ok or type(config) ~= "table" then return false, "feed list unreadable" end
     local never_images = nd.settings and nd.settings.isTrue and nd.settings:isTrue("never_download_images")
     local feeds = News.entries(config, never_images)
@@ -264,6 +425,11 @@ function News.runBackground(cp, scope, on_done)
             end
             done[f.url] = os.time()
             if body or how == "direct" then
+                if body then
+                    local note
+                    body, note = News.fixFeed(body)
+                    if note then Meter.log("CrossPlay NEWS " .. f.url .. ": " .. note) end
+                end
                 if body and cache then cache:insert(f.url, News.cacheEntry(headers, body, os.time())) end
                 local unsupported = {}
                 local pok, perr = pcall(nd.processFeedSource, nd, f.url, f.credentials, f.http_auth, f.limit, unsupported,
@@ -335,7 +501,7 @@ function News.runWrapped(cp, scope, auto, opts)
         nd:loadConfigAndProcessFeeds()
         return
     end
-    local ok, config = pcall(dofile, nd.feed_config_path)
+    local ok, config = News.loadConfig(nd.feed_config_path)
     if not ok or type(config) ~= "table" then
         if not auto then
             UIManager:show(InfoMessage:new{ text = T(_("The news feed list could not be read:\n%1"), tostring(config)) })
@@ -344,6 +510,7 @@ function News.runWrapped(cp, scope, auto, opts)
     end
     local never_images = nd.settings and nd.settings.isTrue and nd.settings:isTrue("never_download_images")
     local feeds = News.entries(config, never_images)
+    local all_count = #feeds
     if opts.only then
         local picked = {}
         for _i, f in ipairs(feeds) do if opts.only(f) then picked[#picked + 1] = f end end
@@ -357,7 +524,9 @@ function News.runWrapped(cp, scope, auto, opts)
             scope, #feeds, News.FRESH_S / 60))
         if not auto then
             UIManager:show(InfoMessage:new{
-                text = #feeds == 0 and _("There are no news feeds yet. Add some in Tools > News downloader > Edit news feeds.")
+                text = (#feeds == 0 and opts.only and all_count > 0)
+                    and T(_("None of your %1 news feeds belongs to %2."), all_count, opts.title or _("this app"))
+                    or #feeds == 0 and _("There are no news feeds yet. Add some in Tools > News downloader > Edit news feeds.")
                     or _("Every feed was read in the last 30 minutes.\n\nRefresh all news reads them again anyway."),
                 timeout = 4,
             })
@@ -428,7 +597,12 @@ function News.runWrapped(cp, scope, auto, opts)
         cp:save()
 
         if body or how == "direct" then
-            if body and cache then cache:insert(f.url, News.cacheEntry(headers, body, os.time())) end
+            if body then
+                    local note
+                    body, note = News.fixFeed(body)
+                    if note then Meter.log("CrossPlay NEWS " .. f.url .. ": " .. note) end
+                end
+                if body and cache then cache:insert(f.url, News.cacheEntry(headers, body, os.time())) end
             MeterUI.close(dialog)
             local unsupported = {}
             local message = T(_("News %1 of %2: %3"), pos, #order, f.label)

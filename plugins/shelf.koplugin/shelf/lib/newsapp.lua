@@ -52,7 +52,14 @@ local function feedConfig(ui)
     local nd = ui and ui.newsdownloader
     local path = nd and nd.feed_config_path
     if not path then return {} end
-    local ok, config = pcall(dofile, path)
+    -- With the feed names (and "HOOPS:"), which setup writes as Lua comments: CrossPlay reads them.
+    local has_cp, CPNews = pcall(require, "crossplay_news")
+    local ok, config
+    if has_cp and CPNews.loadConfig then
+        ok, config = CPNews.loadConfig(path)
+    else
+        ok, config = pcall(dofile, path)
+    end
     return ok and type(config) == "table" and config or {}
 end
 

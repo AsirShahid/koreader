@@ -92,7 +92,24 @@ end
 -- mapping saved last time, kept for feeds whose XML is no longer cached.
 function News.folderIndex(config, cached, safe, known)
     local index = {}
-    for folder, v in pairs(type(known) == "table" and known or {}) do index[folder] = v end
+    -- What the feed list says now wins over the saved mapping: a renamed feed, or one now marked "HOOPS:"
+    -- (0.3.6 saved every feed as RSS on the Verta), moves even before its XML is cached again.
+    local by_url = {}
+    for _i, feed in ipairs(type(config) == "table" and config or {}) do
+        if type(feed) == "table" and type(feed[1]) == "string" then by_url[feed[1]] = feed end
+    end
+    for folder, v in pairs(type(known) == "table" and known or {}) do
+        local feed = type(v) == "table" and v.url and by_url[v.url]
+        if feed then
+            index[folder] = {
+                label = News.shortLabel(feed.comment, nil) or v.label,
+                group = News.groupOf(feed.comment),
+                url = v.url,
+            }
+        else
+            index[folder] = v
+        end
+    end
     for _i, feed in ipairs(type(config) == "table" and config or {}) do
         if type(feed) == "table" and type(feed[1]) == "string" then
             local url = feed[1]
