@@ -48,8 +48,83 @@ function M.current(dir)
     return "filebrowser"
 end
 
+--- Kinda's "one layout for every book" (setting same_layout, on by default) drops a book's own font size,
+--- spacing, margins, boldness, zoom and font when the book opens, unless the book is marked
+--- kinda_custom_layout. Kinda sets that mark only for changes made while it is installed, so every book set up
+--- before Kinda arrived would lose its layout on the first open. Run once, before Kinda opens anything: mark
+--- each book in the history whose saved layout differs from the shared default, with Kinda's own comparison
+--- (kinda/layout.lua `changed`: the shared value is copt_<name> / cre_font in KOReader's settings; here the
+--- built-in default stands in where that is unset, as it is what the book would get).
+M.LAYOUT_KEYS = { "font_size", "line_spacing", "h_page_margins", "t_page_margin", "b_page_margin",
+    "sync_t_b_page_margins", "font_base_weight", "render_dpi" }
+
+local function flat(v)
+    if type(v) == "table" then return table.concat(v, ",") end
+    return v
+end
+
+local function builtinDefaults()
+    local d = {}
+    local ok, options = pcall(require, "ui/data/creoptions")
+    if not ok or type(options) ~= "table" then return d end
+    for _i, tab in ipairs(options) do
+        for _j, opt in ipairs(tab.options or {}) do
+            if opt.name and d[opt.name] == nil and opt.default_value ~= nil then d[opt.name] = opt.default_value end
+        end
+    end
+    return d
+end
+
+--- @treturn int,int books marked, books with a sidecar looked at
+function M.keepOwnLayouts()
+    local ReadHistory = require("readhistory")
+    local DocSettings = require("docsettings")
+    local builtin = builtinDefaults()
+    local want = {}
+    for _i, name in ipairs(M.LAYOUT_KEYS) do
+        local v = G_reader_settings:readSetting("copt_" .. name)
+        if v == nil then v = builtin[name] end
+        want[name] = v ~= nil and tostring(flat(v)) or nil
+    end
+    local want_font = G_reader_settings:readSetting("cre_font") or "Noto Serif"
+    local marked, seen, names = 0, 0, {}
+    for _i, item in ipairs(ReadHistory.hist or {}) do
+        local file = item.file
+        if file and lfs.attributes(file, "mode") == "file" and DocSettings:hasSidecarFile(file) then
+            seen = seen + 1
+            local ds = DocSettings:open(file)
+            if not ds:readSetting("kinda_custom_layout") then
+                local own = false
+                for _j, name in ipairs(M.LAYOUT_KEYS) do
+                    local v = ds:readSetting("copt_" .. name)
+                    if v ~= nil and want[name] ~= nil and tostring(flat(v)) ~= want[name] then own = true break end
+                end
+                local face = ds:readSetting("font_face")
+                if face ~= nil and face ~= want_font then own = true end
+                if own then
+                    ds:saveSetting("kinda_custom_layout", true)
+                    ds:flush()
+                    marked = marked + 1
+                    names[#names + 1] = (file:match("([^/]+)$") or file)
+                end
+            end
+        end
+    end
+    logger.info(string.format("CrossPlay HOME kept the own layout of %d of %d opened books%s", marked, seen,
+        #names > 0 and (": " .. table.concat(names, ", "):sub(1, 300)) or ""))
+    return marked, seen
+end
+
 --- Apply the one-time defaults. Returns true when something changed.
 function M.applyDefaults(dir, force)
+    -- Before the rev check: devices that got 0.3.8 (rev 1) without this still need it once.
+    if plugin(dir, "kinda") and not G_reader_settings:readSetting("crossplay_layout_kept")
+            and not disabled().kinda and kindaConf().same_layout ~= false then
+        local ok, err = pcall(M.keepOwnLayouts)
+        if not ok then logger.warn("CrossPlay HOME keep layouts failed: " .. tostring(err)) end
+        G_reader_settings:saveSetting("crossplay_layout_kept", true)
+        G_reader_settings:flush()
+    end
     if not force and (tonumber(G_reader_settings:readSetting("crossplay_home_rev")) or 0) >= M.REV then return false end
     local changed = {}
     if plugin(dir, "kinda") then
