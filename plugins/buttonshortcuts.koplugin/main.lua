@@ -99,6 +99,7 @@ local function getConf()
     if type(conf.actions) ~= "table" then conf.actions = {} end
     if type(conf.hold_time) ~= "number" then conf.hold_time = DEFAULT_HOLD_TIME end
     if conf.undo_first_turn == nil then conf.undo_first_turn = true end
+    if conf.wake_rotation_sync == nil then conf.wake_rotation_sync = true end
     if conf.power_sleeps == nil then
         -- On the Verta (PB635) the power button reaches KOReader as the Menu key: a short press opened
         -- KOReader's menu instead of sleeping. Default the fix on there; other readers keep Menu as Menu.
@@ -246,6 +247,7 @@ function Core.powerSleep(handler)
             return true
         end
         Core.sleep_guard_until = now + AFTER_SLEEP_MS
+        Core.last_sleep_ms = now
         logger.info("ButtonShortcuts POWER press " .. held .. " ms: sleep")
         UIManager:nextTick(function()
             local Device = require("device")
@@ -258,6 +260,8 @@ function Core.powerSleep(handler)
 end
 
 function Core.onResumed()
+    Core.last_wake_ms = monoMs()
+    Core.wake_keys, Core.wake_key_count = {}, 0
     Core.menu_down_at = nil
     Core.menu_guarded = false
     Core.sleep_guard_until = math.max(Core.sleep_guard_until or 0, monoMs() + AFTER_RESUME_MS)
@@ -273,7 +277,10 @@ function Core.onKey(handler, event)
         return false
     end
     local name = key.key
-    if handler == "onKeyPress" then pcall(Core.notePageKey, name) end
+    if handler == "onKeyPress" then
+        pcall(Core.notePageKey, name)
+        pcall(Core.noteWakeKey, name)
+    end
     if name == "Menu" and getConf().power_sleeps then
         return Core.powerSleep(handler)
     end
@@ -407,6 +414,89 @@ function Core.notePageKey(name)
     logger.info(string.format("ButtonShortcuts ROTATION first page press at rotation %s (%s): %s", tostring(rota), where, name))
 end
 
+----------------------------------------------------------------------------------------------------
+-- Auto-rotate after sleep on the Verta
+----------------------------------------------------------------------------------------------------
+-- InkView reports a turn only when the G-sensor differs from the orientation it has stored, and PocketBook's
+-- own sleep screen resets that stored orientation. After a wake, KOReader's screen and InkView can disagree:
+-- turning the reader then does nothing (auto-rotate looks off) or the screen flips on its own, until KOReader
+-- restarts (koreader#11033, PocketBook Era). KOReader re-syncs at wake on the Era models only
+-- (needs_orientation_sync_after_resume, pocketbook/powerd.lua). The same sync runs here for the Verta, guarded:
+-- GetGSensorOrientation is declared in KOReader's InkView header but not confirmed in the Verta's firmware, so
+-- a failure only writes a log line.
+local ROTA_NAME = { [0] = "portrait", [1] = "landscape, turned clockwise", [2] = "upside down",
+    [3] = "landscape, turned counter-clockwise" }
+Core.ROTA_NAME = ROTA_NAME
+
+local function sinceSleepWake()
+    local now, parts = monoMs(), {}
+    if Core.last_sleep_ms then parts[#parts + 1] = string.format("%.1f s after a sleep press", (now - Core.last_sleep_ms) / 1000) end
+    if Core.last_wake_ms then parts[#parts + 1] = string.format("%.1f s after a wake", (now - Core.last_wake_ms) / 1000) end
+    return #parts > 0 and (" (" .. table.concat(parts, ", ") .. ")") or ""
+end
+
+--- Sets KOReader's rotation from the G-sensor's reading, as a turn of the reader would. Returns what it did.
+function Core.syncOrientation(Device, inkview, why)
+    if not (Device and Device.model == "PB635") then return "not a Verta" end
+    if Device.needs_orientation_sync_after_resume then return "KOReader does it" end
+    if not (Device.hasGSensor and Device:hasGSensor()) then return "no G-sensor" end
+    if G_reader_settings:isTrue("input_ignore_gsensor") then return "auto-rotate is off" end
+    if not getConf().wake_rotation_sync then return "switched off" end
+    -- KOReader holds input for a moment after a wake or a rotation, and the G-sensor handler is a no-op while
+    -- it does. Syncing then would update InkView but not the screen (the very mismatch this fixes): wait.
+    if Device.input._gyro_ev_handler then return "input held" end
+    local ok, o = pcall(function() return tonumber(inkview.GetGSensorOrientation()) end)
+    if not ok or not o or o < 0 or o > 3 then
+        logger.info("ButtonShortcuts ROTATION " .. tostring(why) .. ": no G-sensor reading (" .. tostring(o) .. ")")
+        return "no reading"
+    end
+    pcall(inkview.iv_update_orientation, o)
+    local before = Device.screen:getRotationMode()
+    local gyro = Device.input.input.translateInkViewOrientation(o)
+    local ev = Device.input:handleGyroEv({ value = gyro })
+    if ev then UIManager:sendEvent(ev) end
+    local after = Device.screen:getRotationMode()
+    logger.info(string.format("ButtonShortcuts ROTATION %s: G-sensor %d, screen %s -> %s", tostring(why), o,
+        tostring(before), after == before and "unchanged" or (tostring(after) .. " (" .. (ROTA_NAME[after] or "?") .. ")")))
+    return after == before and "unchanged" or "rotated"
+end
+
+--- Every rotation the G-sensor causes goes to the log, with how long after a sleep press or a wake it came.
+function Core.watchSensor(Device)
+    if Core.sensor_watched or not (Device and Device.model == "PB635") then return false end
+    local input = Device.input
+    if not (input and input.handleMiscGyroEv) then return false end
+    local orig = input.handleMiscGyroEv
+    local function watched(this, ev)
+        local before = Device.screen:getRotationMode()
+        local res = orig(this, ev)
+        local target = res and res.args and res.args[1]
+        if target == nil and Device.screen:getRotationMode() ~= before then target = Device.screen:getRotationMode() end
+        if target ~= nil and target ~= before then
+            logger.info(string.format("ButtonShortcuts ROTATION sensor: %s -> %s (%s)%s", tostring(before), tostring(target),
+                ROTA_NAME[target] or "?", sinceSleepWake()))
+        end
+        return res
+    end
+    local active = input.handleGyroEv == orig
+    input.handleMiscGyroEv = watched
+    if active then input.handleGyroEv = watched end
+    Core.sensor_watched = true
+    return true
+end
+
+-- The first press of each key name after KOReader starts or wakes goes to the log (up to 8 names), so a
+-- button that stops turning pages shows what it sends instead.
+Core.wake_keys, Core.wake_key_count = {}, 0
+function Core.noteWakeKey(name)
+    if Core.wake_keys[name] or Core.wake_key_count >= 8 then return end
+    Core.wake_keys[name] = true
+    Core.wake_key_count = Core.wake_key_count + 1
+    local ok, rota = pcall(function() return require("device").screen:getRotationMode() end)
+    logger.info(string.format("ButtonShortcuts KEY first %s press since start or wake, rotation %s%s", tostring(name),
+        ok and tostring(rota) or "?", sinceSleepWake()))
+end
+
 function Core.install()
     if Core.installed then return end
     Core.installed = true
@@ -456,11 +546,32 @@ function ButtonShortcuts:init()
     Core.install()
     self.conf = getConf()
     pcall(Core.fixPageRotation, require("device"))
+    pcall(Core.watchSensor, require("device"))
     self.ui.menu:registerToMainMenu(self)
 end
 
 function ButtonShortcuts:onResume()
     Core.onResumed()
+    -- One sync per wake (each open view gets the Resume event).
+    if not Core.sync_scheduled then
+        Core.sync_scheduled = true
+        local tries = 0
+        local function attempt()
+            tries = tries + 1
+            local okd, Device = pcall(require, "device")
+            local oki, inkview = pcall(require, "ffi/inkview")
+            if not (okd and oki) then Core.sync_scheduled = false return end
+            local ok, res = pcall(Core.syncOrientation, Device, inkview, "wake")
+            if not ok then logger.warn("ButtonShortcuts ROTATION wake sync failed:", res) end
+            if ok and res == "input held" and tries < 10 then
+                UIManager:scheduleIn(0.5, attempt)
+            else
+                if ok and res == "input held" then logger.info("ButtonShortcuts ROTATION wake: input still held after 5 s, not synced") end
+                Core.sync_scheduled = false
+            end
+        end
+        UIManager:scheduleIn(0.5, attempt)
+    end
 end
 
 function ButtonShortcuts:onFlushSettings()
@@ -539,6 +650,18 @@ function ButtonShortcuts:genMenu()
             self.updated = true
         end,
     })
+    local okd, Device = pcall(require, "device")
+    if okd and Device.model == "PB635" then
+        table.insert(items, {
+            text = _("Fix rotation after wake"),
+            help_text = _("PocketBook's sleep screen resets the firmware's idea of which way up the reader is, so after a wake turning the reader may not rotate the screen, or the screen may flip by itself. With this on, each wake reads the G-sensor and sets the screen to match, as KOReader does on the PocketBook Era. Has no effect when auto-rotate (the accelerometer) is off."),
+            checked_func = function() return self.conf.wake_rotation_sync end,
+            callback = function()
+                self.conf.wake_rotation_sync = not self.conf.wake_rotation_sync
+                self.updated = true
+            end,
+        })
+    end
     table.insert(items, {
         text = _("Key tester"),
         help_text = _("Shows which key names your buttons send, and how long they were held."),
