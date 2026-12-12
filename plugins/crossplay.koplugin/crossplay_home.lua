@@ -38,10 +38,14 @@ local function kindaConf()
     return k
 end
 
---- "kinda", "bookshelf" or "filebrowser": what KOReader will show at the next start.
+--- "kinda", "bookshelf_kinda", "bookshelf" or "filebrowser": what KOReader will show at the next start.
+--- "bookshelf_kinda" is Bookshelf as the home screen with Kinda still loaded for its reading menus (the
+--- toolbar, Aa sheet, Settings list, control centre, Before you go): Kinda's own Home, bottom bar and Library
+--- header are switched off, so only Bookshelf draws a home screen.
 function M.current(dir)
     local d = disabled()
     if G_reader_settings:readSetting("start_with") == "bookshelf" and not d.bookshelf and plugin(dir, "bookshelf") then
+        if plugin(dir, "kinda") and not d.kinda and kindaConf().home == false then return "bookshelf_kinda" end
         return "bookshelf"
     end
     if plugin(dir, "kinda") and not d.kinda and kindaConf().home ~= false then return "kinda" end
@@ -221,10 +225,28 @@ function M.applyDefaults(dir, force)
     return #changed > 0
 end
 
+--- The three Kinda settings the "bookshelf_kinda" choice turns off (they draw a second home screen). Their values
+--- before are kept in crossplay_kinda_saved, and put back by any other choice.
+local HYBRID_OFF = { "home", "navbar", "library_header" }
+
+local function restoreKinda()
+    local saved = G_reader_settings:readSetting("crossplay_kinda_saved")
+    if type(saved) ~= "table" then return end
+    local k = kindaConf()
+    for _i, key in ipairs(HYBRID_OFF) do
+        local v = saved[key]
+        if v == "unset" then v = nil end -- Kinda's own default (on)
+        k[key] = v
+    end
+    G_reader_settings:saveSetting("kinda", k)
+    G_reader_settings:delSetting("crossplay_kinda_saved")
+end
+
 --- Make `choice` the home screen at the next start.
 function M.set(choice, dir)
     local d = disabled()
     local start = G_reader_settings:readSetting("start_with")
+    if choice ~= "bookshelf_kinda" then restoreKinda() end
     if choice == "kinda" then
         d.kinda = nil
         d.bookshelf = true
@@ -232,6 +254,22 @@ function M.set(choice, dir)
         k.home = true
         G_reader_settings:saveSetting("kinda", k)
         if start == "bookshelf" then G_reader_settings:saveSetting("start_with", "filemanager") end
+    elseif choice == "bookshelf_kinda" then
+        d.bookshelf = nil
+        d.kinda = nil
+        d.coverbrowser = nil
+        local k = kindaConf()
+        local saved = G_reader_settings:readSetting("crossplay_kinda_saved")
+        if type(saved) ~= "table" then
+            saved = {}
+            for _i, key in ipairs(HYBRID_OFF) do
+                if k[key] == nil then saved[key] = "unset" else saved[key] = k[key] end
+            end
+            G_reader_settings:saveSetting("crossplay_kinda_saved", saved)
+        end
+        for _i, key in ipairs(HYBRID_OFF) do k[key] = false end
+        G_reader_settings:saveSetting("kinda", k)
+        G_reader_settings:saveSetting("start_with", "bookshelf")
     elseif choice == "bookshelf" then
         d.bookshelf = nil
         d.kinda = true

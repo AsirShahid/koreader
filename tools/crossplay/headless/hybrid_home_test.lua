@@ -1,0 +1,225 @@
+-- "Bookshelf + Kinda's reading menus" on the Verta's KOReader, headless.
+-- Bookshelf is the home screen; Kinda stays loaded for the menus inside a book (toolbar, Aa, Settings list,
+-- control centre) with its own Home, bottom bar and Library header off.
+-- Driven by tools/crossplay/hybrid/run_e2e.sh, which starts KOReader three times on one KO_HOME:
+--   HYBRID_PHASE=a  Kinda Home on top; the user already turned Kinda's bottom bar off; choose the hybrid
+--   HYBRID_PHASE=b  restart: Bookshelf on top with Kinda loaded; book opened from the shelf, toolbar, Settings list,
+--                   buttons; then choose Kinda again
+--   HYBRID_PHASE=c  restart: Kinda Home on top, Bookshelf not loaded, the user's own bottom-bar choice kept
+-- Prints CHECK lines and "HYBRID <phase> PASS" / "HYBRID <phase> FAIL n".
+local UIManager = require("ui/uimanager")
+local Event = require("ui/event")
+local Geom = require("ui/geometry")
+local Key = require("device/key")
+local InfoMessage = require("ui/widget/infomessage")
+local ReaderUI = require("apps/reader/readerui")
+local FM = require("apps/filemanager/filemanager")
+local shots = os.getenv("KO_SHOTS")
+local phase = os.getenv("HYBRID_PHASE") or "a"
+local book = os.getenv("HYBRID_BOOK")
+
+local failed = 0
+local function check(name, ok, extra)
+    io.stderr:write(string.format("CHECK %-70s %s %s\n", name, ok and "PASS" or "FAIL", extra or ""))
+    if not ok then failed = failed + 1 end
+end
+local function clearNotices()
+    for i = #UIManager._window_stack, 1, -1 do
+        local e = UIManager._window_stack[i]
+        if e and getmetatable(e.widget) == InfoMessage then UIManager:close(e.widget) end
+    end
+end
+local function top()
+    local st = UIManager._window_stack
+    for i = #st, 1, -1 do
+        local w = st[i].widget
+        if getmetatable(w) ~= InfoMessage and not w.toast then return w end
+    end
+end
+local function topName()
+    local w = top()
+    if not w then return "none" end
+    if w == ReaderUI.instance then return "reader" end
+    if w == FM.instance then return "library" end
+    return tostring(w.name or w.item_id or "?")
+end
+local function stack()
+    local t = {}
+    for _, e in ipairs(UIManager._window_stack) do
+        local w = e.widget
+        t[#t + 1] = (w == ReaderUI.instance and "reader") or (w == FM.instance and "library") or tostring(w.name or w.item_id or "?")
+    end
+    return table.concat(t, " > ")
+end
+local function send(kind, name)
+    UIManager:sendEvent(Event:new(kind, Key:new(name, {})))
+end
+local function tapKey(name) clearNotices(); send("KeyPress", name); send("KeyRelease", name) end
+local function tapAt(x, y)
+    UIManager:sendEvent(Event:new("Gesture", { ges = "tap", pos = Geom:new{ x = x, y = y, w = 0, h = 0 }, time = require("ui/time").realtime() }))
+end
+local function shot(name)
+    clearNotices()
+    UIManager:setDirty("all", "full")
+    UIManager:forceRePaint()
+    require("device").screen:shot(shots .. "/" .. name .. ".png")
+end
+
+local steps = {}
+local function step(delay, fn) steps[#steps + 1] = { delay, fn } end
+local function finish()
+    io.stderr:write(failed == 0 and ("HYBRID " .. phase .. " PASS\n") or ("HYBRID " .. phase .. " FAIL " .. failed .. "\n"))
+    G_reader_settings:flush()
+    UIManager:quit()
+end
+local function run(i)
+    local s = steps[i]
+    if not s then return finish() end
+    UIManager:scheduleIn(s[1], function()
+        local ok, err = pcall(s[2])
+        if not ok then check("step " .. i .. " ran without error", false, tostring(err)) end
+        run(i + 1)
+    end)
+end
+
+local function pluginsDir() return FM.instance.crossplay:pluginsDir() end
+local function loaded(name) return FM.instance and FM.instance[name] ~= nil end
+local function kinda() return G_reader_settings:readSetting("kinda") or {} end
+local function disabled() return G_reader_settings:readSetting("plugins_disabled") or {} end
+local function radios()
+    -- The Home screen menu as the user sees it: which radio row is ticked.
+    local menu = FM.instance.crossplay:homeScreenMenu()
+    local ticked, rows = nil, {}
+    for _, it in ipairs(menu.sub_item_table) do
+        rows[#rows + 1] = it.text
+        if it.checked_func() then ticked = it.text end
+    end
+    return ticked, table.concat(rows, " | "), menu.text_func()
+end
+
+if phase == "a" then
+    G_reader_settings:saveSetting("home_dir", (book:match("^(.*)/[^/]+$")))
+    step(1, function()
+        clearNotices()
+        check("Kinda Home on top at start", topName() == "kinda_home", stack())
+        local Home = require("crossplay_home")
+        check("menu reads Kinda", Home.current(pluginsDir()) == "kinda")
+        -- The user had turned Kinda's bottom bar off by hand: that must survive a round trip.
+        local k = kinda()
+        k.navbar = false
+        G_reader_settings:saveSetting("kinda", k)
+        Home.set("bookshelf_kinda", pluginsDir())
+        k = kinda()
+        local d = disabled()
+        check("hybrid: Kinda Home, bottom bar and Library header off", k.home == false and k.navbar == false and k.library_header == false)
+        check("hybrid: Kinda and Bookshelf both enabled", not d.kinda and not d.bookshelf, "kinda=" .. tostring(d.kinda) .. " bookshelf=" .. tostring(d.bookshelf))
+        check("hybrid: start_with = bookshelf", G_reader_settings:readSetting("start_with") == "bookshelf")
+        check("hybrid: menu reads the hybrid", Home.current(pluginsDir()) == "bookshelf_kinda")
+        local saved = G_reader_settings:readSetting("crossplay_kinda_saved")
+        check("hybrid: earlier values kept (home unset, bar off, header unset)",
+            type(saved) == "table" and saved.home == "unset" and saved.navbar == false and saved.library_header == "unset")
+        -- choosing it again keeps the first record, not the hybrid's own "false"
+        Home.set("bookshelf_kinda", pluginsDir())
+        saved = G_reader_settings:readSetting("crossplay_kinda_saved")
+        check("hybrid chosen twice: saved values not overwritten", saved and saved.home == "unset" and saved.navbar == false)
+        G_reader_settings:flush()
+    end)
+elseif phase == "b" then
+    step(6, function()
+        clearNotices()
+        local Home = require("crossplay_home")
+        check("restart: Bookshelf on top", topName() == "bookshelf", stack())
+        check("restart: Kinda and Bookshelf both loaded", loaded("kinda") and loaded("bookshelf"))
+        check("restart: no Kinda Home anywhere in the stack", not stack():find("kinda_home", 1, true), stack())
+        local ticked, rows, title = radios()
+        check("Home screen menu: hybrid row ticked", ticked == "Bookshelf + Kinda's reading menus", tostring(ticked))
+        check("Home screen menu: four rows", rows == "Kindle-style (Kinda) | Bookshelf + Kinda's reading menus | Bookshelf | KOReader's file browser", rows)
+        check("Tools row title names the hybrid", title == "Home screen: Bookshelf + Kinda's reading menus", title)
+        shot("hybrid-bookshelf")
+        local bw = top()
+        check("book opened from the shelf itself", bw and bw._launchReader ~= nil)
+        bw:_launchReader(book)
+    end)
+    local p0
+    step(5, function()
+        clearNotices()
+        check("book open on top of the shelf", topName() == "reader", stack())
+        p0 = ReaderUI.instance.document:getCurrentPage()
+        tapAt(536, 724)
+    end)
+    local Toolbar
+    step(1.5, function()
+        Toolbar = require("kinda/toolbar")
+        check("centre tap opens Kinda's reading toolbar", Toolbar.is_shown(), stack())
+        shot("hybrid-toolbar")
+        tapKey("Home")
+    end)
+    step(1, function()
+        check("Home closes the toolbar one step, book stays open", not Toolbar.is_shown() and topName() == "reader", stack())
+        tapAt(536, 724)
+    end)
+    step(1.5, function()
+        check("toolbar opens again", Toolbar.is_shown(), stack())
+        tapAt(976, 66) -- the toolbar's menu button
+    end)
+    step(1.5, function()
+        local SP = require("kinda/settings_page")
+        check("toolbar menu button opens Kinda's Settings list", SP.is_shown(), stack())
+        shot("hybrid-settings")
+        SP.close_all()
+    end)
+    step(1.5, function()
+        check("Settings list closed, book on top", topName() == "reader", stack())
+        tapAt(536, 724)
+    end)
+    step(1.5, function()
+        check("toolbar opens once more", Toolbar.is_shown(), stack())
+        tapAt(134, 66) -- the toolbar's "< Home"
+    end)
+    step(3, function()
+        check("toolbar Home closes the book and shows Bookshelf", topName() == "bookshelf" and ReaderUI.instance == nil, stack())
+        check("Kinda Home was not built", not stack():find("kinda_home", 1, true), stack())
+        shot("hybrid-after-home")
+        tapKey("Home")
+    end)
+    step(1.5, function()
+        check("Home on the shelf: still Bookshelf, top shelf", topName() == "bookshelf", stack())
+        local Home = require("crossplay_home")
+        Home.set("kinda", pluginsDir())
+        local k, d = kinda(), disabled()
+        check("switch to Kinda: Home on, user's bar choice kept, header back to default",
+            k.home == true and k.navbar == false and k.library_header == nil, "home=" .. tostring(k.home) .. " navbar=" .. tostring(k.navbar) .. " header=" .. tostring(k.library_header))
+        check("switch to Kinda: Bookshelf off, Kinda on, start_with not bookshelf",
+            d.bookshelf == true and not d.kinda and G_reader_settings:readSetting("start_with") ~= "bookshelf")
+        check("switch to Kinda: saved record removed", G_reader_settings:readSetting("crossplay_kinda_saved") == nil)
+        check("menu reads Kinda", Home.current(pluginsDir()) == "kinda")
+        -- the other routes out of the hybrid restore Kinda's settings too
+        Home.set("bookshelf_kinda", pluginsDir())
+        Home.set("bookshelf", pluginsDir())
+        k, d = kinda(), disabled()
+        -- (Kinda's Home was switched on by the step above, so that is the value to come back)
+        check("hybrid -> plain Bookshelf: Kinda off, values restored, menu reads Bookshelf",
+            d.kinda == true and not d.bookshelf and k.home == true and k.navbar == false and k.library_header == nil
+            and Home.current(pluginsDir()) == "bookshelf",
+            "kinda=" .. tostring(d.kinda) .. " bookshelf=" .. tostring(d.bookshelf) .. " home=" .. tostring(k.home) .. " navbar=" .. tostring(k.navbar) .. " header=" .. tostring(k.library_header) .. " current=" .. Home.current(pluginsDir()))
+        Home.set("bookshelf_kinda", pluginsDir())
+        Home.set("filebrowser", pluginsDir())
+        k, d = kinda(), disabled()
+        check("hybrid -> file browser: both off, values restored, menu reads file browser",
+            d.kinda == true and d.bookshelf == true and k.home == true and k.navbar == false and k.library_header == nil
+            and Home.current(pluginsDir()) == "filebrowser" and G_reader_settings:readSetting("crossplay_kinda_saved") == nil,
+            "kinda=" .. tostring(d.kinda) .. " bookshelf=" .. tostring(d.bookshelf) .. " home=" .. tostring(k.home) .. " current=" .. Home.current(pluginsDir()))
+        Home.set("kinda", pluginsDir())
+        check("back to Kinda for the next start", Home.current(pluginsDir()) == "kinda")
+    end)
+else
+    step(2, function()
+        clearNotices()
+        check("Kinda Home on top again", topName() == "kinda_home", stack())
+        check("Bookshelf not loaded", not loaded("bookshelf"))
+        local k = kinda()
+        check("Kinda settings: Home on, user's bottom-bar choice kept", k.home == true and k.navbar == false)
+        shot("hybrid-kinda-again")
+    end)
+end
+run(1)
