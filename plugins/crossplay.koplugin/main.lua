@@ -34,6 +34,7 @@ local T = require("ffi/util").template
 local BookSync = require("crossplay_booksync")
 local Battery = require("crossplay_battery")
 local Bg = require("crossplay_bg")
+local X4Stats = require("crossplay_x4stats")
 local DevLog = require("crossplay_devlog")
 local Light = require("crossplay_light")
 local Meter = require("crossplay_meter")
@@ -337,6 +338,11 @@ function CrossPlay:onNetworkConnected()
         and not (self.settings.last_check and now - self.settings.last_check < every)
     local news_due = self.settings.on_wifi_news and self.ui.newsdownloader
         and not (CrossPlay.last_news_auto and now - CrossPlay.last_news_auto < 10 * 60)
+    -- Reading time from the X4 Pro into KOReader's statistics: in the background, at most every 30 minutes.
+    if self.settings.x4_stats ~= false and not (CrossPlay.last_x4_auto and now - CrossPlay.last_x4_auto < 30 * 60) then
+        CrossPlay.last_x4_auto = now
+        UIManager:scheduleIn(5, function() self:importX4Stats(true) end)
+    end
     if not books_due and not news_due then return end
     if books_due then CrossPlay.last_auto = now end
     if news_due then CrossPlay.last_news_auto = now end
@@ -437,6 +443,43 @@ function CrossPlay:downloadBooksBackground(creds, missing, have, after)
         if after then after() end
     end, { max_s = 3600 })
     if not started and after then after() end
+end
+
+--- Reading time from the X4 Pro (crossplay_x4stats.lua), in the background. By hand, the result is shown.
+function CrossPlay:importX4Stats(auto)
+    local creds, why = self:getCredentials()
+    if not creds then
+        if not auto then UIManager:show(InfoMessage:new{ text = why }) end
+        return
+    end
+    if not auto and not NetworkMgr:isOnline() then
+        UIManager:show(InfoMessage:new{ text = _("Connect to Wi-Fi first: the X4's reading time comes from your sync server.") })
+        return
+    end
+    if Bg.running("x4stats") then
+        if not auto then UIManager:show(InfoMessage:new{ text = _("Already bringing in the X4's reading time."), timeout = 3 }) end
+        return
+    end
+    local stats_settings = G_reader_settings:readSetting("statistics") or {}
+    local opts = {
+        db = DataStorage:getSettingsDir() .. "/statistics.sqlite3",
+        cache = DataStorage:getDataDir() .. "/cache",
+        max_sec = tonumber(stats_settings.max_sec) or X4Stats.MAX_SEC,
+    }
+    local started = Bg.start("x4stats", function() return X4Stats.run(creds, opts) end, function(res, err)
+        res = res or { ok = false, err = err }
+        local line = X4Stats.summary(res)
+        Meter.log("CrossPlay STATS X4 " .. line)
+        self.settings.x4_stats_last = os.time()
+        self.settings.x4_stats_result = line
+        self:save()
+        if not auto then
+            UIManager:show(InfoMessage:new{ text = T(_("Reading time from the X4:\n%1"), (line:gsub("; ", "\n"))) })
+        end
+    end, { max_s = 300 })
+    if started and not auto then
+        UIManager:show(InfoMessage:new{ text = _("Bringing in the X4's reading time in the background…"), timeout = 2 })
+    end
 end
 
 --- The device log, in the background: no cancel box, so it can go up with a book open too.
@@ -789,6 +832,16 @@ function CrossPlay:addToMainMenu(menu_items)
                 end,
                 keep_menu_open = true,
                 separator = true,
+            },
+            {
+                text_func = function()
+                    local last = self.settings.x4_stats_last
+                    return last and T(_("Bring in reading time from the X4 (last %1)"), os.date("%b %d %H:%M", last))
+                        or _("Bring in reading time from the X4")
+                end,
+                help_text = _("Adds the reading sessions your X4 Pro sent to the sync server to KOReader's statistics, so Statistics and Reading Stats count both readers. Time is exact; pages are estimated from the positions the X4 synced. A book gets its X4 time once it has been opened on this reader. Runs on its own when Wi-Fi connects, at most every 30 minutes."),
+                callback = function() self:importX4Stats(false) end,
+                keep_menu_open = true,
             },
             {
                 text = _("Test front light (writes to the log)"),
