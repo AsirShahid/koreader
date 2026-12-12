@@ -47,6 +47,7 @@ local Updater = require("crossplay_updater")
 local VERSION = require("crossplay_version")
 local Home = require("crossplay_home")
 local Books = require("crossplay_books")
+local KindaFix = require("crossplay_kinda")
 
 -- Home-screen defaults (crossplay_home.lua) at load time, before any plugin's init runs: Kinda reads its
 -- update-check setting in its own init.
@@ -101,6 +102,8 @@ function CrossPlay:init()
     self.ui.menu:registerToMainMenu(self)
     -- Kinda's Before you go: the X goes home once the book is marked finished (crossplay_books.lua).
     pcall(Books.installBeforeYouGo)
+    -- Kinda's control centre: opening it with a swipe down no longer sets the brightness slider (crossplay_kinda.lua).
+    pcall(KindaFix.installControlCentre)
     -- PocketBook: log what the firmware reports for each front-light change (see crossplay_light.lua).
     pcall(Light.install, require("device"))
     -- One line per start, as the X4's BOOT line: which build this log came from, and the memory it had.
