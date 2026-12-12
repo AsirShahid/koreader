@@ -358,7 +358,9 @@ function CrossPlay:onCrossPlayNewsRefreshAll()
 end
 
 --- scope "due": feeds not read in the last 30 minutes; "all": every feed. Both longest-unread first.
-function CrossPlay:refreshNews(scope, auto)
+-- opts (from HOOPS or RSS): only(entry) picks the feeds, title names the meter, on_done() replaces the
+-- closing question.
+function CrossPlay:refreshNews(scope, auto, opts)
     if CrossPlay.news_running or CrossPlay.syncing then
         if not auto then UIManager:show(InfoMessage:new{ text = _("A refresh or sync is already running."), timeout = 2 }) end
         return
@@ -366,7 +368,7 @@ function CrossPlay:refreshNews(scope, auto)
     local run = function()
         Trapper:wrap(function()
             CrossPlay.news_running = true
-            local ok, e = pcall(News.runWrapped, self, scope, auto)
+            local ok, e = pcall(News.runWrapped, self, scope, auto, opts)
             CrossPlay.news_running = false
             if not ok then
                 logger.err("CrossPlay NEWS: refresh failed:", e)

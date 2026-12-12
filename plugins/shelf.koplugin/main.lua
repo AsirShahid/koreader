@@ -33,7 +33,7 @@ local ORDER = {
               "seasalt", "murdle", "checkers", "connectfour", "yahtzee", "knucklebones", "minesweeper", "sudoku",
               "picross", "toybattle", "forehead", "trivia", "wavelength", "go", "hex", "underhand", "wordle" },
     apps = { "study", "hackernews", "xkcd", "instapaper", "wallpapers", "wikipedia", "calculator", "notes",
-             "news", "weather", "readingstats" },
+             "hoops", "rss", "weather", "readingstats" },
 }
 
 local Shelf = WidgetContainer:extend{
@@ -44,11 +44,36 @@ local Shelf = WidgetContainer:extend{
 function Shelf:init()
     self:onDispatcherRegisterActions()
     self.ui.menu:registerToMainMenu(self)
+    -- A post opened from HOOPS or RSS was just closed: back to the list it came from.
+    local NewsApp = package.loaded["shelf/lib/newsapp"]
+    local ret = NewsApp and NewsApp.pending_return
+    if ret and not self.ui.document then
+        NewsApp.pending_return = nil
+        if G_reader_settings:readSetting("lastfile") == ret.path then
+            logger.info("Shelf: back to " .. tostring(ret.group) .. " after reading a post")
+            UIManager:scheduleIn(0.3, function() NewsApp.open(self, ret.group, ret.folder, ret.page) end)
+        end
+    end
 end
 
 function Shelf:onDispatcherRegisterActions()
     Dispatcher:registerAction("shelf_games", { category = "none", event = "ShelfShowGames", title = _("Games"), general = true })
     Dispatcher:registerAction("shelf_apps", { category = "none", event = "ShelfShowApps", title = _("Apps"), general = true })
+    Dispatcher:registerAction("shelf_hoops", { category = "none", event = "ShelfShowHoops", title = _("HOOPS"), general = true })
+    Dispatcher:registerAction("shelf_rss", { category = "none", event = "ShelfShowRss", title = _("RSS"), general = true })
+end
+
+function Shelf:openNews(group, folder)
+    return require("shelf/lib/newsapp").open(self, group, folder)
+end
+
+function Shelf:onShelfShowHoops() self:openNews("hoops") return true end
+function Shelf:onShelfShowRss() self:openNews("rss") return true end
+
+--- Closes the Games and Apps lists (a post or the news folder is about to replace them).
+function Shelf:closeFolders()
+    for _, m in ipairs(Shelf.open_folders or {}) do UIManager:close(m) end
+    Shelf.open_folders = {}
 end
 
 function Shelf:onShelfShowGames() self:showFolder("games") return true end
@@ -64,9 +89,14 @@ function Shelf:builtinItems()
             open = function() ui:handleEvent(Event:new("WeatherShow")) end,
         },
         {
-            id = "news", folder = "apps", title = _("News, RSS and HOOPS"), summary = _("Feeds saved as books (News downloader)"),
+            id = "hoops", folder = "apps", title = _("HOOPS"), summary = _("Basketball writing, newest first"),
             available = function() return ui.newsdownloader ~= nil end,
-            open = function() ui.newsdownloader:openDownloadsFolder() end,
+            open = function(shelf) shelf:openNews("hoops") end,
+        },
+        {
+            id = "rss", folder = "apps", title = _("RSS"), summary = _("Your other feeds, newest first"),
+            available = function() return ui.newsdownloader ~= nil end,
+            open = function(shelf) shelf:openNews("rss") end,
         },
     }
 end
@@ -147,7 +177,14 @@ function Shelf:showFolder(folder)
         if item.desc then self:openItem(item.desc) end
         return true
     end
-    menu.close_callback = function() UIManager:close(menu) end
+    menu.close_callback = function()
+        UIManager:close(menu)
+        for i, m in ipairs(Shelf.open_folders or {}) do
+            if m == menu then table.remove(Shelf.open_folders, i) break end
+        end
+    end
+    Shelf.open_folders = Shelf.open_folders or {}
+    table.insert(Shelf.open_folders, menu)
     UIManager:show(menu)
     return menu
 end

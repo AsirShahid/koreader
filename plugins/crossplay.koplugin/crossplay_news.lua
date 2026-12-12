@@ -198,7 +198,8 @@ end
 
 --- Refreshes news. scope "due" (on its own: only feeds not read lately) or "all" (by hand). `cp` is the
 -- CrossPlay plugin instance. Call inside Trapper:wrap.
-function News.runWrapped(cp, scope, auto)
+function News.runWrapped(cp, scope, auto, opts)
+    opts = opts or {}
     local InfoMessage = require("ui/widget/infomessage")
     local Trapper = require("ui/trapper")
     local UIManager = require("ui/uimanager")
@@ -231,6 +232,11 @@ function News.runWrapped(cp, scope, auto)
     end
     local never_images = nd.settings and nd.settings.isTrue and nd.settings:isTrue("never_download_images")
     local feeds = News.entries(config, never_images)
+    if opts.only then
+        local picked = {}
+        for _i, f in ipairs(feeds) do if opts.only(f) then picked[#picked + 1] = f end end
+        feeds = picked
+    end
     local checked = cp.settings.news_checked or {}
     local now = os.time()
     local order = News.order(feeds, checked, now, scope == "due" and News.FRESH_S or 0)
@@ -249,7 +255,7 @@ function News.runWrapped(cp, scope, auto)
 
     local started = os.time()
     local dialog = MeterUI.dialog{
-        title = _("News"),
+        title = opts.title or _("News"),
         buttons = { { id = "skip", text = _("Skip") }, { id = "stop", text = _("Stop") } },
     }
     local counts = { read = 0, cut = 0, skipped = 0, failed = 0, stopped = false }
@@ -357,9 +363,17 @@ function News.runWrapped(cp, scope, auto)
     if counts.stopped then text = text .. "\n" .. _("Stopped. The next refresh starts with the feeds not read yet.") end
     if auto then
         UIManager:show(InfoMessage:new{ text = text, timeout = 4 })
+    elseif opts.on_done then
+        UIManager:show(InfoMessage:new{ text = text, timeout = 3 })
+        opts.on_done()
     else
-        local go = Trapper:confirm(text .. "\n\n" .. _("Open the news folder?"), _("Close"), _("Open"))
-        if go and nd.openDownloadsFolder then nd:openDownloadsFolder() end
+        local go = Trapper:confirm(text .. "\n\n" .. _("Open HOOPS?"), _("Close"), _("Open"))
+        if go then
+            local Event = require("ui/event")
+            if not (cp.ui and cp.ui.shelf and cp.ui:handleEvent(Event:new("ShelfShowHoops"))) and nd.openDownloadsFolder then
+                nd:openDownloadsFolder()
+            end
+        end
     end
 end
 

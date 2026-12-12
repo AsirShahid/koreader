@@ -1,0 +1,409 @@
+--[[--
+The HOOPS and RSS screens (logic in shelf/lib/news.lua), drawn like the X4's and like Hacker News here:
+
+  All     every post of the app's feeds, newest first: the headline in two lines at most, under it the
+          feed's short name and when it came out. Unread posts carry a dot and a bold headline; read
+          ones are grey.
+  Feeds   the app's feeds with their unread counts; tap one for its posts (Back returns to All).
+
+Footer: Previous, Refresh (this app's feeds only, with CrossPlay's download meter, Skip and Stop), Next.
+The menu at the top left adds Mark all as read and the raw news folder. A post opens in KOReader's
+reader; closing the book comes back to the list and page it was opened from.
+]]
+
+local DataStorage = require("datastorage")
+local InfoMessage = require("ui/widget/infomessage")
+local LuaSettings = require("luasettings")
+local TextBoxWidget = require("ui/widget/textboxwidget")
+local UIManager = require("ui/uimanager")
+local lfs = require("libs/libkoreader-lfs")
+local logger = require("logger")
+local util = require("util")
+local _ = require("gettext")
+local T = require("ffi/util").template
+local Draw = require("shelf/lib/draw")
+local GameScreen = require("shelf/lib/screen")
+local News = require("shelf/lib/news")
+
+local NewsApp = {
+    TITLES = { hoops = "HOOPS", rss = "RSS" },
+    -- Set when a post is opened; the shelf reopens the list when the book is closed (see Shelf:init).
+    pending_return = nil,
+}
+
+local store
+local function getStore()
+    if not store then store = LuaSettings:open(DataStorage:getSettingsDir() .. "/crossplay_news.lua") end
+    return store
+end
+
+local function newsDir(ui)
+    local nd = ui and ui.newsdownloader
+    if nd and type(nd.lazyInitialization) == "function" then pcall(nd.lazyInitialization, nd) end
+    local dir = nd and nd.download_dir
+    if not dir then
+        local s = G_reader_settings:readSetting("news_downloader") or {}
+        dir = s.download_dir
+    end
+    return dir or ((G_reader_settings:readSetting("home_dir") or DataStorage:getDataDir()) .. "/News/")
+end
+
+local function feedConfig(ui)
+    local nd = ui and ui.newsdownloader
+    local path = nd and nd.feed_config_path
+    if not path then return {} end
+    local ok, config = pcall(dofile, path)
+    return ok and type(config) == "table" and config or {}
+end
+
+local function cachedFeed(url)
+    local ok, Backend = pcall(require, "epubdownloadbackend")
+    if not ok or not Backend.getCache then return nil end
+    local cache = Backend:getCache()
+    local hit = cache and cache:check(url)
+    return type(hit) == "table" and hit.content or nil
+end
+
+local function safeFolder(title)
+    return util.getSafeFilename(util.htmlEntitiesToUtf8(title))
+end
+
+local function epubTitle(path)
+    local ok, Archiver = pcall(require, "ffi/archiver")
+    if not ok then return nil end
+    local reader = Archiver.Reader:new()
+    if not reader:open(path) then return nil end
+    local opf
+    for entry in reader:iterate() do
+        if entry.mode == "file" and entry.path:match("%.opf$") then
+            opf = reader:extractToMemory(entry.path)
+            break
+        end
+    end
+    reader:close()
+    return News.opfTitle(opf, util.htmlEntitiesToUtf8)
+end
+
+local function opened(path)
+    local ok, DocSettings = pcall(require, "docsettings")
+    return ok and DocSettings:hasSidecarFile(path) and true or false
+end
+
+--- All posts, with the folder index refreshed from News downloader's cache.
+function NewsApp.load(ui)
+    local s = getStore()
+    local index = News.folderIndex(feedConfig(ui), cachedFeed, safeFolder, s:readSetting("folders"))
+    s:saveSetting("folders", index)
+    local titles = s:readSetting("titles") or {}
+    local read = s:readSetting("read") or {}
+    local posts = News.collect(newsDir(ui), {
+        lfs = lfs, index = index, titles = titles, read = read, title_of = epubTitle, opened = opened,
+    })
+    s:saveSetting("titles", titles)
+    s:flush()
+    return posts
+end
+
+local function markRead(rels)
+    local s = getStore()
+    local read = s:readSetting("read") or {}
+    local now = os.time()
+    for _i, rel in ipairs(rels) do read[rel] = read[rel] or now end
+    s:saveSetting("read", read)
+    s:flush()
+end
+
+-- The screen -------------------------------------------------------------------------------------------
+
+local NewsScreen = GameScreen:extend{
+    item_id = "news",
+    group = "hoops",
+    folder = nil,     -- narrowed to one feed
+    view = "all",     -- "all" | "feeds"
+    page = 0,
+}
+
+function NewsScreen:setup()
+    self.title = NewsApp.TITLES[self.group] or self.group
+    self.hits = {}
+    self:reloadPosts()
+end
+
+function NewsScreen:reloadPosts()
+    self.all = News.filter(NewsApp.load(self.ui), self.group)
+    self.feed_list = News.feeds(self.all)
+    self:updateStatus()
+end
+
+function NewsScreen:updateStatus()
+    local unread = News.unreadCount(self.all or {})
+    local parts = { unread > 0 and T(_("%1 unread"), unread) or _("All read") }
+    local cp = self.ui and self.ui.crossplay
+    local last = cp and cp.settings and cp.settings.news_last
+    if last then parts[#parts + 1] = T(_("refreshed %1"), News.ageText(last)) end
+    self.status = table.concat(parts, " \u{00B7} ")
+    if self.title_bar then self:setStatus(self.status) end
+end
+
+--- What the list shows now: { kind = "post"|"feed", ... }.
+function NewsScreen:rows()
+    if self.view == "feeds" then return self.feed_list end
+    if self.folder then return News.filter(self.all, nil, self.folder) end
+    return self.all
+end
+
+function NewsScreen:layout(w, h)
+    local u = w / 1072
+    local L = { u = u, w = w, h = h }
+    L.margin = math.floor(32 * u)
+    L.strip_h = math.floor(104 * u)
+    L.label_h = math.floor(52 * u)
+    L.list_y = L.strip_h + math.floor(8 * u)
+    L.list_h = h - L.list_y - L.label_h
+    -- Posts: two-line headlines, six to a page. Feeds: one-line names, eight to a page.
+    local target = (self.view == "feeds" and 128 or 168) * u
+    L.rows = math.max(3, math.floor(L.list_h / target))
+    L.row_h = math.floor(L.list_h / L.rows)
+    L.dot_w = math.floor(42 * u)
+    L.title_px = math.floor(46 * u)
+    L.meta_px = math.floor(33 * u)
+    return L
+end
+
+function NewsScreen:pageCount()
+    local L = self:layout(self:bodySize())
+    return math.max(1, math.ceil(#self:rows() / L.rows))
+end
+
+function NewsScreen:hit(x, y, w, h, id, value)
+    self.hits[#self.hits + 1] = { x = x, y = y, w = w, h = h, id = id, value = value }
+end
+
+--- A paragraph cut to `max_lines` lines with an ellipsis. Returns the widget (paint it, then free it).
+local function fitted(text, width, px, max_lines, bold, color)
+    local f = Draw.face{ bold = bold, size = Draw.px2size(px) }
+    local tb = TextBoxWidget:new{ text = text, face = f, width = width, fgcolor = color }
+    if tb:getAllLineCount() > max_lines then
+        local lh = tb:getLineHeight()
+        tb:free()
+        tb = TextBoxWidget:new{ text = text, face = f, width = width, fgcolor = color, height = lh * max_lines,
+            height_adjust = true, height_overflow_show_ellipsis = true }
+    end
+    return tb
+end
+
+function NewsScreen:button(bb, x, y, w, h, label, id, filled)
+    Draw.box(bb, x, y, w, h, { fill = filled and Draw.BLACK or Draw.WHITE, border = 3, r = Draw.S(6) })
+    Draw.text(bb, label, x + w / 2, y + h / 2, { size = Draw.px2size(40 * (self.L and self.L.u or 1)),
+        bold = true, align = "center", valign = "middle", maxw = w - 24, color = filled and Draw.WHITE or Draw.BLACK })
+    self:hit(x, y, w, h, id)
+end
+
+function NewsScreen:paintStrip(bb, x, y, L)
+    local gap = math.floor(16 * L.u)
+    local half = math.floor((L.w - 2 * L.margin - gap) / 2)
+    local sy, sh = y + math.floor(12 * L.u), L.strip_h - math.floor(20 * L.u)
+    local all_active = self.view == "all" and not self.folder
+    self:button(bb, x + L.margin, sy, half, sh, _("All"), "strip_all", all_active)
+    local right = self.folder and (self:rows()[1] and self:rows()[1].feed or _("Feed")) or T(_("Feeds (%1)"), #self.feed_list)
+    self:button(bb, x + L.margin + half + gap, sy, half, sh, right, "strip_feeds", not all_active)
+end
+
+function NewsScreen:paintEmpty(bb, x, y, w, h, L)
+    local cx = x + w / 2
+    local top = y + L.list_y + math.floor(h * 0.14)
+    Draw.text(bb, _("Nothing here yet"), cx, top, { size = Draw.px2size(60 * L.u), bold = true, align = "center" })
+    Draw.para(bb, _("Refresh reads your feeds (Wi-Fi needed). New posts arrive here, newest first."),
+        x + L.margin * 2, top + math.floor(110 * L.u), w - L.margin * 4, { size = Draw.px2size(40 * L.u), align = "center" })
+end
+
+function NewsScreen:paintBody(bb, x, y, w, h)
+    self.hits = {}
+    local L = self:layout(w, h)
+    self.L = L
+    local pages = self:pageCount()
+    if self.page >= pages then self.page = pages - 1 end
+    if self.page < 0 then self.page = 0 end
+    self:paintStrip(bb, x, y, L)
+    local rows = self:rows()
+    if #rows == 0 then
+        self:paintEmpty(bb, x, y, w, h, L)
+    else
+        local now = os.time()
+        local first = self.page * L.rows + 1
+        local pad = math.floor(14 * L.u)
+        local text_x = x + L.margin + L.dot_w
+        local text_w = w - 2 * L.margin - L.dot_w
+        for slot = 0, L.rows - 1 do
+            local i = first + slot
+            local r = rows[i]
+            if not r then break end
+            local ry = y + L.list_y + slot * L.row_h
+            Draw.rect(bb, x + L.margin, ry + L.row_h - 2, w - 2 * L.margin, 2, Draw.LIGHT)
+            local unread, title, meta
+            if self.view == "feeds" then
+                unread = r.unread > 0
+                title = r.label
+                local parts = { unread and T(_("%1 unread"), r.unread) or _("All read"),
+                    r.total == 1 and _("1 post") or T(_("%1 posts"), r.total) }
+                if r.newest then parts[#parts + 1] = T(_("newest %1"), News.ageText(r.newest, now)) end
+                meta = table.concat(parts, " \u{00B7} ")
+            else
+                unread = not r.read
+                title = r.title
+                meta = self.folder and News.ageText(r.ts, now) or (r.feed .. " \u{00B7} " .. News.ageText(r.ts, now))
+            end
+            -- Headline and meta line, centred in the row.
+            local tb = fitted(title, text_w, L.title_px, 2, unread, unread and Draw.BLACK or Draw.DARK)
+            local th = tb:getSize().h
+            local gap = math.floor(8 * L.u)
+            local _mw, mh = Draw.textSize(meta, { size = Draw.px2size(L.meta_px) })
+            local ty = ry + math.max(pad, math.floor((L.row_h - th - gap - mh) / 2))
+            tb:paintTo(bb, text_x, ty)
+            if unread then
+                local line_h = tb:getLineHeight()
+                Draw.disc(bb, x + L.margin + math.floor(L.dot_w * 0.35), ty + math.floor(line_h / 2), math.floor(10 * L.u), Draw.BLACK)
+            end
+            tb:free()
+            Draw.text(bb, meta, text_x, ty + th + gap, { size = Draw.px2size(L.meta_px), color = Draw.DARK, maxw = text_w })
+            self:hit(x, ry, w, L.row_h, self.view == "feeds" and "feed" or "post", i)
+        end
+    end
+    Draw.text(bb, T(_("Page %1 of %2"), self.page + 1, pages), x + w / 2, y + h - L.label_h / 2,
+        { size = Draw.px2size(30 * L.u), align = "center", valign = "middle", color = Draw.DARK })
+    for _i, r in ipairs(self.hits) do r.x = r.x - x; r.y = r.y - y end
+end
+
+function NewsScreen:hitAt(lx, ly)
+    for i = #self.hits, 1, -1 do
+        local r = self.hits[i]
+        if lx >= r.x and lx < r.x + r.w and ly >= r.y and ly < r.y + r.h then return r end
+    end
+end
+
+function NewsScreen:findHit(id, value)
+    for _i, r in ipairs(self.hits) do
+        if r.id == id and (value == nil or r.value == value) then return r end
+    end
+end
+
+function NewsScreen:show_view(view, folder)
+    self.view, self.folder, self.page = view, folder, 0
+    self:refreshBody()
+end
+
+function NewsScreen:onBodyTap(lx, ly)
+    local r = self:hitAt(lx, ly)
+    if not r then return false end
+    if r.id == "strip_all" then
+        self:show_view("all", nil)
+    elseif r.id == "strip_feeds" then
+        self:show_view("feeds", nil)
+    elseif r.id == "feed" then
+        local f = self.feed_list[r.value]
+        if f then self:show_view("all", f.folder) end
+    elseif r.id == "post" then
+        local p = self:rows()[r.value]
+        if p then self:openPost(p) end
+    end
+    return false
+end
+
+function NewsScreen:turnList(delta)
+    local pages = self:pageCount()
+    if pages <= 1 then return end
+    self.page = (self.page + delta) % pages
+    self:refreshBody()
+end
+
+function NewsScreen:onBodySwipe(direction)
+    if direction == "north" or direction == "west" then self:turnList(1)
+    elseif direction == "south" or direction == "east" then self:turnList(-1) end
+    return false
+end
+
+function NewsScreen:onKeyNext() self:turnList(1) return false end
+function NewsScreen:onKeyPrev() self:turnList(-1) return false end
+
+--- Back: a feed or the feed list returns to All; All closes the app.
+function NewsScreen:onShelfClose()
+    if self.view ~= "all" or self.folder then
+        self:show_view("all", nil)
+    else
+        self:close()
+    end
+    return true
+end
+
+function NewsScreen:getButtons()
+    return {
+        { text = "\u{2039} " .. _("Previous"), callback = function() self:turnList(-1) end },
+        { text = _("Refresh"), callback = function() self:refreshFeeds() end },
+        { text = _("Next") .. " \u{203A}", callback = function() self:turnList(1) end },
+    }
+end
+
+function NewsScreen:getMenuItems()
+    return {
+        { text = _("Mark all as read"), callback = function() self:markAllRead() end },
+        { text = _("Open the news folder"), callback = function() self:openFolder() end },
+    }
+end
+
+function NewsScreen:markAllRead()
+    local rels = {}
+    for _i, p in ipairs(self.view == "feeds" and self.all or self:rows()) do rels[#rels + 1] = p.rel end
+    markRead(rels)
+    self:reloadPosts()
+    self:refreshBody()
+end
+
+function NewsScreen:reloadAndShow()
+    self:reloadPosts()
+    self:refreshBody()
+end
+
+function NewsScreen:refreshFeeds()
+    local cp = self.ui and self.ui.crossplay
+    if not cp or not cp.refreshNews then
+        self:message(_("Refresh needs the CrossPlay plugin, which is turned off."))
+        return
+    end
+    local group = self.group
+    cp:refreshNews("all", false, {
+        only = function(entry) return News.groupOf(entry.label) == group end,
+        title = NewsApp.TITLES[group],
+        on_done = function() self:reloadAndShow() end,
+    })
+end
+
+function NewsScreen:leave()
+    self:close()
+    if self.shelf and self.shelf.closeFolders then self.shelf:closeFolders() end
+end
+
+function NewsScreen:openPost(post)
+    markRead({ post.rel })
+    NewsApp.pending_return = { group = self.group, folder = self.folder, page = self.page, path = post.path }
+    logger.info("CrossPlay NEWS open " .. self.title .. ": " .. post.rel)
+    self:leave()
+    require("apps/reader/readerui"):showReader(post.path)
+end
+
+function NewsScreen:openFolder()
+    self:leave()
+    local nd = self.ui and self.ui.newsdownloader
+    if nd and nd.openDownloadsFolder then nd:openDownloadsFolder() end
+end
+
+--- Opens HOOPS ("hoops") or RSS ("rss"). shelf: the Shelf plugin instance. folder, page: where to start.
+function NewsApp.open(shelf, group, folder, page)
+    local screen = NewsScreen:new{ shelf = shelf, ui = shelf.ui, group = group, folder = folder, page = page or 0,
+        item_id = "news_" .. group }
+    screen:show()
+    return screen
+end
+
+NewsApp.Screen = NewsScreen
+
+return NewsApp
