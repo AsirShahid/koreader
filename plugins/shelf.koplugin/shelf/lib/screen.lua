@@ -84,6 +84,8 @@ function GameScreen:init()
         self.key_events.ShelfNext = { { group.PgFwd } }
         self.key_events.ShelfPrev = { { group.PgBack } }
         self.key_events.ShelfMenu = { { "Menu" } }
+        -- Home (once PocketBook's own Home action is set to None): leave the shelf for the library.
+        self.key_events.ShelfHome = { { "Home" } }
     end
     self.ges_events = {
         ShelfTap = { GestureRange:new{ ges = "tap", range = function() return self.body_dimen end } },
@@ -212,6 +214,12 @@ end
 
 function GameScreen:onShelfPrev()
     if self:onKeyPrev() then self:refreshBody() end
+    return true
+end
+
+function GameScreen:onShelfHome()
+    self:close()
+    if self.shelf and self.shelf.closeFolders then self.shelf:closeFolders() end
     return true
 end
 
