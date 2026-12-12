@@ -36,6 +36,7 @@ local Battery = require("crossplay_battery")
 local Bg = require("crossplay_bg")
 local X4Stats = require("crossplay_x4stats")
 local QuietSync = require("crossplay_quietsync")
+local WifiSaver = require("crossplay_wifisaver")
 local DevLog = require("crossplay_devlog")
 local Light = require("crossplay_light")
 local Meter = require("crossplay_meter")
@@ -331,6 +332,7 @@ function CrossPlay:onNetworkConnected()
         logger.info("CrossPlay WIFI connected: " .. Meter.describeLink())
     end
     self:scheduleLogUpload()
+    if self.settings.wifi_saver ~= false and WifiSaver.applies(require("device")) then pcall(WifiSaver.startChecks) end
     if self.ui.document then return end
     local now = os.time()
     local every = (tonumber(self.settings.check_every_hours) or 6) * 3600
@@ -573,7 +575,16 @@ function CrossPlay:onReaderReady()
     end
 end
 
-function CrossPlay:onSuspend() self:noteBattery("sleep") end
+function CrossPlay:onSuspend()
+    -- Whether Wi-Fi was on going into the sleep, so the next wake line's drain can be read against it.
+    local okw, on = pcall(function() return require("ui/network/manager"):isWifiOn() end)
+    self:noteBattery(okw and on and "sleep, Wi-Fi was on" or "sleep")
+    if self.settings.wifi_saver ~= false and WifiSaver.applies(require("device")) then pcall(WifiSaver.onSuspend) end
+end
+
+function CrossPlay:onNetworkDisconnected()
+    pcall(WifiSaver.stopChecks)
+end
 function CrossPlay:onResume() self:noteBattery("wake") end
 
 -- Device log ---------------------------------------------------------------
@@ -841,6 +852,16 @@ function CrossPlay:addToMainMenu(menu_items)
                 end,
                 keep_menu_open = true,
                 separator = true,
+            },
+            {
+                text = _("Wi-Fi off when not in use"),
+                help_text = _("KOReader on PocketBook keeps Wi-Fi on once it connects, through sleep too, which drains the battery. With this on, Wi-Fi switches off when the reader sleeps (or KOReader goes to the background) and after 10 minutes without real use while you read. Syncs and downloads bring it back when they need it."),
+                checked_func = function() return self.settings.wifi_saver ~= false end,
+                callback = function()
+                    self.settings.wifi_saver = self.settings.wifi_saver == false
+                    if self.settings.wifi_saver == false then pcall(WifiSaver.stopChecks) end
+                    self:save()
+                end,
             },
             {
                 text = _("Progress sync connects quietly"),
