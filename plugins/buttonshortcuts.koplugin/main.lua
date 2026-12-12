@@ -429,6 +429,13 @@ local function cancelTimer(st)
     end
 end
 
+--- CrossPlay's guard for PocketBook's own Wi-Fi menu (crossplay_nativewifi.lua), when CrossPlay is loaded: the
+--- menu coming up over KOReader arrives as a sleep, a wake and a turn by itself.
+local function nativeWifi()
+    local ok, NW = pcall(require, "crossplay_nativewifi")
+    return ok and type(NW) == "table" and NW or nil
+end
+
 --- Short press of the Menu key (the Verta's power button) puts the reader to sleep. Always consumes.
 function Core.powerSleep(handler)
     local now = monoMs()
@@ -456,6 +463,8 @@ function Core.powerSleep(handler)
         end
         Core.sleep_guard_until = now + AFTER_SLEEP_MS
         Core.last_sleep_ms = now
+        local NW = nativeWifi()
+        if NW then NW.sleepPressed() end
         logger.info("ButtonShortcuts POWER press " .. held .. " ms: sleep")
         UIManager:nextTick(function()
             local Device = require("device")
@@ -693,6 +702,11 @@ function Core.watchSensor(Device)
     if not (input and input.handleMiscGyroEv) then return false end
     local orig = input.handleMiscGyroEv
     local function watched(this, ev)
+        local NW = nativeWifi()
+        if NW and NW.gyro() then
+            logger.info("ButtonShortcuts ROTATION sensor: held back, the firmware's Wi-Fi menu is closing (read again after it)")
+            return nil
+        end
         local before = Device.screen:getRotationMode()
         local res = orig(this, ev)
         local target = res and res.args and res.args[1]
@@ -726,6 +740,24 @@ function Core.install()
     if Core.installed then return end
     Core.installed = true
     Dispatcher:init()
+    -- When the firmware's Wi-Fi menu has closed (crossplay_nativewifi.lua), read the G-sensor again: the sensor
+    -- turns held back meanwhile come out as a real turn of the reader only if the reader really was turned.
+    local NW = nativeWifi()
+    if NW then
+        NW.sync = function()
+            local okd, Device = pcall(require, "device")
+            local oki, inkview = pcall(require, "ffi/inkview")
+            if not (okd and oki) then return end
+            local tries = 0
+            local function attempt()
+                tries = tries + 1
+                local ok, res = pcall(Core.syncOrientation, Device, inkview, "Wi-Fi menu")
+                if not ok then logger.warn("ButtonShortcuts ROTATION Wi-Fi menu sync failed:", res) end
+                if ok and res == "input held" and tries < 10 then UIManager:scheduleIn(0.5, attempt) end
+            end
+            attempt()
+        end
+    end
     Core.orig_sendEvent = UIManager.sendEvent
     UIManager.sendEvent = function(self, event)
         local handler = event and event.handler
@@ -779,6 +811,9 @@ end
 
 function ButtonShortcuts:onResume()
     Core.onResumed()
+    -- Closing the firmware's Wi-Fi menu arrives as a wake: CrossPlay reads the G-sensor once the menu is over.
+    local NW = nativeWifi()
+    if NW and NW.active() then return end
     -- One sync per wake (each open view gets the Resume event).
     if not Core.sync_scheduled then
         Core.sync_scheduled = true

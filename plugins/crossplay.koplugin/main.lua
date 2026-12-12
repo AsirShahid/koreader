@@ -48,6 +48,7 @@ local VERSION = require("crossplay_version")
 local Home = require("crossplay_home")
 local Books = require("crossplay_books")
 local KindaFix = require("crossplay_kinda")
+local NativeWifi = require("crossplay_nativewifi")
 
 -- Home-screen defaults (crossplay_home.lua) at load time, before any plugin's init runs: Kinda reads its
 -- update-check setting in its own init.
@@ -104,6 +105,8 @@ function CrossPlay:init()
     pcall(Books.installBeforeYouGo)
     -- Kinda's control centre: opening it with a swipe down no longer sets the brightness slider (crossplay_kinda.lua).
     pcall(KindaFix.installControlCentre)
+    -- PocketBook's own Wi-Fi menu is not a sleep and not a turn of the reader (crossplay_nativewifi.lua).
+    pcall(NativeWifi.install, require("device"), NetworkMgr)
     -- PocketBook: log what the firmware reports for each front-light change (see crossplay_light.lua).
     pcall(Light.install, require("device"))
     -- One line per start, as the X4's BOOT line: which build this log came from, and the memory it had.
@@ -609,6 +612,11 @@ function CrossPlay:onReaderReady()
 end
 
 function CrossPlay:onSuspend()
+    -- The firmware's Wi-Fi menu coming up over KOReader arrives as a Suspend: not a sleep, so Wi-Fi stays on.
+    if NativeWifi.suspend() then
+        logger.info("CrossPlay WIFI native menu: Suspend ignored (the firmware's Wi-Fi menu, no power key)")
+        return
+    end
     -- Whether Wi-Fi was on going into the sleep, so the next wake line's drain can be read against it.
     local okw, on = pcall(function() return require("ui/network/manager"):isWifiOn() end)
     self:noteBattery(okw and on and "sleep, Wi-Fi was on" or "sleep")
@@ -618,7 +626,10 @@ end
 function CrossPlay:onNetworkDisconnected()
     pcall(WifiSaver.stopChecks)
 end
-function CrossPlay:onResume() self:noteBattery("wake") end
+function CrossPlay:onResume()
+    if NativeWifi.active() then return end -- the firmware's Wi-Fi menu closing, not a wake
+    self:noteBattery("wake")
+end
 
 --- The X4 import leaves a book waiting until KOReader's statistics know it, which they do once it has been
 --- opened here. Wi-Fi usually connects while that book is open (Progress sync), where the automatic import does
