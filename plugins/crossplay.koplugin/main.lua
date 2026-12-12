@@ -31,6 +31,7 @@ local _ = require("gettext")
 local T = require("ffi/util").template
 
 local BookSync = require("crossplay_booksync")
+local Battery = require("crossplay_battery")
 local DevLog = require("crossplay_devlog")
 local Light = require("crossplay_light")
 local Meter = require("crossplay_meter")
@@ -97,6 +98,7 @@ function CrossPlay:init()
         local colemak = ok_vk and VK.lang_to_keyboard_layout and VK.lang_to_keyboard_layout.colemak and "registered" or "missing"
         logger.info(string.format("CrossPlay: start plugins=%s koreader=%s model=%s %s keyboard=%s colemak=%s", VERSION,
             require("version"):getCurrentRevision() or "?", tostring(Device.model), mem, kb, colemak))
+        self:noteBattery("start")
     end
     -- The library opening (at start, or after closing a book with Wi-Fi still on) is a quiet moment.
     if not self.ui.document then self:scheduleLogUpload() end
@@ -384,6 +386,24 @@ function CrossPlay:refreshNews(scope, auto, opts)
     end
 end
 
+-- Battery ------------------------------------------------------------------
+
+--- One CrossPlay BATTERY line in the device log (see crossplay_battery.lua).
+function CrossPlay:noteBattery(reason)
+    local ok, err = pcall(function()
+        local Device = require("device")
+        if not Device:hasBattery() then return end
+        if Battery.note(Device:getPowerDevice(), self.settings, reason, function(line) logger.info(line) end) then
+            self:save()
+        end
+    end)
+    if not ok then logger.warn("CrossPlay BATTERY reading failed:", err) end
+end
+
+-- On PocketBook these also come when KOReader goes to the background (Home), so "sleep" covers both.
+function CrossPlay:onSuspend() self:noteBattery("sleep") end
+function CrossPlay:onResume() self:noteBattery("wake") end
+
 -- Device log ---------------------------------------------------------------
 
 --- What the upload needs, or nil and why not.
@@ -408,6 +428,8 @@ end
 --- Sends the log; call inside Trapper:wrap. Interactive shows a message and a cancel box; automatic is
 -- invisible (a tap anywhere cancels it, and nothing is lost: the cursor only moves on an ok answer).
 function CrossPlay:uploadLogWrapped(interactive)
+    -- A current reading goes up with every log.
+    if self.settings.send_log then self:noteBattery("log") end
     local args, why = self:logArgs()
     if not args then
         if interactive then UIManager:show(InfoMessage:new{ text = why }) end
