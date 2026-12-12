@@ -6,8 +6,9 @@ min, max, the slider and the +/- buttons all leave it where it is. KOReader sets
 SetFrontlightState and reads it straight back with GetFrontlightState, so a firmware that ignores the call,
 or answers with a fixed value, both look like this. This module writes what the firmware says to the log:
 
-  * every level or warmth change KOReader makes: "CrossPlay LIGHT set level 40: level=12 on=1 warmth=0 -> ..."
-    (at most MAX_LINES per start, as sliders send many changes);
+  * every level or warmth change KOReader makes: "CrossPlay LIGHT set level 40: level=12 on=1 warmth=0 -> ...";
+    a swipe or slider drag (many changes less than BURST_S apart) makes one line, "set level 47 -> 15 in 38
+    steps: ... -> ..." (at most MAX_LINES lines per start);
   * once per start, the light nodes in /sys/class/backlight and /sys/class/leds (value, max, writable or not)
     and the light keys in PocketBook's global.cfg;
   * Light.test(): a fixed sequence (low, high, the raw inkview call, warmth low and high, then restore), with a
@@ -122,6 +123,59 @@ function Light.note(text)
     if Light.lines == Light.MAX_LINES then logger.info("CrossPlay LIGHT (more changes not logged this start)") end
 end
 
+-- One swipe or slider drag sends dozens of changes (a brightness swipe on Dec 12 sent 40 in one second and used
+-- up the whole MAX_LINES budget, so a warmth swipe after it left no trace). Changes of one kind less than
+-- BURST_S apart make one line, written when the burst ends or a change of the other kind starts:
+--   "set level 47 -> 15 in 38 steps: level=47 ... -> level=15 ..." (+ "firmware kept its value on N of M"),
+-- and a single change keeps the old "set level 40: <before> -> <after>" form.
+Light.BURST_S = 1.5
+Light.burst = nil
+
+--- Debounced call of fn after `seconds` (UIManager; replaced in tests).
+function Light.schedule(seconds, fn)
+    local UIManager = require("ui/uimanager")
+    UIManager:unschedule(fn)
+    UIManager:scheduleIn(seconds, fn)
+end
+
+local function ignored(kind, v, after)
+    if type(after) ~= "table" then return false end
+    local got = tonumber(kind == "level" and after.level or after.warmth)
+    if got == nil or tonumber(v) == nil then return false end
+    if kind == "level" and tonumber(v) <= 0 then return false end -- level 0 switches the light off instead
+    return got ~= tonumber(v)
+end
+
+function Light.flush()
+    local b = Light.burst
+    if not b then return end
+    Light.burst = nil
+    local text
+    if b.steps == 1 then
+        text = string.format("set %s %s: %s -> %s", b.kind, tostring(b.last), Light.fmt(b.before), Light.fmt(b.after))
+    else
+        text = string.format("set %s %s -> %s in %d steps: %s -> %s", b.kind, tostring(b.first), tostring(b.last),
+            b.steps, Light.fmt(b.before), Light.fmt(b.after))
+    end
+    if b.ignored > 0 then text = text .. string.format(" (firmware kept its value on %d of %d)", b.ignored, b.steps) end
+    Light.note(text)
+end
+
+--- One change KOReader made (kind "level" or "warmth"), with the firmware's state before and after.
+function Light.record(kind, v, before, after)
+    local b = Light.burst
+    if b and b.kind ~= kind then Light.flush() b = nil end
+    if not b then
+        b = { kind = kind, first = v, steps = 0, ignored = 0, before = before }
+        Light.burst = b
+    end
+    b.steps = b.steps + 1
+    b.last = v
+    b.after = after
+    if ignored(kind, v, after) then b.ignored = b.ignored + 1 end
+    Light.schedule(Light.BURST_S, Light.flush)
+end
+
 --- Wraps the power device's level and warmth setters with before/after logging. PocketBook only.
 function Light.install(Device)
     if Light.installed then return false end
@@ -136,7 +190,7 @@ function Light.install(Device)
             local r = set_level(pd, v)
             pcall(function()
                 Light.logInventory()
-                Light.note(string.format("set level %s: %s -> %s", tostring(v), Light.fmt(before), Light.fmt(Light.state())))
+                Light.record("level", v, before, Light.state())
             end)
             return r
         end
@@ -147,7 +201,7 @@ function Light.install(Device)
             local r = set_warmth(pd, v)
             pcall(function()
                 Light.logInventory()
-                Light.note(string.format("set warmth %s: %s -> %s", tostring(v), Light.fmt(before), Light.fmt(Light.state())))
+                Light.record("warmth", v, before, Light.state())
             end)
             return r
         end

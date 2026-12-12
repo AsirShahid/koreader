@@ -52,12 +52,42 @@ put(cfg, "language=en\nfrontlight_level=30\nsmartlight_enable=1\nfont=x")
 local cl = table.concat(Light.configLines(cfg), "\n")
 check("light keys from global.cfg", cl:find("frontlight_level=30", 1, true) and cl:find("smartlight_enable=1", 1, true) and not cl:find("language", 1, true))
 
--- A slider change through the wrapper logs before and after.
+-- Changes are logged per burst; the test drives the "burst ended" timer by hand.
+local pending
+Light.schedule = function(_, fn) pending = fn end
+local function settle() if pending then local f = pending; pending = nil; f() end end
+
+-- A single slider change through the wrapper logs before and after (the old one-line form).
 powerd:setIntensityHW(40)
-check("change logged with before and after", grep("set level 40: level=12 on=1 warmth=40 -> level=12 on=1 warmth=40") == 1)
+check("nothing written until the burst ends", grep("CrossPlay LIGHT set") == 0)
+settle()
+check("change logged with before and after", grep("set level 40: level=12 on=1 warmth=40 -> level=12 on=1 warmth=40 (firmware kept its value on 1 of 1)") == 1)
 check("inventory logged once on first change", grep("CrossPlay LIGHT node") >= 1)
+
+-- A long brightness swipe (60 steps), then a warmth swipe: one line each, and the warmth one is not lost.
+log = {}
+fw.honour = true
 for i = 1, 60 do powerd:setIntensityHW(i) end
-check("at most MAX_LINES change lines", grep("CrossPlay LIGHT set level") <= Light.MAX_LINES)
+for w = 50, 70, 10 do powerd:setWarmthHW(w) end
+settle()
+check("brightness swipe = one line", grep("CrossPlay LIGHT set level") == 1)
+check("with its range and step count", grep("set level 1 -> 60 in 60 steps: level=12 on=1 warmth=40 -> level=60 on=1 warmth=40") == 1)
+check("firmware followed: no kept-value note", grep("kept its value") == 0)
+check("warmth swipe after it still logged", grep("set warmth 50 -> 70 in 3 steps: level=60 on=1 warmth=40 -> level=60 on=1 warmth=70") == 1)
+
+-- Firmware ignoring the level (the stuck-light case) is still visible in the one line.
+log = {}
+fw.honour = false
+for i = 20, 25 do powerd:setIntensityHW(i) end
+settle()
+check("ignored steps counted", grep("set level 20 -> 25 in 6 steps") == 1 and grep("(firmware kept its value on 6 of 6)") == 1)
+check("switching off (level 0) is not counted as ignored", (function()
+    log = {}; powerd:setIntensityHW(0); settle(); return grep("kept its value") == 0 end)())
+
+-- Cap: at most MAX_LINES lines per start, however many bursts.
+for i = 1, 60 do powerd:setIntensityHW(i); settle() end
+check("at most MAX_LINES change lines", grep("CrossPlay LIGHT set") <= Light.MAX_LINES)
+fw.honour = false; fw.level = 12; fw.warmth = 40; fw.on = 1
 
 -- The test sequence, with an immediate scheduler.
 local verdict
