@@ -10,6 +10,7 @@
 # screenshots with require("device").screen:shot(os.getenv("KO_SHOTS") .. "/name.png") and must end with
 # require("ui/uimanager"):quit(). Put an EPUB in $KO_HOME/books via KO_TEST_BOOK=/path/book.epub.
 # KO_HOME_DIR=<dir> reuses a KO_HOME between runs (to test saved state); KO_DISPLAY picks the Xvfb display.
+# A KO_HOME made here is removed after a passing run; a failing run keeps it, and so does KO_KEEP_HOME=1.
 # Needs: gh (authenticated), Xvfb, tar with xz.
 set -eu
 TEST=$(realpath "$1")
@@ -57,5 +58,10 @@ set +e
   timeout -k 10 "$TIMEOUT" ./reader.lua "$HOME_DIR/books" 2>&1)
 rc=$?
 kill "$XPID" 2> /dev/null
+# A home this script made itself is throwaway: remove it after a passing run (a failed run, KO_KEEP_HOME=1 or a
+# caller-supplied KO_HOME_DIR keeps it). Updater tests copy ~270 MB into it, so unremoved homes fill the disk.
+if [ -z "${KO_HOME_DIR:-}" ] && [ "$rc" = 0 ] && [ -z "${KO_KEEP_HOME:-}" ]; then
+  case "$HOME_DIR" in "$CACHE"/home.?*) rm -rf "$HOME_DIR"; echo "KO_HOME removed; screenshots in $SHOTS; exit $rc"; exit $rc ;; esac
+fi
 echo "KO_HOME kept at $HOME_DIR; screenshots in $SHOTS; exit $rc"
 exit $rc
