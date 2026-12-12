@@ -3,8 +3,18 @@
 -- Run: tools/crossplay/headless/run.sh tools/crossplay/headless/updater_e2e.lua SHOTS 300
 -- Needs: OLD_PLUGINS=<dir holding the *.koplugin folders of an older release> (copied, never touched in place).
 -- Checks the version it starts from against the bundle the Verta got (0.3.2); change EXPECT_FROM to reuse.
+-- OLD_UPDATER=1 runs the older release's own updater (the code a device updates with). 0.3.8+ also checks Kinda and
+-- Bookshelf arrive with their .crossplay-thirdparty markers.
 local UIManager = require("ui/uimanager")
 local lfs = require("libs/libkoreader-lfs")
+local src = os.getenv("OLD_PLUGINS")
+-- OLD_UPDATER=1: run the updater shipped in OLD_PLUGINS (what the device actually runs when it updates),
+-- not this tree's.
+if os.getenv("OLD_UPDATER") == "1" then
+    package.path = src .. "/crossplay.koplugin/?.lua;" .. package.path
+    package.loaded["crossplay_updater"] = nil
+    package.loaded["crossplay_net"] = nil
+end
 local Updater = require("crossplay_updater")
 local failed = 0
 local function check(name, ok, extra)
@@ -18,12 +28,15 @@ local function readVersion(dir)
     return s:match('return "([^"]+)"')
 end
 
-local src = os.getenv("OLD_PLUGINS")
 local work = os.getenv("KO_HOME") .. "/updater-plugins"
 os.execute("rm -rf '" .. work .. "' && mkdir -p '" .. work .. "' && cp -r '" .. src .. "'/*.koplugin '" .. work .. "'/")
 local before = readVersion(work)
 local expect = os.getenv("EXPECT_FROM") or "0.3.2"
 check("starting from the older plugins", before == expect, "version=" .. tostring(before))
+if os.getenv("OLD_UPDATER") == "1" then
+    local info = debug.getinfo(Updater.newer, "S").source
+    check("running the old plugins' own updater", info:find(src, 1, true) ~= nil, info)
+end
 
 local rel = Updater.latest()
 check("GitHub answers with a crossplay release", rel.ok, tostring(rel.version or rel.err))
@@ -44,6 +57,17 @@ if got.ok then
     local s = f and f:read("*a") or ""
     if f then f:close() end
     check("0.3.3 fix present after update", s:find("driver gives no reading", 1, true) ~= nil)
+    -- 0.3.8 and later carry the home-screen plugins (thirdparty.txt "ota").
+    if Updater.newer(rel.version, "0.3.7") then
+        for _i, p in ipairs({ "kinda", "bookshelf" }) do
+            local m = io.open(work .. "/" .. p .. ".koplugin/.crossplay-thirdparty")
+            local marker = m and m:read("*l") or ""
+            if m then m:close() end
+            check(p .. " installed with its marker",
+                lfs.attributes(work .. "/" .. p .. ".koplugin/main.lua", "mode") == "file" and marker:find(p, 1, true) ~= nil, marker)
+        end
+        check("home-screen module installed", lfs.attributes(work .. "/crossplay.koplugin/crossplay_home.lua", "mode") == "file")
+    end
 end
 io.stderr:write(failed == 0 and "UPDATER E2E PASS\n" or ("UPDATER E2E FAIL " .. failed .. "\n"))
 UIManager:quit()
