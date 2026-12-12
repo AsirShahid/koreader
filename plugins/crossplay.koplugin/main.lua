@@ -105,6 +105,8 @@ function CrossPlay:init()
     pcall(Books.installBeforeYouGo)
     -- Kinda's control centre: opening it with a swipe down no longer sets the brightness slider (crossplay_kinda.lua).
     pcall(KindaFix.installControlCentre)
+    -- Kinda's Settings list gets CrossPlay as its first row (crossplay_kinda.lua).
+    pcall(KindaFix.installSettingsRow)
     -- PocketBook's own Wi-Fi menu is not a sleep and not a turn of the reader (crossplay_nativewifi.lua).
     pcall(NativeWifi.install, require("device"), NetworkMgr)
     -- PocketBook: log what the firmware reports for each front-light change (see crossplay_light.lua).
@@ -135,6 +137,8 @@ function CrossPlay:init()
         -- Bookshelf as home screen: Games, Apps and CrossPlay in its start menu (once; crossplay_home.lua).
         local okb, errb = pcall(Home.addBookshelfShortcuts)
         if not okb then logger.warn("CrossPlay HOME Bookshelf shortcuts failed:", errb) end
+        local okb2, errb2 = pcall(Home.addBookshelfShortcuts2)
+        if not okb2 then logger.warn("CrossPlay HOME Bookshelf shortcuts (2) failed:", errb2) end
     end
 end
 
@@ -148,6 +152,12 @@ function CrossPlay:onDispatcherRegisterActions()
     })
     Dispatcher:registerAction("crossplay_news_refresh", {
         category = "none", event = "CrossPlayNewsRefresh", title = _("CrossPlay: refresh news (feeds due)"), general = true,
+    })
+    Dispatcher:registerAction("crossplay_send_log", {
+        category = "none", event = "CrossPlaySendLog", title = _("CrossPlay: send device log now"), general = true,
+    })
+    Dispatcher:registerAction("crossplay_check_updates", {
+        category = "none", event = "CrossPlayCheckUpdates", title = _("CrossPlay: check for updates"), general = true,
     })
     Dispatcher:registerAction("crossplay_news_refresh_all", {
         category = "none", event = "CrossPlayNewsRefreshAll", title = _("CrossPlay: refresh all news"), general = true,
@@ -542,6 +552,16 @@ end
 
 -- News ---------------------------------------------------------------------
 
+function CrossPlay:onCrossPlaySendLog()
+    self:sendLogNow()
+    return true
+end
+
+function CrossPlay:onCrossPlayCheckUpdates()
+    self:checkForUpdates()
+    return true
+end
+
 function CrossPlay:onCrossPlayNewsRefresh()
     self:refreshNews("due", false)
     return true
@@ -926,7 +946,12 @@ function CrossPlay:addToMainMenu(menu_items)
         text = _("CrossPlay"),
         sorting_hint = "tools",
         sub_item_table = {
-            self:homeScreenMenu(),
+            {
+                text_func = function()
+                    return T(_("Send device log now (last: %1)"), when(self.settings.log_last))
+                end,
+                callback = function() self:sendLogNow() end,
+            },
             {
                 text = _("Sync books now"),
                 callback = function() self:syncBooks(false) end,
@@ -935,105 +960,6 @@ function CrossPlay:addToMainMenu(menu_items)
                 text = _("Refresh news (feeds due)"),
                 help_text = _("Reads the news feeds (HOOPS and the rest of News downloader's list) not read in the last 30 minutes, the one read longest ago first, 45 seconds each, with a download meter, Skip and Stop. A stopped refresh carries on where it stopped next time."),
                 callback = function() self:refreshNews("due", false) end,
-            },
-            {
-                text = _("Refresh all news"),
-                help_text = _("Reads every news feed again, however recently it was read, the one read longest ago first."),
-                callback = function() self:refreshNews("all", false) end,
-            },
-            {
-                text_func = function()
-                    return T(_("Books to sync: %1"), self.settings.scope == "all" and _("whole library") or _("shelf picks"))
-                end,
-                sub_item_table = {
-                    {
-                        text = _("Whole library"),
-                        help_text = _("Every book the server has, whatever was picked for the X4."),
-                        checked_func = function() return self.settings.scope == "all" end,
-                        callback = function() self.settings.scope = "all"; self:save() end,
-                        radio = true,
-                    },
-                    {
-                        text = _("Shelf picks (same as the X4)"),
-                        help_text = _("Only the books ticked in the CrossPoint Relay app's Books tab."),
-                        checked_func = function() return self.settings.scope == "shelf" end,
-                        callback = function() self.settings.scope = "shelf"; self:save() end,
-                        radio = true,
-                    },
-                },
-            },
-            {
-                text = _("Full-size originals"),
-                help_text = _("Download the original EPUB instead of the X4's small e-ink edition for books over 1 MB. The text is identical; pictures are sharper. Takes effect for books not yet downloaded."),
-                checked_func = function() return self.settings.originals end,
-                callback = function() self.settings.originals = not self.settings.originals; self:save() end,
-            },
-            {
-                text_func = function()
-                    local label = ({ ask = _("ask"), download = _("download"), off = _("off") })[self.settings.on_wifi] or _("ask")
-                    return T(_("When Wi-Fi connects: %1"), label)
-                end,
-                help_text = _("Checks for new books when Wi-Fi connects while you are in the library (never while a book is open), at most every few hours."),
-                sub_item_table = {
-                    {
-                        text = _("Ask before downloading"),
-                        checked_func = function() return self.settings.on_wifi == "ask" end,
-                        callback = function() self.settings.on_wifi = "ask"; self:save() end,
-                        radio = true,
-                    },
-                    {
-                        text = _("Download without asking"),
-                        checked_func = function() return self.settings.on_wifi == "download" end,
-                        callback = function() self.settings.on_wifi = "download"; self:save() end,
-                        radio = true,
-                    },
-                    {
-                        text = _("Off"),
-                        checked_func = function() return self.settings.on_wifi == "off" end,
-                        callback = function() self.settings.on_wifi = "off"; self:save() end,
-                        radio = true,
-                    },
-                    {
-                        text = _("Also refresh News (HOOPS and feeds)"),
-                        checked_func = function() return self.settings.on_wifi_news end,
-                        callback = function() self.settings.on_wifi_news = not self.settings.on_wifi_news; self:save() end,
-                        separator = true,
-                    },
-                },
-            },
-            {
-                text_func = function() return T(_("Books folder: %1"), self.settings.books_dir) end,
-                callback = function(touchmenu_instance)
-                    require("ui/downloadmgr"):new{
-                        onConfirm = function(path)
-                            self.settings.books_dir = path
-                            self:save()
-                            if touchmenu_instance then touchmenu_instance:updateItems() end
-                        end,
-                    }:chooseDir(self.settings.books_dir)
-                end,
-                keep_menu_open = true,
-                separator = true,
-            },
-            {
-                text = _("Wi-Fi off when not in use"),
-                help_text = _("KOReader on PocketBook keeps Wi-Fi on once it connects, through sleep too, which drains the battery. With this on, Wi-Fi switches off when the reader sleeps (or KOReader goes to the background) and after 10 minutes without real use while you read. Syncs and downloads bring it back when they need it."),
-                checked_func = function() return self.settings.wifi_saver ~= false end,
-                callback = function()
-                    self.settings.wifi_saver = self.settings.wifi_saver == false
-                    if self.settings.wifi_saver == false then pcall(WifiSaver.stopChecks) end
-                    self:save()
-                end,
-            },
-            {
-                text = _("Progress sync connects quietly"),
-                help_text = _("When a book opens or the reader wakes with Wi-Fi off, Progress sync turns Wi-Fi on in the background instead of showing \"Connecting to Wi-Fi…\" and waiting. Going to sleep offline keeps the position for the next connection. Turn this off to get KOReader's own behaviour back."),
-                checked_func = function() return self.settings.quiet_sync ~= false end,
-                callback = function()
-                    self.settings.quiet_sync = self.settings.quiet_sync == false
-                    self:save()
-                    UIManager:show(InfoMessage:new{ text = _("Takes effect the next time a book is opened."), timeout = 3 })
-                end,
             },
             {
                 text_func = function()
@@ -1046,34 +972,145 @@ function CrossPlay:addToMainMenu(menu_items)
                 keep_menu_open = true,
             },
             {
-                text = _("Test front light (writes to the log)"),
-                help_text = _("Sets the light low, high, warm and cool, a few seconds apart, notes what the reader reports after each step, puts your setting back, and sends the log to your server."),
-                enabled_func = function() return require("device"):isPocketBook() end,
-                callback = function() self:testLight() end,
-            },
-            {
-                text = _("Send device log to server"),
-                help_text = _("KOReader's log (crash.log) goes to your sync server after Sync Books, and from the library when Wi-Fi is on (at most every 30 minutes, never with a book open), so problems can be read there with their times. It can include book titles and Wi-Fi network names, and goes only to your own server."),
-                checked_func = function() return self.settings.send_log end,
-                callback = function() self.settings.send_log = not self.settings.send_log; self:save() end,
-            },
-            {
-                text_func = function()
-                    return T(_("Send device log now (last: %1)"), when(self.settings.log_last))
-                end,
-                callback = function() self:sendLogNow() end,
-                separator = true,
-            },
-            {
                 text = _("Check for CrossPlay updates"),
                 callback = function() self:checkForUpdates() end,
+                separator = true,
+            },
+            self:homeScreenMenu(),
+            {
+                text = _("Books and news"),
+                help_text = _("Which books to sync, the folder, what happens when Wi-Fi connects, and refreshing every news feed."),
+                sub_item_table = {
+                    {
+                        text = _("Refresh all news"),
+                        help_text = _("Reads every news feed again, however recently it was read, the one read longest ago first."),
+                        callback = function() self:refreshNews("all", false) end,
+                    },
+                    {
+                        text_func = function()
+                            return T(_("Books to sync: %1"), self.settings.scope == "all" and _("whole library") or _("shelf picks"))
+                        end,
+                        sub_item_table = {
+                            {
+                                text = _("Whole library"),
+                                help_text = _("Every book the server has, whatever was picked for the X4."),
+                                checked_func = function() return self.settings.scope == "all" end,
+                                callback = function() self.settings.scope = "all"; self:save() end,
+                                radio = true,
+                            },
+                            {
+                                text = _("Shelf picks (same as the X4)"),
+                                help_text = _("Only the books ticked in the CrossPoint Relay app's Books tab."),
+                                checked_func = function() return self.settings.scope == "shelf" end,
+                                callback = function() self.settings.scope = "shelf"; self:save() end,
+                                radio = true,
+                            },
+                        },
+                    },
+                    {
+                        text = _("Full-size originals"),
+                        help_text = _("Download the original EPUB instead of the X4's small e-ink edition for books over 1 MB. The text is identical; pictures are sharper. Takes effect for books not yet downloaded."),
+                        checked_func = function() return self.settings.originals end,
+                        callback = function() self.settings.originals = not self.settings.originals; self:save() end,
+                    },
+                    {
+                        text_func = function()
+                            local label = ({ ask = _("ask"), download = _("download"), off = _("off") })[self.settings.on_wifi] or _("ask")
+                            return T(_("When Wi-Fi connects: %1"), label)
+                        end,
+                        help_text = _("Checks for new books when Wi-Fi connects while you are in the library (never while a book is open), at most every few hours."),
+                        sub_item_table = {
+                            {
+                                text = _("Ask before downloading"),
+                                checked_func = function() return self.settings.on_wifi == "ask" end,
+                                callback = function() self.settings.on_wifi = "ask"; self:save() end,
+                                radio = true,
+                            },
+                            {
+                                text = _("Download without asking"),
+                                checked_func = function() return self.settings.on_wifi == "download" end,
+                                callback = function() self.settings.on_wifi = "download"; self:save() end,
+                                radio = true,
+                            },
+                            {
+                                text = _("Off"),
+                                checked_func = function() return self.settings.on_wifi == "off" end,
+                                callback = function() self.settings.on_wifi = "off"; self:save() end,
+                                radio = true,
+                            },
+                            {
+                                text = _("Also refresh News (HOOPS and feeds)"),
+                                checked_func = function() return self.settings.on_wifi_news end,
+                                callback = function() self.settings.on_wifi_news = not self.settings.on_wifi_news; self:save() end,
+                                separator = true,
+                            },
+                        },
+                    },
+                    {
+                        text_func = function() return T(_("Books folder: %1"), self.settings.books_dir) end,
+                        callback = function(touchmenu_instance)
+                            require("ui/downloadmgr"):new{
+                                onConfirm = function(path)
+                                    self.settings.books_dir = path
+                                    self:save()
+                                    if touchmenu_instance then touchmenu_instance:updateItems() end
+                                end,
+                            }:chooseDir(self.settings.books_dir)
+                        end,
+                        keep_menu_open = true,
+                    },
+                },
             },
             {
-                text = _("About CrossPlay"),
-                callback = function() self:showAbout() end,
-                keep_menu_open = true,
+                text = _("Wi-Fi and battery"),
+                help_text = _("Switching Wi-Fi off when it is not in use, and connecting quietly for Progress sync."),
+                sub_item_table = {
+                    {
+                        text = _("Wi-Fi off when not in use"),
+                        help_text = _("KOReader on PocketBook keeps Wi-Fi on once it connects, through sleep too, which drains the battery. With this on, Wi-Fi switches off when the reader sleeps (or KOReader goes to the background) and after 10 minutes without real use while you read. Syncs and downloads bring it back when they need it."),
+                        checked_func = function() return self.settings.wifi_saver ~= false end,
+                        callback = function()
+                            self.settings.wifi_saver = self.settings.wifi_saver == false
+                            if self.settings.wifi_saver == false then pcall(WifiSaver.stopChecks) end
+                            self:save()
+                        end,
+                    },
+                    {
+                        text = _("Progress sync connects quietly"),
+                        help_text = _("When a book opens or the reader wakes with Wi-Fi off, Progress sync turns Wi-Fi on in the background instead of showing \"Connecting to Wi-Fi…\" and waiting. Going to sleep offline keeps the position for the next connection. Turn this off to get KOReader's own behaviour back."),
+                        checked_func = function() return self.settings.quiet_sync ~= false end,
+                        callback = function()
+                            self.settings.quiet_sync = self.settings.quiet_sync == false
+                            self:save()
+                            UIManager:show(InfoMessage:new{ text = _("Takes effect the next time a book is opened."), timeout = 3 })
+                        end,
+                    },
+                },
             },
-        },
+            {
+                text = _("Log and diagnostics"),
+                help_text = _("Sending the log automatically, the front light test and the version."),
+                sub_item_table = {
+                    {
+                        text = _("Send device log to server"),
+                        help_text = _("KOReader's log (crash.log) goes to your sync server after Sync Books, and from the library when Wi-Fi is on (at most every 30 minutes, never with a book open), so problems can be read there with their times. It can include book titles and Wi-Fi network names, and goes only to your own server."),
+                        checked_func = function() return self.settings.send_log end,
+                        callback = function() self.settings.send_log = not self.settings.send_log; self:save() end,
+                    },
+                    {
+                        text = _("Test front light (writes to the log)"),
+                        help_text = _("Sets the light low, high, warm and cool, a few seconds apart, notes what the reader reports after each step, puts your setting back, and sends the log to your server."),
+                        enabled_func = function() return require("device"):isPocketBook() end,
+                        callback = function() self:testLight() end,
+                    },
+                    {
+                        text = _("About CrossPlay"),
+                        callback = function() self:showAbout() end,
+                        keep_menu_open = true,
+                    },
+                },
+            },
+},
     }
 end
 

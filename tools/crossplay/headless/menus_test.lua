@@ -107,7 +107,8 @@ else
         local ids = {}
         for k = 1, math.min(#items, 6) do ids[#ids + 1] = tostring(items[k].id) end
         local first = {}
-        for _k, it in ipairs(items) do if it.type == "action" then first[#first + 1] = it.id end if #first == 3 then break end end
+        -- (AMBOSS adds its own row ahead of Games; the three are checked in order, not by absolute position.)
+        for _k, it in ipairs(items) do if it.type == "action" and it.id ~= "cp_amboss" then first[#first + 1] = it.id end if #first == 3 then break end end
         check("start menu: Games, Apps, CrossPlay are its first entries",
             first[1] == "cp_games" and first[2] == "cp_apps" and first[3] == "cp_crossplay", table.concat(ids, ","))
         check("done once", G_reader_settings:readSetting("crossplay_bookshelf_shortcuts") == true)
@@ -144,7 +145,7 @@ else
         local names = {}
         local list = w.item_table or (w[1] and w[1].item_table) or {}
         for k = 1, math.min(#list, 4) do names[#names + 1] = label(list[k]) end
-        check("☰ CrossPlay opens CrossPlay's menu (Home screen first)", (names[1] or ""):find("Home screen", 1, true) ~= nil, table.concat(names, " | "))
+        check("☰ CrossPlay opens CrossPlay's menu (Send device log now first)", (names[1] or ""):find("Send device log now", 1, true) ~= nil, table.concat(names, " | "))
         shot("bookshelf-crossplay")
     end)
 end

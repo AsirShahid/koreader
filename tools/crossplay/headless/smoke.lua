@@ -25,11 +25,20 @@ fm.crossplay.settings.on_wifi = "off"
 do
     local items = {}
     fm.crossplay:addToMainMenu(items)
-    local found = false
-    for _, it in ipairs(items.crossplay.sub_item_table) do
-        if it.text == "Test front light (writes to the log)" then found = true end
+    -- Anywhere in CrossPlay's menu: it is under "Log and diagnostics" now that the often-used rows come first.
+    local function find(list, text)
+        for _, it in ipairs(list) do
+            if it.text == text then return true end
+            if type(it.sub_item_table) == "table" and find(it.sub_item_table, text) then return true end
+        end
+        return false
     end
-    check("CrossPlay: Test front light entry", found)
+    check("CrossPlay: Test front light entry", find(items.crossplay.sub_item_table, "Test front light (writes to the log)"))
+    check("CrossPlay: Send device log now is its first row", (function()
+        local first = items.crossplay.sub_item_table[1]
+        local ok, t = pcall(function() return first.text_func and first.text_func() or first.text end)
+        return ok and tostring(t):find("^Send device log now") ~= nil
+    end)())
     check("light probe not installed off PocketBook", require("crossplay_light").installed == false)
 end
 

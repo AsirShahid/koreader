@@ -123,21 +123,29 @@ end
 --- does not list, they came after "More tools": on page 2 of Kinda's Settings > Tools (9 rows a page at the
 --- Verta's size) and of KOReader's own Tools tab, where Asir could not find them (Dec 12).
 M.TOOLS_FIRST = { "shelf_games", "shelf_apps", "crossplay", "crossplay_home", "buttonshortcuts" }
+M.ORDER_TABLES = { "ui/elements/filemanager_menu_order", "ui/elements/reader_menu_order" }
+--- Both menus: the Library's and the reader's. Inside a book they were left out, and CrossPlay sat at row 16 of 21
+--- in Settings > Tools, behind the page break (Asir, Dec 12: "settings, tools, second page, cross play").
 function M.menuOrder()
-    local order = require("ui/elements/filemanager_menu_order")
-    if type(order) ~= "table" or type(order.tools) ~= "table" or order.tools[1] == M.TOOLS_FIRST[1] then return false end
-    local listed = {}
-    for _i, id in ipairs(order.tools) do listed[id] = true end
-    local pos = 1
-    for _i, id in ipairs(M.TOOLS_FIRST) do
-        if not listed[id] then
-            table.insert(order.tools, pos, id)
-            pos = pos + 1
+    local changed = false
+    for _i, modname in ipairs(M.ORDER_TABLES) do
+        local ok, order = pcall(require, modname)
+        if ok and type(order) == "table" and type(order.tools) == "table" and order.tools[1] ~= M.TOOLS_FIRST[1] then
+            local listed = {}
+            for _j, id in ipairs(order.tools) do listed[id] = true end
+            local pos = 1
+            for _j, id in ipairs(M.TOOLS_FIRST) do
+                if not listed[id] then
+                    table.insert(order.tools, pos, id)
+                    pos = pos + 1
+                end
+            end
+            table.insert(order.tools, pos, "----------------------------")
+            logger.info("CrossPlay HOME Tools order (" .. modname:match("[^/]+$") .. "): " .. table.concat(order.tools, " ", 1, math.min(#order.tools, 7)))
+            changed = true
         end
     end
-    table.insert(order.tools, pos, "----------------------------")
-    logger.info("CrossPlay HOME Tools order: " .. table.concat(order.tools, " ", 1, math.min(#order.tools, 7)))
-    return true
+    return changed
 end
 
 --- Bookshelf's start menu (☰) gets Games, Apps and CrossPlay, once (setting crossplay_bookshelf_shortcuts), as
@@ -182,6 +190,49 @@ function M.addBookshelfShortcuts()
     end
     G_reader_settings:saveSetting("crossplay_bookshelf_shortcuts", true)
     logger.info("CrossPlay HOME Bookshelf start menu: added " .. (#added > 0 and table.concat(added, ", ") or "nothing"))
+    return #added > 0
+end
+
+--- A second batch, for the things used often enough to be one tap from ☰: send the log, sync books (Asir, Dec 12:
+--- sending the log took "settings, tools, second page, cross play, second page, send logs"). They run CrossPlay's
+--- dispatcher actions, so they work from the shelf and from a book alike. Once (crossplay_bookshelf_shortcuts_rev 2),
+--- after CrossPlay's own row; anything removed later stays removed.
+M.BOOKSHELF_SHORTCUTS_2 = {
+    { id = "cp_sendlog", type = "action", label = "Send log", icon = "\xEF\x81\xA2",     -- U+F062 arrow up
+      action = { crossplay_send_log = true } },
+    { id = "cp_syncbooks", type = "action", label = "Sync books", icon = "\xEF\x80\xA1", -- U+F021 refresh
+      action = { crossplay_sync_books = true } },
+}
+function M.addBookshelfShortcuts2()
+    if (tonumber(G_reader_settings:readSetting("crossplay_bookshelf_shortcuts_rev")) or 1) >= 2 then return false end
+    local ok, Model = pcall(require, "lib/bookshelf_start_menu_model")
+    if not ok or type(Model) ~= "table" or not Model.load or not Model.save then return false end
+    local items = Model.load()
+    local have, pos = {}, nil
+    for k, it in ipairs(items) do
+        if it.id then have[it.id] = true end
+        if it.id == "cp_crossplay" then pos = k + 1 end
+    end
+    if not pos then
+        -- Shortcuts removed, or the first batch not made yet: leave the menu alone (the first batch adds nothing then).
+        if G_reader_settings:readSetting("crossplay_bookshelf_shortcuts") then
+            G_reader_settings:saveSetting("crossplay_bookshelf_shortcuts_rev", 2)
+        end
+        return false
+    end
+    local added = {}
+    for _i, e in ipairs(M.BOOKSHELF_SHORTCUTS_2) do
+        if not have[e.id] then
+            local copy = {}
+            for k, v in pairs(e) do copy[k] = v end
+            table.insert(items, pos, copy)
+            pos = pos + 1
+            added[#added + 1] = e.label
+        end
+    end
+    if #added > 0 then Model.save(items) end
+    G_reader_settings:saveSetting("crossplay_bookshelf_shortcuts_rev", 2)
+    logger.info("CrossPlay HOME Bookshelf start menu (2): added " .. (#added > 0 and table.concat(added, ", ") or "nothing"))
     return #added > 0
 end
 

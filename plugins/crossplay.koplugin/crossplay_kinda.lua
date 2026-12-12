@@ -1,5 +1,8 @@
 --[[--
-Fixes for Kinda's control centre (the panel a swipe down from the top opens, with Wi-Fi, dark mode, rotate and a
+Fixes and shortcuts for Kinda: the control centre (below) and CrossPlay as the first row of its Settings list
+(addSettingsRow, at the end of this file).
+
+Fix 1: Kinda's control centre (the panel a swipe down from the top opens, with Wi-Fi, dark mode, rotate and a
 brightness slider).
 
 The front light came on by itself whenever the panel was opened by swiping down in a book, even with the light off
@@ -17,6 +20,8 @@ before. Library swipes, which open the panel after the swipe has ended, are not 
 
 local UIManager = require("ui/uimanager")
 local logger = require("logger")
+local has_gettext, gettext = pcall(require, "gettext")
+local _ = has_gettext and gettext or function(text) return text end
 
 local Kinda = {
     HOLD_LIMIT_S = 3,
@@ -66,6 +71,55 @@ function Kinda.installControlCentre()
                 if top and top.name == "kinda_control_centre" then Kinda.guardPanel(top) end
             end)
             if not okp then logger.warn("CrossPlay KINDA control centre guard failed:", err) end
+        end
+        return shown
+    end
+    return true
+end
+
+--- CrossPlay as the first row of Kinda's Settings list (Settings > CrossPlay), so Send log, Sync books and Check for
+--- updates are two taps from the toolbar's ⋮ instead of Settings > Tools > (page 2) > CrossPlay > (page 2) > Send log
+--- (Asir, Dec 12). Kinda builds that list from a fixed table of rows with a `refs` lookup in KOReader's menu
+--- ("crossplay/*" = the entries of CrossPlay's own menu), so a row of the same shape opens CrossPlay's menu as a
+--- Kinda list, with its checkmarks, submenus and callbacks working as they do elsewhere in Settings.
+Kinda.SETTINGS_ROW = { title = "CrossPlay", icon = "appbar.tools", summary = "Send log, sync books, updates",
+    refs = { "crossplay/*" } }
+
+function Kinda.addSettingsRow(page)
+    if type(page) ~= "table" or type(page.rows) ~= "table" then return false end
+    for _i, r in ipairs(page.rows) do if r.crossplay_row then return false end end
+    local row = {}
+    for k, v in pairs(Kinda.SETTINGS_ROW) do row[k] = v end
+    row.crossplay_row = true
+    row.title = _(row.title)
+    row.summary = _(row.summary)
+    table.insert(page.rows, 1, row)
+    -- Kinda shrinks the rows just enough to keep every one on screen (kinda/settings_page.lua Page:init).
+    local okU, UI = pcall(require, "kinda/ui")
+    local pad = okU and UI and UI.S and UI.S(8) or 8
+    local fit = math.floor((require("device").screen:getHeight() - page.header_h - pad) / math.max(1, #page.rows))
+    page.row_h = math.min(page.row_h, fit)
+    return true
+end
+
+--- Wraps Kinda's Settings page `show` once. False when Kinda is not loaded or has changed beyond this hook.
+function Kinda.installSettingsRow()
+    local ok, SP = pcall(require, "kinda/settings_page")
+    if not ok or type(SP) ~= "table" or type(SP.show) ~= "function" or type(SP.is_shown) ~= "function" then return false end
+    if SP.crossplay_wrapped then return true end
+    SP.crossplay_wrapped = true
+    local show = SP.show
+    SP.crossplay_orig_show = show -- the tests' way back to Kinda's own, for a run without this hook
+    SP.show = function(...)
+        local was_shown = SP.is_shown()
+        local shown = show(...)
+        if shown and not was_shown then
+            local okp, err = pcall(function()
+                local stack = UIManager._window_stack
+                local top = stack and stack[#stack] and stack[#stack].widget
+                if top and top.name == "kinda_settings" then Kinda.addSettingsRow(top) end
+            end)
+            if not okp then logger.warn("CrossPlay KINDA settings row failed:", err) end
         end
         return shown
     end
