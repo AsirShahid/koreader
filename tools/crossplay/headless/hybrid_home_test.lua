@@ -17,6 +17,7 @@ local FM = require("apps/filemanager/filemanager")
 local shots = os.getenv("KO_SHOTS")
 local phase = os.getenv("HYBRID_PHASE") or "a"
 local book = os.getenv("HYBRID_BOOK")
+local image = book:match("^(.+)/") .. "/xkcd/img/3334.png"
 
 local failed = 0
 local function check(name, ok, extra)
@@ -138,6 +139,11 @@ if phase == "a" then
         Home.set("bookshelf_kinda", pluginsDir())
         saved = G_reader_settings:readSetting("crossplay_kinda_saved")
         check("hybrid entered afresh: size recorded unset and set to Standard", saved and saved.ui_size == "unset" and kinda().ui_size == "standard", tostring(kinda().ui_size))
+        -- Just before restart: the user opened an xkcd PNG from the file browser after a book.
+        local history = require("readhistory")
+        history:addItem(book)
+        history:addItem(image)
+        check("image was last before restart", G_reader_settings:readSetting("lastfile") == image)
         G_reader_settings:flush()
     end)
 elseif phase == "b" then
@@ -153,13 +159,24 @@ elseif phase == "b" then
         check("Tools row title names the hybrid", title == "Home screen: Bookshelf + Kinda's reading menus", title)
         shot("hybrid-bookshelf")
         local bw = top()
+        local card = bw and bw._hero_card
+        local repo = require("lib/bookshelf_book_repository")
+        local history = require("readhistory")
+        check("restart after image: top card shows the previous book", card and card.book and card.book.filepath == book,
+            tostring(card and card.book and card.book.filepath))
+        check("image still last in KOReader, with original history order", G_reader_settings:readSetting("lastfile") == image
+            and history.hist[1].file == image and history.hist[2].file == book)
+        local saved = history.hist
+        history.hist = { saved[1] }
+        check("no actual books read: welcome remains", repo.currentFilepath() == nil)
+        history.hist = saved
         check("book opened from the shelf itself", bw and bw._launchReader ~= nil)
-        bw:_launchReader(book)
+        if card and card.book then card.on_tap(card.book) else bw:_launchReader(book) end
     end)
     local p0
     step(5, function()
         clearNotices()
-        check("book open on top of the shelf", topName() == "reader", stack())
+        check("book open on top of the shelf", topName() == "reader" and ReaderUI.instance.document.file == book, stack())
         p0 = ReaderUI.instance.document:getCurrentPage()
         tapAt(536, 724)
     end)
@@ -195,6 +212,9 @@ elseif phase == "b" then
     step(3, function()
         check("toolbar Home closes the book and shows Bookshelf", topName() == "bookshelf" and ReaderUI.instance == nil, stack())
         check("Kinda Home was not built", not stack():find("kinda_home", 1, true), stack())
+        local card = top()._hero_card
+        check("after reading: book still current", card and card.book and card.book.filepath == book
+            and G_reader_settings:readSetting("lastfile") == book)
         shot("hybrid-after-home")
         tapKey("Home")
     end)

@@ -136,6 +136,8 @@ function CrossPlay:init()
     -- The library opening (at start, or after closing a book with Wi-Fi still on) is a quiet moment.
     if not self.ui.document then
         self:scheduleLogUpload()
+        local okf, errf = pcall(Books.installBookshelfFallback)
+        if not okf then logger.warn("CrossPlay BOOKS current book fallback failed:", errf) end
         -- Bookshelf as home screen: Games, Apps and CrossPlay in its start menu (once; crossplay_home.lua).
         local okb, errb = pcall(Home.addBookshelfShortcuts)
         if not okb then logger.warn("CrossPlay HOME Bookshelf shortcuts failed:", errb) end

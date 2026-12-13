@@ -10,7 +10,8 @@ CACHE=${CROSSPLAY_CACHE:-$HOME/.cache/crossplay-headless}
 TP="$CACHE/thirdparty"
 "$ROOT/tools/crossplay/thirdparty.sh" "$TP" "$TP/.dl" > "$SHOTS/thirdparty.log" 2>&1 || { cat "$SHOTS/thirdparty.log"; exit 1; }
 H=$(mktemp -d "$CACHE/hybrid.XXXXXX")
-mkdir -p "$H/books" "$H/plugins"
+mkdir -p "$H/books/xkcd/img" "$H/plugins"
+cp "$ROOT/resources/koreader.png" "$H/books/xkcd/img/3334.png"
 python3 - "$H/books" <<'EOF'
 import sys, zipfile, os
 out = sys.argv[1]

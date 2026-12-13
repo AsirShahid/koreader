@@ -126,6 +126,32 @@ function Books.articleClosed(file, ui)
     return true
 end
 
+--- Bookshelf 6.9.0 leaves the current-book panel empty after opening a PNG in the
+-- file browser. Let Bookshelf pick first, then look past images for the newest
+-- readable book. Never rewrite KOReader's lastfile, history or document settings.
+function Books.installBookshelfFallback()
+    if G_reader_settings:readSetting("start_with") ~= "bookshelf" then return end
+    local ok, repo = pcall(require, "lib/bookshelf_book_repository")
+    if not ok or type(repo) ~= "table" or repo.crossplay_image_fallback
+        or type(repo.currentFilepath) ~= "function" or type(repo.isBookFile) ~= "function" then return end
+    local registry = require("document/documentregistry")
+    local history = require("readhistory")
+    local current = repo.currentFilepath
+    repo.currentFilepath = function(...)
+        local file = current(...)
+        if file then return file end
+        local last = G_reader_settings:readSetting("lastfile")
+        if type(last) ~= "string" or not registry:isImageFile(last) then return nil end
+        for _, item in ipairs(history.hist) do
+            if item.select_enabled and repo.isBookFile(item.file) and lfs.attributes(item.file, "mode") == "file" then
+                return item.file
+            end
+        end
+        return nil
+    end
+    repo.crossplay_image_fallback = true
+end
+
 -- Before you go ----------------------------------------------------------------------------------------
 
 local function topPage()
