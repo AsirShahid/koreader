@@ -132,6 +132,33 @@ local function listChecks(where, tag)
     return true
 end
 
+-- Send and Check are not navigation. After dismissing their result, the same
+-- list should be on top and Back should go up one level, not to the book.
+local function checkStay(where, tag)
+    if not listChecks(where, tag) then return end
+    local list = top()
+    local function action(row, key, label)
+        local before = calls[key]
+        tapAt(300, list.header_h + math.floor(list.row_h * (row - 0.5)))
+        check(where .. ": " .. label .. " runs once", calls[key] == before + 1)
+        clear()
+        check(where .. ": " .. label .. " keeps CrossPlay open", top() == list, topName())
+    end
+    action(1, "log", "Send log")
+    if top() ~= list then
+        -- Also catch Check closing the menu if Send is broken independently.
+        viaSettings(where, tag)
+        list = top()
+    end
+    action(5, "update", "Check for updates")
+    if top() == list then
+        shot("reach-" .. tag .. "-after-check")
+        list:onBack()
+        check(where .. ": Back returns to Settings", topName() == "kinda_settings", topName())
+        SP.close_all()
+    end
+end
+
 step(6, function()
     clear()
     check("Bookshelf with Kinda loaded", topName() == "bookshelf" and package.loaded["kinda/settings_page"] ~= nil, topName())
@@ -142,14 +169,10 @@ step(6, function()
     viaSettings("Library", "library")
 end)
 step(1.5, function()
-    if not listChecks("Library", "library") then return end
-    local list = top()
-    local before = calls.log
-    tapAt(300, list.header_h + math.floor(list.row_h / 2))
-    check("Library: tapping Send device log now sends the log, 2 taps from Settings", calls.log == before + 1, tostring(calls.log - before))
+    checkStay("Library", "library")
 end)
 step(1, function()
-    check("Library: the menus close, nothing left open", topName() == "bookshelf", topName())
+    check("Library: explicitly closing Settings returns to Bookshelf", topName() == "bookshelf", topName())
     -- Dispatcher actions (gestures, ☰)
     local Dispatcher = require("dispatcher")
     local b = { log = calls.log, sync = calls.sync, update = calls.update }
@@ -219,14 +242,10 @@ step(6, function()
     viaSettings("In a book", "book")
 end)
 step(1.5, function()
-    if not listChecks("In a book", "book") then return end
-    local list = top()
-    local before = calls.log
-    tapAt(300, list.header_h + math.floor(list.row_h / 2))
-    check("In a book: Send device log now sends the log", calls.log == before + 1, tostring(calls.log - before))
+    checkStay("In a book", "book")
 end)
 step(1, function()
-    check("In a book: back on the page afterwards", topName() == "reader", topName())
+    check("In a book: explicitly closing Settings returns to the page", topName() == "reader", topName())
     local Dispatcher = require("dispatcher")
     local b = { log = calls.log, sync = calls.sync, update = calls.update }
     Dispatcher:execute({ crossplay_send_log = true })

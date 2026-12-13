@@ -958,6 +958,7 @@ function CrossPlay:addToMainMenu(menu_items)
                     return T(_("Send device log now (last: %1)"), when(self.settings.log_last))
                 end,
                 callback = function() self:sendLogNow() end,
+                keep_menu_open = true,
             },
             {
                 text = _("Sync books now"),
@@ -981,6 +982,7 @@ function CrossPlay:addToMainMenu(menu_items)
             {
                 text = _("Check for CrossPlay updates"),
                 callback = function() self:checkForUpdates() end,
+                keep_menu_open = true,
                 separator = true,
             },
             self:homeScreenMenu(),
