@@ -49,3 +49,12 @@ guard told it is a real sleep. It is also offered where KOReader hides it becaus
 `ButtonShortcuts SLEEP action: sleep`. Hold Menu does nothing while "Power button sleeps" is on (that key is the power
 button), so bind Sleep to Hold Home, Hold Page back/forward or Both page buttons.
 Test: `tools/crossplay/headless/sleep_action_test.lua`.
+
+## Sleep trace (log)
+
+Every sleep this plugin asks for (power button or the Sleep action) writes one line when KOReader comes back:
+`ButtonShortcuts SLEEP trace: <what> asked; locked after <s> s; resumed <s> s later (<n> s on the wall clock, CPU asleep
+about <n> s): slept` or `BOUNCED, the CPU never slept`, then the events that reached KOReader meanwhile (keys, gestures,
+rotations, with their time). The monotonic clock stops while the CPU sleeps and the wall clock does not, so the difference
+says whether it really slept; under 3 s counts as a bounce. `the firmware did not lock within 15 s` means the lock request
+was not taken. Test: `tools/crossplay/headless/sleep_trace_test.lua`.

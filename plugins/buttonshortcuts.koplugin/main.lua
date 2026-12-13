@@ -478,11 +478,65 @@ function Core.sleepNow(label)
     local NW = nativeWifi()
     if NW then NW.sleepPressed() end
     logger.info("ButtonShortcuts " .. label .. ": sleep")
+    Core.traceStart(label)
     UIManager:nextTick(function()
         local Device = require("device")
         local ok, err = pcall(Device.suspend, Device)
         if not ok then logger.err("ButtonShortcuts sleep failed:", err) end
     end)
+end
+
+--- One log line per sleep we ask for: did the firmware lock, how soon did KOReader come back, did the CPU really
+-- sleep in between (the wall clock runs on while asleep, the monotonic clock one does not), and what reached KOReader
+-- meanwhile. A sleep that "bounces" (resumed after a few seconds with the CPU never asleep) shows what undid the lock.
+Core.TRACE_LOCK_WAIT_S = 15
+local TRACE_EVENTS_MAX = 10
+
+function Core.traceStart(label)
+    local tr = { label = label, mono = monoMs(), wall = os.time(), events = {} }
+    Core.trace = tr
+    UIManager:scheduleIn(Core.TRACE_LOCK_WAIT_S, function()
+        if Core.trace == tr and not tr.done and not tr.locked_ms then
+            tr.done = true
+            logger.info(string.format("ButtonShortcuts SLEEP trace: %s asked; the firmware did not lock within %g s%s", label,
+                Core.TRACE_LOCK_WAIT_S, Core.traceEventsText(tr)))
+        end
+    end)
+end
+
+function Core.traceEventsText(tr)
+    if #tr.events == 0 then return "" end
+    return "; events: " .. table.concat(tr.events, ", ")
+end
+
+--- Called with every event that goes through UIManager:sendEvent while a sleep is in flight.
+function Core.traceEvent(event)
+    local tr = Core.trace
+    if not tr or tr.done or #tr.events >= TRACE_EVENTS_MAX then return end
+    local handler = event and event.handler
+    if type(handler) ~= "string" then return end
+    local name = handler:gsub("^on", "")
+    local key = event.args and event.args[1]
+    if type(key) == "table" and key.key then name = name .. " " .. tostring(key.key)
+    elseif type(key) == "table" and key.ges then name = name .. " " .. tostring(key.ges) end
+    table.insert(tr.events, string.format("%s @%.1fs", name, (monoMs() - tr.mono) / 1000))
+end
+
+function Core.traceLocked()
+    local tr = Core.trace
+    if tr and not tr.done and not tr.locked_ms then tr.locked_ms = monoMs() - tr.mono end
+end
+
+function Core.traceResumed()
+    local tr = Core.trace
+    if not tr or tr.done then return end
+    tr.done = true
+    local mono_s = (monoMs() - tr.mono) / 1000
+    local wall_s = os.time() - tr.wall
+    local asleep = math.max(wall_s - mono_s, 0)
+    logger.info(string.format("ButtonShortcuts SLEEP trace: %s asked; %s; resumed %.1f s later (%d s on the wall clock, CPU asleep about %d s): %s%s",
+        tr.label, tr.locked_ms and string.format("locked after %.1f s", tr.locked_ms / 1000) or "never locked",
+        mono_s, wall_s, asleep, asleep >= 3 and "slept" or "BOUNCED, the CPU never slept", Core.traceEventsText(tr)))
 end
 
 --- Makes the Sleep action (Button shortcuts holds, gestures, profiles) a real sleep on the Verta. The action sends
@@ -508,6 +562,7 @@ function Core.onSleepAction()
 end
 
 function Core.onResumed()
+    pcall(Core.traceResumed)
     Core.last_wake_ms = monoMs()
     Core.wake_keys, Core.wake_key_count = {}, 0
     Core.menu_down_at = nil
@@ -792,6 +847,7 @@ function Core.install()
     Core.orig_sendEvent = UIManager.sendEvent
     UIManager.sendEvent = function(self, event)
         local handler = event and event.handler
+        if Core.trace and not Core.trace.done then pcall(Core.traceEvent, event) end
         if handler == "onRequestSuspend" and Core.sleep_action then
             local ok, err = pcall(Core.onSleepAction)
             if not ok then logger.err("buttonshortcuts: sleep action error", err) end
@@ -844,6 +900,10 @@ function ButtonShortcuts:init()
     pcall(Core.watchSensor, require("device"))
     pcall(Core.installSleepAction, require("device"))
     self.ui.menu:registerToMainMenu(self)
+end
+
+function ButtonShortcuts:onSuspend()
+    pcall(Core.traceLocked)
 end
 
 function ButtonShortcuts:onResume()
