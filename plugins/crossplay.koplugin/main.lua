@@ -619,11 +619,28 @@ function CrossPlay:noteBattery(reason)
     local ok, err = pcall(function()
         local Device = require("device")
         if not Device:hasBattery() then return end
-        if Battery.note(Device:getPowerDevice(), self.settings, reason, function(line) logger.info(line) end) then
+        -- Share one volatile window between the library and reader instances.
+        CrossPlay.battery_trace = self.settings.send_log and (CrossPlay.battery_trace or {}) or nil
+        if Battery.note(Device:getPowerDevice(), self.settings, reason, function(line) logger.info(line) end,
+                nil, CrossPlay.battery_trace) then
             self:save()
         end
     end)
     if not ok then logger.warn("CrossPlay BATTERY reading failed:", err) end
+end
+
+local function checkpoint(self, page)
+    if self.settings.send_log and CrossPlay.battery_trace then
+        pcall(Battery.checkpoint, CrossPlay.battery_trace, page)
+    end
+end
+
+function CrossPlay:onPageUpdate()
+    checkpoint(self, true)
+end
+
+function CrossPlay:onFrontlightStateChanged()
+    checkpoint(self, false)
 end
 
 -- On PocketBook these also come when KOReader goes to the background (Home), so "sleep" covers both.
@@ -652,6 +669,7 @@ function CrossPlay:onSuspend()
 end
 
 function CrossPlay:onNetworkDisconnected()
+    checkpoint(self, false)
     pcall(WifiSaver.stopChecks)
 end
 function CrossPlay:onResume()
@@ -1119,9 +1137,13 @@ function CrossPlay:addToMainMenu(menu_items)
                 sub_item_table = {
                     {
                         text = _("Send device log to server"),
-                        help_text = _("KOReader's log (crash.log) goes to your sync server after Sync Books, and from the library when Wi-Fi is on (at most every 30 minutes, never with a book open), so problems can be read there with their times. It can include book titles and Wi-Fi network names, and goes only to your own server."),
+                        help_text = _("Sends KOReader's log to your server after Sync Books and on Wi-Fi connection (at most once every 30 minutes for that trigger, even with a book open). It can include book titles and network names. Battery diagnostics record page update counts, CPU time and occasional battery and light readings. They do not wake the reader or start Wi-Fi."),
                         checked_func = function() return self.settings.send_log end,
-                        callback = function() self.settings.send_log = not self.settings.send_log; self:save() end,
+                        callback = function()
+                            self.settings.send_log = not self.settings.send_log
+                            CrossPlay.battery_trace = nil
+                            self:save()
+                        end,
                     },
                     {
                         text = _("Test front light (writes to the log)"),

@@ -11,7 +11,8 @@ The last reading is kept in CrossPlay's settings, so a KOReader restart or a pow
 "since last" figure. Elapsed time is wall-clock (os.time), which keeps running while the reader sleeps;
 a clock that moved backwards gives no rate.
 
-Plain logic first (tested in tools/crossplay/battery); read() needs KOReader's power device.
+When log sharing is enabled, the same foreground line can include [use ...]. No additional
+uploads. The three-minute limit applies only to optional activity readings, never to boundaries.
 ]]
 
 local Battery = {}
@@ -63,14 +64,67 @@ function Battery.line(cur, reason, now, last)
     return s .. ")"
 end
 
+-- Not wall time: Linux CLOCK_MONOTONIC excludes suspension. os.clock is CPU time
+-- in the KOReader process, not device-wide load or the time spent in child jobs.
+local function clocks()
+    local time = require("ui/time")
+    return time.to_s(time.monotonic()), os.clock()
+end
+
+local function light(powerd)
+    local ok, v = pcall(powerd.frontlightIntensity, powerd)
+    return ok and type(v) == "number" and v >= 0 and v <= 100 and math.floor(v) or "?"
+end
+
+-- Only compare readings from the same foreground interval, never across a restart or sleep.
+local function boundary(trace, powerd, reason, cur, now, read_clocks)
+    local old = trace.start
+    trace.start = nil
+    local mono, cpu = read_clocks()
+    local level = light(powerd)
+    if not reason:match("^sleep") then
+        trace.start = { t = now, pct = cur.pct, mono = mono, cpu = cpu, light = level,
+            pages = 0, samples = {}, powerd = powerd, last = now }
+    end
+    if not old or reason == "start" or reason == "wake" or now <= old.t or mono < old.mono then return end
+    local proc = cpu >= old.cpu and old.cpu >= 0 and string.format("%.1f", cpu - old.cpu) or "?"
+    return string.format(" [use prev=%d wall=%d mono=%.0f cpu=%s pages=%d light=%s:%s samples=%s]",
+        old.pct, now - old.t, mono - old.mono, proc, old.pages, old.light, level,
+        #old.samples == 0 and "-" or table.concat(old.samples, ","))
+end
+
+-- Piggyback on normal foreground activity. No timer, network lookup, setting
+-- update or log write here. One gauge read at most every three minutes across
+-- all event types. Keep the last eight samples (offset:charge[%][c]:light).
+function Battery.checkpoint(trace, page, now)
+    local w = trace and trace.start
+    if not w then return end
+    if page then w.pages = w.pages + 1 end -- PageUpdate events, not unique pages
+    now = now or os.time()
+    if now - w.last < 180 then return end
+    w.last = now
+    local cur = Battery.read(w.powerd)
+    if not cur then return end
+    if #w.samples == 8 then table.remove(w.samples, 1) end
+    w.samples[#w.samples + 1] = string.format("%d:%d%s:%s", now - w.t, cur.pct,
+        cur.charging and "c" or "", light(w.powerd))
+end
+
 --- Reads, logs and remembers. settings: CrossPlay's settings table (battery_last is kept there).
 -- Returns the line, or nil without a reading. log(line) writes it.
-function Battery.note(powerd, settings, reason, log, now)
+function Battery.note(powerd, settings, reason, log, now, trace, read_clocks)
     local cur = Battery.read(powerd)
-    if not cur then return nil end
+    if not cur then
+        if trace then trace.start = nil end
+        return nil
+    end
     now = now or os.time()
     local last = settings and settings.battery_last
     local line = Battery.line(cur, reason, now, last)
+    if trace then
+        local ok, suffix = pcall(boundary, trace, powerd, reason, cur, now, read_clocks or clocks)
+        if ok and suffix then line = line .. suffix end
+    end
     if log then log(line) end
     if settings then settings.battery_last = { pct = cur.pct, t = now, charging = cur.charging } end
     return line
