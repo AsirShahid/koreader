@@ -45,7 +45,7 @@ q, off = W.step(5000, 100, 1, false)
 check(q == 0 and not off, "counter went back (interface reset): start over")
 q, off = W.step(nil, 100, 1, false)
 check(q == 0 and not off, "no reading: keep")
-q, off = W.step(0, 8 * 1024, 1, false)
+q, off = W.step(0, 4 * 1024, 1, false)
 check(q == 0 and not off, "exactly the limit counts as use")
 
 -- off / onSuspend / checks with stubs.
@@ -81,6 +81,16 @@ local function advance(s)
     for _i, d in ipairs(due) do d.fn() end
 end
 
+-- Two quiet half-minute windows, not a full two minutes of idle radio time.
+wifi = true
+W.startChecks()
+advance(30)
+check(wifi and W.quiet == 1, "one idle half-minute is not enough")
+advance(30)
+check(not wifi and disabled == 1 and power[1] == 0, "idle radio off at 60 s")
+W.stopChecks()
+wifi, disabled, power = true, 0, {}
+
 -- Sleep with Wi-Fi on: off on the next tick (after the other Suspend handlers), radio powered down.
 check(W.onSuspend() == true and disabled == 0, "sleep: not yet (other Suspend handlers first)")
 ticks[1](); ticks = {}
@@ -100,7 +110,7 @@ check(wifi and W.quiet == 0, "a job running: kept, count reset")
 busy = false; tx = tx + 100; advance(60)
 tx = tx + 100; advance(60)
 check(not wifi and disabled == 1 and power[1] == 0, "two quiet windows: off")
-check(logger.lines[#logger.lines]:find("idle 2 min", 1, true) ~= nil, "logged as idle 2 min")
+check(logger.lines[#logger.lines]:find("idle 1 min", 1, true) ~= nil, "logged as idle 1 min")
 check(#scheduled == 0, "no checks left once off")
 
 -- Sleep when REQ_KEYLOCK dropped NET_CONNECTED right before Suspend (isWifiOn() false, on_since set): still powers radio off.

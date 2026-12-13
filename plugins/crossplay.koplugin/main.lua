@@ -1093,7 +1093,7 @@ function CrossPlay:addToMainMenu(menu_items)
                 sub_item_table = {
                     {
                         text = _("Wi-Fi off when not in use"),
-                        help_text = _("KOReader on PocketBook keeps Wi-Fi on once it connects, through sleep too, which drains the battery. With this on, Wi-Fi switches off when the reader sleeps (or KOReader goes to the background) and after 10 minutes without real use while you read. Syncs and downloads bring it back when they need it."),
+                        help_text = _("KOReader on PocketBook keeps Wi-Fi on once it connects, through sleep too, which drains the battery. With this on, Wi-Fi switches off when the reader sleeps (or KOReader goes to the background) and after about one minute without real use while you read. Syncs and downloads bring it back when they need it."),
                         checked_func = function() return self.settings.wifi_saver ~= false end,
                         callback = function()
                             self.settings.wifi_saver = self.settings.wifi_saver == false

@@ -97,9 +97,22 @@ UIManager:scheduleIn(4, function()
     check("open offline: no blocking connect (NetConnect)", turn_on_calls == 0, turn_on_calls .. " call(s)")
     check("open offline: Wi-Fi asked for in the background", netagentCalls():find("wifi on | connect", 1, true) ~= nil, netagentCalls())
     check("no pull yet (nothing to pull from)", pulls == 0)
-    -- Wi-Fi comes up: KOReader's connectivity check sees it, announces it, Progress sync pulls.
+    -- Two interrupted background connects and a fresh one. A stale KOReader poll
+    -- used to broadcast NetworkConnected *before* calling its completion handler.
+    local connections = 0
+    local broadcast = UIManager.broadcastEvent
+    UIManager.broadcastEvent = function(self, ev, ...)
+        if ev.handler == "onNetworkConnected" then connections = connections + 1 end
+        return broadcast(self, ev, ...)
+    end
+    Quiet.onSuspend()
+    Quiet.connect("quick wake")
+    Quiet.onSuspend()
+    Quiet.connect("real wake")
     online = true
     UIManager:scheduleIn(2, function()
+        UIManager.broadcastEvent = broadcast
+        check("only the live attempt announced the connection", connections == 1, connections .. " announcements")
         check("connected: Progress sync pulled", pulls >= 1, pulls .. " pull(s)")
         check("still no box", connectingBoxes() == 0)
         -- Wi-Fi drops (PocketBook does in sleep), then the reader goes to sleep with the book open.

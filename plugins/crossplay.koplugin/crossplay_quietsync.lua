@@ -12,7 +12,7 @@ Here those automatic calls never take the foreground path. For a call that would
 (ensure_networking, not interactive, not online):
   * a pull (book opened, reader woke): Wi-Fi is brought up in the background with the firmware's own
     commands (`netagent wifi on`, `netagent connect`: what NetConnect runs, per the device log), and
-    KOReader's connectivity check announces NetworkConnected when it is up. Progress sync then sends anything
+    one cancellable check announces NetworkConnected when it is up. Progress sync then sends anything
     queued and pulls (its own NetworkConnected handler), and CrossPlay's background jobs run as on any connect.
   * a push (going to sleep): the position is queued (KOSyncQueue, as the fork already does when a book is
     closed offline) and goes up on the next connection.
@@ -28,7 +28,8 @@ local logger = require("logger")
 
 local Quiet = {
     NETAGENT = "/usr/bin/netagent",
-    GIVE_UP_S = 45,         -- NetworkMgr's connectivity check gives up after 45 s as well
+    GIVE_UP_S = 45,
+    POLL_S = 1,             -- only while a background connection is pending
     RETRY_AFTER_S = 30 * 60,
     KEEPALIVE_S = 30,       -- as KOReader's keepWifiAlive (inkview NetMgrPing every 30 s)
     connecting_since = nil,
@@ -71,6 +72,13 @@ local function deps()
         lfs = require("libs/libkoreader-lfs"),
         run = os.execute,
         now = os.time,
+        announce = function(mgr)
+            -- PocketBook uses inkview, not a wpa_supplicant lease. Mirror the
+            -- successful Wi-Fi restore without touching manual callback state.
+            mgr.wifi_was_on = true
+            G_reader_settings:makeTrue("wifi_was_on")
+            require("ui/uimanager"):broadcastEvent(require("ui/event"):new("NetworkConnected"))
+        end,
     }
 end
 Quiet.deps = deps
@@ -101,9 +109,14 @@ function Quiet.powerOffRadio(why)
     return true
 end
 
+local function cancelPoll()
+    if Quiet.poll then Quiet.deps().UIManager:unschedule(Quiet.poll) end
+    Quiet.poll, Quiet.connecting_since = nil, nil
+end
+
 function Quiet.onSuspend()
     if not Quiet.connecting_since then return false end
-    Quiet.connecting_since = nil
+    cancelPoll()
     Quiet.powerOffRadio("sleep during connect")
     return true
 end
@@ -121,24 +134,40 @@ function Quiet.connect(why)
         logger.info("CrossPlay WIFI quiet: no " .. Quiet.NETAGENT .. "; " .. tostring(why) .. " waits for Wi-Fi")
         return false
     end
+    local mgr = d.NetworkMgr
+    if mgr.pending_connection or mgr.pending_connectivity_check then return false end
+    cancelPoll()
     Quiet.connecting_since = now
     logger.info("CrossPlay WIFI quiet: connecting in the background for " .. tostring(why))
     d.run(Quiet.command())
-    local started = now
-    -- No widget: no box, and no "Error connecting" message if it fails.
-    d.NetworkMgr:scheduleConnectivityCheck(function()
-        Quiet.connecting_since, Quiet.failed_at = nil, nil
-        logger.info(string.format("CrossPlay WIFI quiet: connected after %d s", d.now() - started))
-        keepAlive()
-    end)
-    d.UIManager:scheduleIn(Quiet.GIVE_UP_S + 2, function()
-        if Quiet.connecting_since == started then
-            Quiet.connecting_since = nil
-            Quiet.failed_at = d.now()
-            logger.info(string.format("CrossPlay WIFI quiet: not connected after %d s; sync waits for Wi-Fi", Quiet.GIVE_UP_S))
-            Quiet.powerOffRadio("not connected")
+    -- KOReader's shared connectivityCheck broadcasts before its callback and
+    -- unscheduling it would also cancel a manual connection. Own only this timer.
+    -- Compare closures, not timestamps: two wakes can be in the same second.
+    local function poll()
+        if Quiet.poll ~= poll then return end
+        if mgr.pending_connection or mgr.pending_connectivity_check then
+            cancelPoll() -- a manual connection took over; leave its radio alone
+            return
         end
-    end)
+        local elapsed = d.now() - now
+        mgr:queryNetworkState()
+        if mgr.is_connected then
+            cancelPoll()
+            Quiet.failed_at = nil
+            logger.info(string.format("CrossPlay WIFI quiet: connected after %d s", elapsed))
+            keepAlive()
+            d.announce(mgr)
+        elseif elapsed >= Quiet.GIVE_UP_S or elapsed < 0 then
+            cancelPoll()
+            Quiet.failed_at = d.now()
+            logger.info(string.format("CrossPlay WIFI quiet: not connected after %d s; sync waits for Wi-Fi", elapsed))
+            Quiet.powerOffRadio("not connected")
+        else
+            d.UIManager:scheduleIn(Quiet.POLL_S, poll)
+        end
+    end
+    Quiet.poll = poll
+    d.UIManager:scheduleIn(Quiet.POLL_S, poll)
     return true
 end
 

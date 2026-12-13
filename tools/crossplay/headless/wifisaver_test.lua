@@ -1,5 +1,5 @@
 -- Wi-Fi off when not in use (crossplay_wifisaver.lua), headless, with a book open and the real Progress sync.
--- Wi-Fi, /proc and the radio are stand-ins; the check period is shortened (1 s for 5 min).
+-- Wi-Fi, /proc and the radio are stand-ins; the check period is shortened (1 s for 30 s).
 -- WIFI_OLD=1 runs with the switch off (the old behaviour): it must fail.
 -- Run: tools/crossplay/wifisaver/run_e2e.sh [SHOTS]
 local UIManager = require("ui/uimanager")
@@ -65,7 +65,10 @@ end
 local function seen(pat) for _i, l in ipairs(logs) do if l:find(pat, 1, true) then return l end end end
 
 ReaderUI:showReader(os.getenv("WIFI_BOOK"))
-UIManager:scheduleIn(4, function()
+-- The library schedules background book and stats checks at +3 and +5 s. They
+-- correctly reset the idle count. Start the accelerated clock after both finish.
+UIManager:scheduleIn(9, function()
+    check("idle fixture has no background job", not W.deps().busy())
     -- 1. Reading with Wi-Fi on: a sync moves data, then nothing but the firmware's pings.
     UIManager:broadcastEvent(Event:new("NetworkConnected"))
     tx = 60000
@@ -75,7 +78,7 @@ UIManager:scheduleIn(4, function()
         UIManager:scheduleIn(1.0, function()
             tx = tx + 1500
             UIManager:scheduleIn(1.2, function()
-                check("10 quiet minutes while reading: Wi-Fi off", not online, table.concat(seq, ", "))
+                check("two quiet windows while reading: Wi-Fi off", not online, table.concat(seq, ", "))
                 check("radio powered down", power[#power] == 0)
                 -- (the minutes in the line follow the check period, shortened here)
                 check("logged as idle", seen("CrossPlay WIFI off: idle") ~= nil, tostring(logs[#logs]))

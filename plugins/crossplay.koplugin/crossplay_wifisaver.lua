@@ -22,9 +22,9 @@ radio's power (inkview WiFiPower(0), the counterpart of the WiFiPower(1) KOReade
 local logger = require("logger")
 
 local WifiSaver = {
-    CHECK_S = 60,
-    IDLE_CHECKS = 2,            -- 2 quiet minutes without real use once syncs/downloads finish
-    IDLE_TX_BYTES = 8 * 1024,   -- per window; pings and DHCP stay far below, a sync or download far above
+    CHECK_S = 30,
+    IDLE_CHECKS = 2,            -- two quiet half-minutes after syncs/downloads finish
+    IDLE_TX_BYTES = 4 * 1024,   -- per window; pings and DHCP stay far below, a sync or download far above
     force = nil,                -- tests: run off PocketBook
 }
 
