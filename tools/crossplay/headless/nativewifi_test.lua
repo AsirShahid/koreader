@@ -98,6 +98,7 @@ local function reset()
     at(0)
 end
 
+local savedQuietDeps, savedPoll, auto_ran, auto_cb
 local steps = {}
 local function step(delay, fn) steps[#steps + 1] = { delay, fn } end
 local function run(i)
@@ -133,6 +134,7 @@ step(4, function()
     local was = NativeWifi.wrapped
     NativeWifi.wrapped = false
     check("the guard needs a Verta", NativeWifi.install({ model = "PB700" }, NetworkMgr) == false)
+    check("the gate: reading only with a document", NativeWifi.reading({}) == false and NativeWifi.reading({ document = {} }) == true)
     NativeWifi.wrapped = was
     -- As KOReader's own toggle does it (Device:toggleGSensor): the gyro path is the current handleMiscGyroEv.
     Device.input.handleGyroEv = Device.input.handleMiscGyroEv
@@ -142,7 +144,7 @@ step(4, function()
 end)
 
 -- 1. The firmware's Wi-Fi menu opens and closes, the reader stays as it was held (portrait).
-step(0.2, function() NetworkMgr:turnOnWifi() end)
+step(0.2, function() NetworkMgr:turnOnWifi(nil, true) end)  -- the user asked: the firmware's app opens
 step(0.6, function()
     check("menu: Wi-Fi stays on (no sleep)", disabled == 0 and wifi_on == true, "disabled " .. disabled)
     check("menu: screen did not turn by itself", rotation() == 0, "rotation " .. rotation())
@@ -179,7 +181,7 @@ step(0.5, function()
     NativeWifi.wrapped = false
     NativeWifi.install(Device, NetworkMgr)
     simulate_menu = false
-    NetworkMgr:turnOnWifi()
+    NetworkMgr:turnOnWifi(nil, true)
     NativeWifi.sleepPressed() -- the power key, as Core.powerSleep reports it
     UIManager:broadcastEvent(Event:new("Suspend"))
 end)
@@ -192,7 +194,7 @@ end)
 step(0.5, function()
     reset()
     simulate_menu = false
-    NetworkMgr:turnOnWifi()
+    NetworkMgr:turnOnWifi(nil, true)
     sensor = 2 -- turned clockwise (InkView 2)
     local ev = Device.input:handleGyroEv({ value = C.DEVICE_ROTATED_CLOCKWISE })
     if ev then UIManager:sendEvent(ev) end
@@ -204,7 +206,58 @@ step(2.2, function()
     check("quick connect: Wi-Fi left on", disabled == 0)
 end)
 
--- 5. Outside the window turns work as always.
+-- 5. A turn-on nobody asked for (the wake pull, a job, a retry): the firmware's app never opens, the radio
+-- comes up through the firmware's own netagent commands, and the caller's callback runs once connected.
+step(0.5, function()
+    reset()
+    simulate_menu = true -- if the firmware's app were opened, the checks below would see it
+    local Quiet = require("crossplay_quietsync")
+    savedQuietDeps, savedPoll = Quiet.deps, Quiet.POLL_S
+    Quiet.POLL_S = 300 -- the poll is not what this checks; keep it out of the run
+    auto_ran, auto_cb = {}, 0
+    Quiet.deps = function()
+        return {
+            NetworkMgr = NetworkMgr, UIManager = UIManager,
+            lfs = { attributes = function() return "file" end },
+            run = function(cmd) auto_ran[#auto_ran + 1] = cmd end,
+            now = os.time,
+            announce = function() end,
+        }
+    end
+    NetworkMgr:turnOnWifi(function() auto_cb = auto_cb + 1 end) -- no interactive flag: automatic
+end)
+step(0.6, function()
+    local cmd = table.concat(auto_ran, " ")
+    check("automatic: the radio comes up in the background", cmd:find("netagent wifi on", 1, true) ~= nil, cmd)
+    check("automatic: the firmware's app never opened", rotation() == 0 and has("native menu") == nil, tostring(has("native menu")))
+    check("automatic: no NetConnect, no window", wifi_on == false and NativeWifi.active() == false)
+    check("automatic: the caller's callback waits for the connection", auto_cb == 0)
+    NativeWifi.connected() -- what main.lua's onNetworkConnected does
+    check("automatic: the callback runs once connected", auto_cb == 1)
+    NativeWifi.connected()
+    check("automatic: the callback does not run twice", auto_cb == 1)
+    local Quiet = require("crossplay_quietsync")
+    Quiet.deps, Quiet.POLL_S = savedQuietDeps, savedPoll
+    reset()
+end)
+
+-- 6. Not reading (library or home): the firmware's network list is still how a network is picked, and a
+-- manual flow there needs it.
+step(0.5, function()
+    reset()
+    simulate_menu = true
+    local inst = ReaderUI.instance
+    local doc = inst.document
+    inst.document = nil
+    NetworkMgr:turnOnWifi() -- automatic, but no book open
+    inst.document = doc
+end)
+step(0.4, function()
+    check("not reading: the firmware's app still opens", wifi_on == true and NativeWifi.active() == true)
+    reset()
+end)
+
+-- 7. Outside the window turns work as always.
 step(0.5, function()
     at(0); sensor = 0
     local ev = Device.input:handleGyroEv({ value = C.DEVICE_ROTATED_COUNTER_CLOCKWISE })

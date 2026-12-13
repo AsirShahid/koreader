@@ -23,6 +23,13 @@ queued events only arrive after it returns). In that time, unless the power key 
 When the time is over and something was held back or a Suspend was seen, KOReader reads the G-sensor again, the
 same call the wake sync makes, so a real turn of the reader made meanwhile still happens, and a full refresh
 clears the firmware app's screen when the menu was seen.
+
+That app is drawn in ITS OWN portrait frame whatever the reader's rotation ("Panel: 1448x1072", orient=0 in the
+device log), over a landscape page, and it holds KOReader for as long as it is up (34 s at 16:11 on Dec 13). So a
+Wi-Fi turn-on nobody asked for, while a book is open, must not open it at all: those are routed to the same
+background path Progress sync uses (crossplay_quietsync: netagent wifi on/connect), and the caller's callback
+runs on NetworkConnected. A turn-on the user asked for, and any turn-on while no book is open (the library, a
+manual OPDS or cloud-storage flow), keep KOReader's own path and the firmware's list.
 ]]
 
 local logger = require("logger")
@@ -110,6 +117,17 @@ function NativeWifi.finish()
     UIManager:scheduleIn(NativeWifi.AFTER_S, S.timer)
 end
 
+--- Whether a book is open. Automatic Wi-Fi turn-ons are only re-routed while reading: there a firmware app
+-- that takes the whole screen holds up the book, while on the library or home screen the firmware's network
+-- list is the normal way to pick a network, and a manual flow there (OPDS, cloud storage) still needs it.
+function NativeWifi.reading(ui)
+    if ui then return ui.document ~= nil end
+    local ok, ReaderUI = pcall(require, "apps/reader/readerui")
+    if not ok or type(ReaderUI) ~= "table" then return false end
+    local inst = ReaderUI.instance
+    return inst ~= nil and inst.document ~= nil
+end
+
 --- Wraps the PocketBook NetworkMgr:turnOnWifi once. False when this is not a Verta or KOReader has changed.
 function NativeWifi.install(Device, NetworkMgr)
     if NativeWifi.wrapped then return true end
@@ -118,15 +136,60 @@ function NativeWifi.install(Device, NetworkMgr)
     end
     local orig = NetworkMgr.turnOnWifi
     NativeWifi.orig_turnOnWifi = orig -- the tests' way back to KOReader's own, for a run without this guard
-    NetworkMgr.turnOnWifi = function(self, ...)
+    NetworkMgr.turnOnWifi = function(self, complete_callback, interactive, ...)
+        -- A turn-on nobody asked for (Progress sync's wake pull, a job, a retry) must never open the
+        -- firmware's Wi-Fi app: that app is drawn in portrait over whatever the reader shows, whatever the
+        -- reader's rotation, and KOReader is blocked inside NetConnect for its whole life (Asir, Dec 13:
+        -- "I was on landscape, portrait wifi network selector keeps popping up"). Such calls go the way
+        -- Progress sync already goes, with the firmware's own netagent commands in the background; the
+        -- caller's callback runs when the connection lands (main.lua, NetworkConnected -> NativeWifi.connected).
+        -- Only a turn-on the user asked for (the Wi-Fi menu, a gesture) may open the firmware's app.
+        if NativeWifi.quiet_auto and not interactive and NativeWifi.reading() then
+            return NativeWifi.autoTurnOn(complete_callback)
+        end
         NativeWifi.begin()
-        local res = table.pack(pcall(orig, self, ...))
+        local res = table.pack(pcall(orig, self, complete_callback, interactive, ...))
         NativeWifi.finish()
         if not res[1] then error(res[2], 0) end
         return table.unpack(res, 2, res.n)
     end
     NativeWifi.wrapped = true
     return true
+end
+
+--- Automatic turn-ons never open the firmware's Wi-Fi app (false = the old behaviour, for tests).
+NativeWifi.quiet_auto = true
+
+--- Callbacks waiting for the connection an automatic turn-on asked for.
+NativeWifi.auto_cbs = {}
+
+--- Brings Wi-Fi up for a caller that did not ask for it, in the background. The callback runs on
+-- NetworkConnected (NativeWifi.connected), as KOReader's beforeWifiAction callers expect.
+function NativeWifi.autoTurnOn(complete_callback)
+    local okq, Quiet = pcall(require, "crossplay_quietsync")
+    if not okq or type(Quiet.connect) ~= "function" then return false end
+    local okm, NetworkMgr = pcall(require, "ui/network/manager")
+    if okm and NetworkMgr.isWifiOn and NetworkMgr:isWifiOn() then
+        if complete_callback then pcall(complete_callback) end
+        return true
+    end
+    if complete_callback then table.insert(NativeWifi.auto_cbs, complete_callback) end
+    local started = Quiet.connect("Wi-Fi (automatic)")
+    if not started and complete_callback then
+        logger.info("CrossPlay WIFI: automatic turn-on waits for the next connection (no background connect)")
+    end
+    return started
+end
+
+--- NetworkConnected: run what the automatic turn-ons were holding. Each callback runs once.
+function NativeWifi.connected()
+    local cbs = NativeWifi.auto_cbs
+    NativeWifi.auto_cbs = {}
+    for _i, cb in ipairs(cbs) do
+        local ok, err = pcall(cb)
+        if not ok then logger.warn("CrossPlay WIFI: an automatic caller's callback failed:", err) end
+    end
+    return #cbs
 end
 
 return NativeWifi

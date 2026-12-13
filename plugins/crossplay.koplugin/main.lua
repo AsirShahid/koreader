@@ -559,6 +559,9 @@ end
 --- Wi-Fi came up. Books: only in the library, at most every few hours, and never twice at once. News
 -- (when turned on) after that, reading only the feeds that are due, so a quick reconnect costs nothing.
 function CrossPlay:onNetworkConnected()
+    -- An automatic turn-on that was waiting for this connection (crossplay_nativewifi.lua): runs the
+    -- caller's callback, which is the next step of whatever asked for Wi-Fi.
+    pcall(NativeWifi.connected)
     -- The signal goes in the log with every join, as on the X4: a slow download is read against it.
     if not CrossPlay.last_link_log or os.time() - CrossPlay.last_link_log > 60 then
         CrossPlay.last_link_log = os.time()
