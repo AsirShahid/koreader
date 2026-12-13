@@ -19,6 +19,8 @@ Nothing here changes how the light is set; it only reads and logs. It is install
 
 local lfs = require("libs/libkoreader-lfs")
 local logger = require("logger")
+local UIManager = require("ui/uimanager")
+local Notification = require("ui/widget/notification")
 local has_gettext, gettext = pcall(require, "gettext")
 local _ = has_gettext and gettext or function(text) return text end
 
@@ -204,6 +206,58 @@ function Light.install(Device)
                 Light.record("warmth", v, before, Light.state())
             end)
             return r
+        end
+    end
+    return true
+end
+
+--- The two front-light messages the reader sees, and the reason they were left on the page.
+---
+--- Toggling said only "Frontlight enabled." / "Frontlight disabled.", so the level it came back to was
+--- invisible (Asir, Dec 13: "it should tell me what level the brightness is"), and every one of those
+--- toasts stayed on screen after its two seconds. The toast's own close repaints its strip in the
+--- ordinary "ui" mode, which this firmware does not erase; the same rect in the flashing mode is clear,
+--- and only that strip flashes, so a brightness swipe does not flash the whole page.
+---
+--- Installed on a reader UI (PocketBook with a front light only), once per UI.
+function Light.installNotices(ui)
+    if not ui or ui._crossplay_light_notices then return false end
+    local Device = require("device")
+    if not (Device:isPocketBook() and Device:hasFrontlight()) then return false end
+    ui._crossplay_light_notices = true
+
+    local dl = ui.devicelistener
+    local powerd = Device:getPowerDevice()
+    if dl and dl.onToggleFrontlight and powerd then
+        local function toggle(self)
+            local cb = function()
+                local text
+                if powerd:isFrontlightOn() then
+                    local s = Light.state()
+                    local level = s and tonumber(s.level)
+                    if not level or level < 0 then level = powerd:frontlightIntensity() end
+                    text = string.format(_("Frontlight %d"), level)
+                else
+                    text = _("Frontlight off")
+                end
+                Notification:notify(text)
+            end
+            if not powerd:toggleFrontlight(cb) then
+                Notification:notify(_("Frontlight unchanged."))
+            end
+            powerd:updateResumeFrontlightState()
+            return true
+        end
+        dl.onToggleFrontlight = toggle
+        logger.info("CrossPlay LIGHT toggle notice: shows the level, flashes its strip on close")
+    end
+
+    local close = Notification.onCloseWidget
+    Notification.onCloseWidget = function(self)
+        close(self)
+        local dimen = self.frame and self.frame.dimen
+        if dimen then
+            UIManager:setDirty(nil, function() return "flashui", dimen end)
         end
     end
     return true

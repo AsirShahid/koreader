@@ -893,6 +893,8 @@ function CrossPlay:onReaderReady()
     end
     -- Bottom-right corner and the right part of the status bar (crossplay_corner.lua).
     if self.settings.corner_shortcuts ~= false then pcall(Corner.install, self.ui) end
+    -- Front-light messages: the level on toggle, and the toast strip cleared on close (crossplay_light.lua).
+    pcall(Light.installNotices, self.ui)
 end
 
 function CrossPlay:onSuspend()
