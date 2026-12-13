@@ -33,12 +33,12 @@ local function seen(b, rota)
     for _i = 1, rota do x, y = -y, x end
     return x, y
 end
---- Which physical button should turn forward at this rotation: the lower one in landscape, the right one
--- in portrait.
+--- Which physical button should turn forward at this rotation: the upper one in landscape (Asir, Dec 13),
+-- the right one in portrait.
 local function forwardButton(rota)
     local bx, by = seen(BUTTONS.back, rota)
     local fx, fy = seen(BUTTONS.fwd, rota)
-    if rota % 2 == 1 then return (fy > by) and "fwd" or "back" end
+    if rota % 2 == 1 then return (fy < by) and "fwd" or "back" end
     return (fx > bx) and "fwd" or "back"
 end
 
@@ -72,14 +72,15 @@ end
 local _bx1, by1 = seen(BUTTONS.back, 1)
 local _fx1, fy1 = seen(BUTTONS.fwd, 1)
 check("model: turned clockwise, Back is above Forward", by1 < fy1)
-check("model: lower button turns forward in both landscapes", forwardButton(1) == "fwd" and forwardButton(3) == "back")
+check("model: upper button turns forward in both landscapes", forwardButton(1) == "back" and forwardButton(3) == "fwd")
 
 local saved_model, saved_map, saved_ignored = Device.model, input.rotation_map, input.rotation_ignored_fds
 input.rotation_ignored_fds = {}
 input.rotation_map = stockMap()
 local before = sweep("stock")
-check("stock table reproduces the report: both landscapes wrong", #before == 4
-    and table.concat(before, "|"):find("rot 1", 1, true) and table.concat(before, "|"):find("rot 3", 1, true) and true,
+-- With the upper-button rule, KOReader's own table is already right on the Verta; the row above exists to
+-- keep that true if the stock table ever changes, so this check is that the two agree.
+check("stock table already gives the upper-button rule (nothing to translate)", #before == 0,
     table.concat(before, "; "))
 
 local Core = require("apps/filemanager/filemanager").instance.buttonshortcuts.Core
@@ -92,9 +93,9 @@ Device.inkview_translates_buttons = false
 check("applied on the Verta", Core.fixPageRotation(Device) == true)
 check("applied once", Core.fixPageRotation(Device) == false)
 local after = sweep("fixed")
-check("every rotation: lower or right button turns forward", #after == 0, table.concat(after, "; "))
+check("every rotation: upper or right button turns forward", #after == 0, table.concat(after, "; "))
 check("arrow keys keep KOReader's rotation", input.rotation_map[1].Up == "Right" and input.rotation_map[3].Down == "Right")
-check("right-side codes follow the same table", input.rotation_map[3].RPgFwd == "RPgBack" and input.rotation_map[1].RPgFwd == nil)
+check("right-side codes follow the same table", input.rotation_map[1].RPgFwd == "RPgBack" and input.rotation_map[3].RPgFwd == nil)
 
 -- The first page press after a rotation is logged once (through UIManager, as on the device).
 local lines = {}

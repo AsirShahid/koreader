@@ -693,15 +693,17 @@ end
 ----------------------------------------------------------------------------------------------------
 -- The Verta's buttons sit on the bottom edge: Home, Back, Forward, Menu, left to right (Verta manual,
 -- firmware 6.12.1004, "Appearance"). KOReader's rotation table assumes Kindle-style buttons on the side
--- edge with Back above Forward (device/input.lua rotation_map), so on the Verta it swaps the wrong
--- landscape:
---   turned clockwise (1):         the row is on the left edge, Back above Forward  -> no swap (KOReader swapped)
---   turned counter-clockwise (3): the row is on the right edge, Forward above Back -> swap (KOReader did not)
---   upside down (2):              the row is on the top edge, Forward on the left   -> swap (as KOReader does)
--- So in landscape the lower button now turns forward and the upper one back, either way round; upside down
--- the right one turns forward. PocketBook firmware 6.10 and later no longer translates buttons itself
--- (koreader#15157) and KOReader treats the Verta that way, so this table is the only translation.
-Core.VERTA_PAGE_SWAP = { [0] = false, [1] = false, [2] = true, [3] = true }
+-- edge with Back above Forward (device/input.lua rotation_map). For the upper-button rule below, that
+-- table is already right on the Verta:
+--   turned clockwise (1):         the row is on the left edge, Back above Forward  -> swap (stock swaps)
+--   turned counter-clockwise (3): the row is on the right edge, Forward above Back -> no swap (stock does not)
+--   upside down (2):              the row is on the top edge, Forward on the left   -> swap
+-- So the row is kept here explicitly rather than left to KOReader: it is the one place that says which
+-- button is the upper one at each rotation, and a change to KOReader's stock table then cannot quietly
+-- flip the Verta. Asir changed the rule on Dec 13 ("the button that's higher up should be next page, that
+-- one feels more comfortable to press in both orientations"); before that the lower button turned forward,
+-- which this table inverted.
+Core.VERTA_PAGE_SWAP = { [0] = false, [1] = true, [2] = true, [3] = false }
 
 function Core.fixPageRotation(Device)
     if Core.page_rotation_fixed then return false end
@@ -718,7 +720,7 @@ function Core.fixPageRotation(Device)
         map[rota] = t
     end
     Core.page_rotation_fixed = true
-    logger.info("ButtonShortcuts ROTATION Verta page buttons follow the screen (lower or right button turns forward)")
+    logger.info("ButtonShortcuts ROTATION Verta page buttons follow the screen (upper or right button turns forward)")
     return true
 end
 
