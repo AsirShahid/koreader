@@ -23,16 +23,21 @@ Switch: Tools > CrossPlay > Corner shortcuts in a book.
 
 local Dispatcher = require("dispatcher")
 local Event = require("ui/event")
+local Geom = require("ui/geometry")
 local UIManager = require("ui/uimanager")
 local logger = require("logger")
 local time = require("ui/time")
+local _ = require("gettext")
 
 local Corner = {}
 
 Corner.DOUBLE_TAP_MS = 400
 
 -- The three rotation actions, in the order the menu shows them (the same
--- table the Gestures plugin saves for a three-action QuickMenu).
+-- table the Gestures plugin saves for a three-action QuickMenu). The names say
+-- what happens to the screen rather than which way it turns: on the home screen
+-- there is no page to read, so "Rotate by 90°" alone told nothing (Asir,
+-- Dec 13: "The rotating from the top menu is still useless").
 local ROTATION = {
     iterate_rotation_ccw = true,
     invert_rotation = true,
@@ -41,6 +46,11 @@ local ROTATION = {
         anchor_quickmenu = true,
         show_as_quickmenu = true,
         order = { "iterate_rotation_ccw", "invert_rotation", "iterate_rotation" },
+        quickmenu_action_names = {
+            iterate_rotation_ccw = "Rotate 90° left (landscape)",
+            invert_rotation = "Upside down (180°)",
+            iterate_rotation = "Rotate 90° right (landscape)",
+        },
     },
 }
 
@@ -63,6 +73,42 @@ local function showRotation(ges)
     Dispatcher:execute(ROTATION, { gesture = ges, qm_anchor = ges.end_pos or ges.pos })
 end
 
+--- The rotation menu outside a book. The Dispatcher's rotation actions only reach
+-- DeviceListener, which forwards SetRotationMode to the reader; on the library screen nothing turns
+-- ("The rotating from the top menu is still useless", Asir, Dec 13). The FileManager does own
+-- SetRotationMode, so this menu calls it directly, and keeps the library's own rotation the way
+-- FileManager:setRotationMode reads it back (fm_rotation_mode), unless the rotation is locked.
+local function showLibraryRotation(ges)
+    local point = (ges and (ges.end_pos or ges.pos)) or Geom:new{ x = 0, y = 0 }
+    local ButtonDialog = require("ui/widget/buttondialog")
+    local Screen = require("device").screen
+    local function turn(step)
+        local FM = require("apps/filemanager/filemanager").instance
+        if not FM or G_reader_settings:isTrue("lock_rotation") then return end
+        local mode = bit.band(Screen:getRotationMode() + step, 3)
+        FM:onSetRotationMode(mode)
+        G_reader_settings:saveSetting("fm_rotation_mode", mode)
+        logger.info("CrossPlay CORNER library: rotation " .. mode)
+    end
+    local dialog
+    dialog = ButtonDialog:new{
+        buttons = {
+            { { text = _("Rotate 90° left (landscape)"), menu_style = true,
+                callback = function() UIManager:close(dialog); turn(-1) end } },
+            { { text = _("Upside down (180°)"), menu_style = true,
+                callback = function() UIManager:close(dialog); turn(2) end } },
+            { { text = _("Rotate 90° right (landscape)"), menu_style = true,
+                callback = function() UIManager:close(dialog); turn(1) end } },
+        },
+    }
+    UIManager:show(dialog)
+    logger.info(string.format("CrossPlay CORNER library: rotation menu at %d,%d", point.x or 0, point.y or 0))
+    -- Anchored at the finger where the platform allows it (the same call the Dispatcher's menu uses).
+    pcall(function() dialog:setPosition(point) end)
+    return dialog
+end
+Corner.showLibraryRotation = showLibraryRotation
+
 --- Drop a pending first tap (book closed, reader slept, feature turned off).
 function Corner.cancel()
     if Corner.pending then
@@ -73,7 +119,7 @@ end
 
 --- A tap in either target. The first waits DOUBLE_TAP_MS for a second one; a
 --- second within that time is night mode, and the first tap's menu never opens.
-function Corner.onTap(ges)
+local function tapWith(ges, show)
     local now = time.now()
     local pending = Corner.pending
     if pending then
@@ -91,11 +137,21 @@ function Corner.onTap(ges)
     end
     local fire = function()
         Corner.pending = nil
-        showRotation(ges)
+        show(ges)
     end
     Corner.pending = { at = now, fire = fire }
     UIManager:scheduleIn(Corner.DOUBLE_TAP_MS / 1000, fire)
     return true
+end
+
+--- A tap in a book's bottom-right: the rotation menu, two taps night mode.
+function Corner.onTap(ges)
+    return tapWith(ges, showRotation)
+end
+
+--- A tap in the library's top-right: the same, with the menu that turns this screen.
+function Corner.onLibraryTap(ges)
+    return tapWith(ges, showLibraryRotation)
 end
 
 --- Register both targets on a reader UI (once; re-opening a book makes a new UI).
@@ -196,7 +252,7 @@ function Corner.installLibrary(ui)
                 ratio_x = LIB_ROTATE.ratio_x, ratio_y = LIB_ROTATE.ratio_y,
                 ratio_w = LIB_ROTATE.ratio_w, ratio_h = LIB_ROTATE.ratio_h,
             },
-            handler = Corner.onTap,
+            handler = Corner.onLibraryTap,
         },
     })
     -- Zones on the app UI are checked only after every child widget had the event, and on the home
@@ -242,7 +298,7 @@ function Corner.installTapHook()
                     return true
                 end
                 if zones.rotate and zones.rotate.gs_range:match(ges) then
-                    Corner.onTap(ges)
+                    Corner.onLibraryTap(ges)
                     return true
                 end
             end

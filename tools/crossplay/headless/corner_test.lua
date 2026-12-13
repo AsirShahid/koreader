@@ -135,7 +135,9 @@ step(0.7, function()
         for _, row in ipairs(w.buttons) do
             if row[1] and row[1].text then seen[row[1].text] = true end
         end
-        return seen["Rotate by 90° CCW"] and seen["Invert rotation"] and seen["Rotate by 90° CW"]
+        -- The names say what happens to the screen (crossplay_corner.lua ROTATION.settings).
+        return seen["Rotate 90° left (landscape)"] and seen["Upside down (180°)"]
+            and seen["Rotate 90° right (landscape)"]
     end)())
     check("status bar not cycled", footer().mode == footer_mode, "mode " .. tostring(footer().mode))
     check("page did not change", ReaderUI.instance.view.state.page == page)

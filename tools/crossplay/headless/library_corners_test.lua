@@ -97,26 +97,37 @@ step(0.4, function()
         tostring(has("CORNER library top left") or "no line"))
 end)
 
--- One tap top-right: the rotation menu is asked for, where the finger was.
-local rotate_calls = {}
-step(0.5, function()
-    clear()
-    local Dispatcher = require("dispatcher")
-    local orig_exec = Dispatcher.execute
-    Dispatcher.execute = function(self, settings, props)
-        rotate_calls[#rotate_calls + 1] = { settings = settings, props = props }
-        return orig_exec(self, settings, props)
+-- One tap top-right: the rotation menu for this screen opens, and a turn works.
+step(0.5, function() clear(); tapAt(Device.screen:getWidth() - 40, 30) end)
+step(0.9, function() -- the first tap waits 0.4 s for a second one
+    local m = top()
+    local rows = (m and (m.buttons or m.buttontable)) or {}
+    local found = "?"
+    if m then
+        for name, mod in pairs(package.loaded) do
+            if type(mod) == "table" and mod == getmetatable(m) then found = name end
+        end
     end
-    tapAt(Device.screen:getWidth() - 40, 30)
-end)
-step(0.8, function() -- the first tap waits 0.4 s for a second one
-    local c = rotate_calls[1]
-    local n = 0
-    if c then for _k, _v in pairs(c.settings) do n = n + 1 end end
-    check("top right tap asks for the rotation menu", c ~= nil)
-    check("all three rotation actions are in it",
-        c ~= nil and c.settings.iterate_rotation_ccw and c.settings.invert_rotation and c.settings.iterate_rotation)
-    check("it opens where the finger was", c ~= nil and c.props and c.props.qm_anchor ~= nil)
+    check("top right tap opens a menu here", m ~= nil and #rows == 3,
+        tostring(#rows) .. " row(s), top=" .. found)
+    local rot = Device.screen:getRotationMode()
+    local b
+    for _i, row in ipairs(rows) do
+        for _j, item in ipairs(row) do
+            if type(item.text) == "string" and item.text:find("right", 1, true) and item.callback then b = item end
+        end
+    end
+    check("the menu offers the three turns", b ~= nil)
+    if b then
+        b.callback()
+        UIManager:_checkTasks()
+        check("a turn changes the library's rotation", Device.screen:getRotationMode() ~= rot,
+            rot .. " -> " .. Device.screen:getRotationMode())
+        check("and it is kept for the next start",
+            G_reader_settings:readSetting("fm_rotation_mode") == Device.screen:getRotationMode())
+        Device.screen:setRotationMode(rot)
+        UIManager:onRotation()
+    end
     local w = top()
     if w and w ~= require("apps/filemanager/filemanager").instance then UIManager:close(w) end
 end)
