@@ -43,6 +43,19 @@ check("GitHub answers with a crossplay release", rel.ok, tostring(rel.version or
 check("newest release is newer than the device's", rel.ok and Updater.newer(rel.version, before),
     tostring(rel.version) .. " vs " .. tostring(before))
 
+-- The shipped bundles contain no audiobook plugin; make one so the "not in the release"
+-- check has something to preserve (it used to depend on the caller's bundle).
+do
+    local d = work .. "/audiobook.koplugin"
+    local f = io.open(d .. "/main.lua")
+    if f then f:close() else
+        lfs.mkdir(d)
+        local w = io.open(d .. "/main.lua", "w")
+        w:write("-- fixture: a plugin the release does not ship\nreturn { name = \"audiobook\" }\n")
+        w:close()
+    end
+end
+
 local got = rel.ok and Updater.fetch(rel, work) or { ok = false, err = "no release" }
 check("download and unpack", got.ok, got.ok and table.concat(got.plugins, ",") or tostring(got.err))
 if got.ok then
