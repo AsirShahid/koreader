@@ -50,6 +50,7 @@ local Books = require("crossplay_books")
 local KindaFix = require("crossplay_kinda")
 local NativeWifi = require("crossplay_nativewifi")
 local Corner = require("crossplay_corner")
+local ShelfTweaks = require("crossplay_shelf_tweaks")
 
 -- Home-screen defaults (crossplay_home.lua) at load time, before any plugin's init runs: Kinda reads its
 -- update-check setting in its own init.
@@ -111,6 +112,13 @@ function CrossPlay:init()
     pcall(KindaFix.installSettingsRow)
     -- PocketBook's own Wi-Fi menu is not a sleep and not a turn of the reader (crossplay_nativewifi.lua).
     pcall(NativeWifi.install, require("device"), NetworkMgr)
+    -- Bookshelf's start menu opened in 2-3 laggy steps on the Verta: one refresh instead (crossplay_shelf_tweaks.lua).
+    pcall(ShelfTweaks.install, require("device"))
+    -- The library's top corners: front light and the rotation menu (crossplay_corner.lua). Only outside a
+    -- book: in a book the bottom-right corner is the reader's own target.
+    if self.settings.corner_shortcuts ~= false and self.ui.name ~= "ReaderUI" then
+        pcall(Corner.installLibrary, self.ui)
+    end
     -- PocketBook: log what the firmware reports for each front-light change (see crossplay_light.lua).
     pcall(Light.install, require("device"))
     -- One line per start, as the X4's BOOT line: which build this log came from, and the memory it had.

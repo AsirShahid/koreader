@@ -145,4 +145,120 @@ function Corner.remove(ui)
     logger.info("CrossPlay CORNER off")
 end
 
+----------------------------------------------------------------------------------------------------
+-- The library (Bookshelf home) screen
+----------------------------------------------------------------------------------------------------
+-- Both bottom corners there belong to Bookshelf's own footer buttons (the start menu on the left, the
+-- module grid on the right), and a tap in the corner lands on the button instead (Asir, Dec 13: "I still
+-- can't use my bottom left/right shortcuts on the bookshelf home screen because of the 2 things I have
+-- there. It thinks I'm trying to click them instead"). So the two shortcuts sit at the TOP corners there,
+-- where nothing in the corner is a control: the front light top-left (what the bottom-left does in a
+-- book) and the rotation menu top-right (what the bottom-right does in a book, two taps night mode).
+local LIB_LIGHT = {
+    id = "crossplay_lib_light",
+    ratio_x = 0, ratio_y = 0, ratio_w = 0.16, ratio_h = 0.12,
+}
+local LIB_ROTATE = {
+    id = "crossplay_lib_rotate",
+    ratio_x = 0.84, ratio_y = 0, ratio_w = 0.16, ratio_h = 0.12,
+}
+
+--- One tap in the library's top-left corner: the front light, as the bottom-left does in a book.
+function Corner.onLightTap()
+    Dispatcher:init()
+    local ok, err = pcall(Dispatcher.execute, Dispatcher, { toggle_frontlight = true })
+    if not ok then logger.warn("CrossPlay CORNER front light failed:", err) end
+    logger.info("CrossPlay CORNER library top left: front light toggled")
+    return true
+end
+
+--- Registers the two library targets (once; the FileManager UI is made anew at each start).
+function Corner.installLibrary(ui)
+    if not ui or ui._crossplay_lib_installed then return false end
+    if type(ui.registerTouchZones) ~= "function" then return false end
+    -- A UI that never built the zone tables itself (the FileManager builds them only on a touch screen).
+    if not ui._zones then ui._zones, ui._ordered_touch_zones = {}, {} end
+    ui._crossplay_lib_installed = true
+    ui:registerTouchZones({
+        {
+            id = LIB_LIGHT.id,
+            ges = "tap",
+            screen_zone = {
+                ratio_x = LIB_LIGHT.ratio_x, ratio_y = LIB_LIGHT.ratio_y,
+                ratio_w = LIB_LIGHT.ratio_w, ratio_h = LIB_LIGHT.ratio_h,
+            },
+            handler = Corner.onLightTap,
+        },
+        {
+            id = LIB_ROTATE.id,
+            ges = "tap",
+            screen_zone = {
+                ratio_x = LIB_ROTATE.ratio_x, ratio_y = LIB_ROTATE.ratio_y,
+                ratio_w = LIB_ROTATE.ratio_w, ratio_h = LIB_ROTATE.ratio_h,
+            },
+            handler = Corner.onTap,
+        },
+    })
+    -- Zones on the app UI are checked only after every child widget had the event, and on the home
+    -- screen a tap in the corner is taken by the shelf under it first (measured headless: the zone
+    -- matches the touch, but the widget stack swallows it). So the same two areas are taken at
+    -- UIManager:sendEvent, before anything can consume the tap, and only while the library itself is on
+    -- top (no menu, no dialog, no book).
+    Corner.lib_zones = { light = ui._zones[LIB_LIGHT.id], rotate = ui._zones[LIB_ROTATE.id] }
+    Corner.lib_ui = ui
+    Corner.installTapHook()
+    logger.info("CrossPlay CORNER library: top left front light, top right rotation menu (two taps night mode)")
+    return true
+end
+
+--- The FileManager instance when it is the topmost non-toast window, else nil.
+local function libraryOnTop()
+    local FM = package.loaded["apps/filemanager/filemanager"]
+    local inst = FM and FM.instance
+    if not inst then return nil end
+    local UIManager = require("ui/uimanager")
+    local stack = UIManager._window_stack
+    for i = #stack, 1, -1 do
+        local w = stack[i].widget
+        if not w.toast then return (w == inst) and inst or nil end
+    end
+    return nil
+end
+Corner.libraryOnTop = libraryOnTop
+
+--- Takes the two library corner taps before the widget stack can (once).
+function Corner.installTapHook()
+    if Corner.tap_hooked then return true end
+    local UIManager = require("ui/uimanager")
+    Corner.tap_hooked = true
+    local orig = UIManager.sendEvent
+    UIManager.sendEvent = function(self, event)
+        local zones = Corner.lib_zones
+        if zones and event and event.handler == "onGesture" then
+            local ges = event.args and event.args[1]
+            if type(ges) == "table" and ges.ges == "tap" and ges.pos and libraryOnTop() then
+                if zones.light and zones.light.gs_range:match(ges) then
+                    Corner.onLightTap()
+                    return true
+                end
+                if zones.rotate and zones.rotate.gs_range:match(ges) then
+                    Corner.onTap(ges)
+                    return true
+                end
+            end
+        end
+        return orig(self, event)
+    end
+    return true
+end
+
+--- Removes them (the switch was turned off, or the UI went away).
+function Corner.removeLibrary(ui)
+    if not ui or not ui._crossplay_lib_installed then return end
+    Corner.cancel()
+    ui._crossplay_lib_installed = nil
+    ui:unRegisterTouchZones({ { id = LIB_LIGHT.id }, { id = LIB_ROTATE.id } })
+    logger.info("CrossPlay CORNER library off")
+end
+
 return Corner
