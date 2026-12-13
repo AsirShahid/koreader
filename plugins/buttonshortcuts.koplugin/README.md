@@ -27,9 +27,12 @@ For readers whose only keys are Home, the page buttons and power (the Verta):
 Both page buttons together: full refresh everywhere. On Home the page buttons act on release, so the combo still works.
 PocketBook firmware takes Home itself until its single press is set to None (Settings > Personalize > Key mapping).
 Turned sideways, the button that is physically **higher** turns forward and the lower one back, whichever way you
-turn it (in portrait the right-hand one turns forward). Log lines: `ButtonShortcuts NAV ...`, and the first page
-press after a rotation: `ButtonShortcuts ROTATION ...`. Test: `tools/crossplay/nav/run_e2e.sh`, and
-`tools/crossplay/headless/page_rotation_test.lua` for the button geometry at each rotation.
+turn it (in portrait the right-hand one turns forward). With the start menu (hamburger) open, the page buttons walk
+its pages instead of the pager arrows at the bottom of the panel: an open folder pages its own flyout. The menu opens
+on its last page, so the lower button is the one that pages back through it first. Log lines: `ButtonShortcuts NAV ...`
+(including `NAV start menu: page forward|back`), and the first page press after a rotation: `ButtonShortcuts ROTATION ...`.
+Test: `tools/crossplay/nav/run_e2e.sh`, `tools/crossplay/headless/page_rotation_test.lua` for the button geometry at
+each rotation, and `tools/crossplay/headless/start_menu_keys_test.lua` for the menu paging.
 
 ## Power button sleeps (PocketBook Verta)
 

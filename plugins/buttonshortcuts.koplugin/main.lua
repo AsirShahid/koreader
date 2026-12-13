@@ -467,6 +467,64 @@ function Core.powerSleep(handler)
     return true -- repeats
 end
 
+----------------------------------------------------------------------------------------------------
+-- Page buttons page the Bookshelf start menu
+----------------------------------------------------------------------------------------------------
+-- With the hamburger menu open in landscape the rows span more pages than fit and the pager arrows sit
+-- at the bottom of the panel, out of reach of the thumb that opened it. The page buttons change the
+-- menu's page instead (Asir, Dec 13: "when I open the hamburger menu on landscape of the bookshelf
+-- homepage, I should be able to use up/down buttons to look at the multiple pages in the menu"). The
+-- menu pages itself from _root_pager (root panel) or _fly_page (an open folder); both are read here
+-- rather than reimplemented, so the menu's own scroll-into-view and redraw still run. A menu that fits
+-- on one page does nothing.
+local shelf_menu_class
+local function shelfStartMenu(w)
+    if not w then return nil end
+    if shelf_menu_class == nil then
+        local ok, cls = pcall(require, "lib/bookshelf_start_menu")
+        shelf_menu_class = ok and cls or false
+    end
+    if not shelf_menu_class then return nil end
+    -- Instances carry their class as the metatable; subclasses chain through __index.
+    local mt, guard = getmetatable(w), 0
+    while type(mt) == "table" and guard < 8 do
+        if mt == shelf_menu_class then return w end
+        mt = mt.__index
+        guard = guard + 1
+    end
+    return nil
+end
+Core.shelfStartMenu = shelfStartMenu
+
+--- One page forward or back in the open start menu. `dir` is the key direction ("fwd"/"back", see
+--- PAGE_DIR) or a signed step. True when the menu took it; false when it is already at that end or fits
+--- on one page, so the readout stays honest in the log.
+function Core.shelfMenuPage(w, dir)
+    if not w or not dir then return false end
+    local step = (dir == "fwd" or dir == "forward") and 1 or (dir == "back") and -1 or tonumber(dir)
+    if not step or step == 0 then return false end
+    if w._flyout_for then
+        local page = (w._fly_page or 1) + step
+        if page < 1 then return false end
+        w._fly_page = page
+        if w._reload then w:_reload() end
+        logger.info(string.format("ButtonShortcuts NAV start menu: folder page %d", page))
+        return true
+    end
+    local pager = w._root_pager
+    if not pager then return false end
+    local has, fn
+    if step > 0 then
+        has, fn = pager.has_next, pager.on_next
+    else
+        has, fn = pager.has_prev, pager.on_prev
+    end
+    if not (has and fn) then return false end
+    fn()
+    logger.info(string.format("ButtonShortcuts NAV start menu: page %s", step > 0 and "forward" or "back"))
+    return true
+end
+
 --- The one way this reader really goes to sleep: ask the firmware to lock (Device:suspend, REQ_KEYLOCK). The power
 -- button and the Sleep action both end here. KOReader's own Sleep action (RequestSuspend -> UIManager:suspend) is
 -- not a sleep on a PocketBook: its Suspend handler only runs powerd:beforeSuspend, which blocks input and
@@ -636,6 +694,11 @@ function Core.onKey(handler, event)
                 st.swallowed = true
                 st.nav = dir
                 return true
+            elseif shelfStartMenu(w) then
+                -- The hamburger menu is open: its pager arrows are out of reach in landscape.
+                st.swallowed = true
+                st.shelf, st.shelf_widget = dir, w
+                return true
             end
         end
 
@@ -675,6 +738,9 @@ function Core.onKey(handler, event)
             if st.nav and not st.discard and not st.combo then
                 local dir = st.nav
                 UIManager:nextTick(function() Core.homePage(dir) end)
+            elseif st.shelf and not st.discard and not st.combo then
+                local dir, w = st.shelf, st.shelf_widget
+                UIManager:nextTick(function() Core.shelfMenuPage(w, dir) end)
             elseif st.hold and not st.fired and not st.discard then
                 -- Short press: do what stock KOReader would have done, now.
                 local orig = Core.orig_sendEvent
