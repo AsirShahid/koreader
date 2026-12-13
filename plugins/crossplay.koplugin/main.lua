@@ -1227,6 +1227,16 @@ function CrossPlay:homeScreenMenu()
     }
 end
 
+--- The PocketBook desktop swap is only meaningful on a PocketBook.
+function CrossPlay:devhomeAvailable()
+    return Device:isPocketBook() and true or false
+end
+
+function CrossPlay:devhome()
+    self._devhome = self._devhome or require("crossplay_devhome")
+    return self._devhome
+end
+
 function CrossPlay:addToMainMenu(menu_items)
     -- The home-screen switch also stands on its own as a Tools row ("Home screen: Kindle-style (Kinda) >"), so it is
     -- readable and one tap from Settings > Tools, not only inside CrossPlay (Asir, Dec 12: "I don't see the
@@ -1285,6 +1295,33 @@ function CrossPlay:addToMainMenu(menu_items)
                     end
                 end,
                 keep_menu_open = true,
+            },
+            {
+                text = _("Start straight into KOReader"),
+                help_text = _("Puts KOReader where the PocketBook desktop lives (system/bin/bookshelf.app), the same trick a Kindle uses to stay in KOReader. After a restart the reader opens KOReader instead of the PocketBook desktop, and Home no longer leaves KOReader. While it is on, USB file transfer does not work: turn it off here to get the desktop and the cable back. The rest of the firmware, including the lock screen, still runs behind KOReader."),
+                checked_func = function()
+                    return self:devhomeAvailable() and self:devhome().enabled()
+                end,
+                enabled_func = function() return self:devhomeAvailable() end,
+                callback = function()
+                    local DeviceHome = self:devhome()
+                    local on = not DeviceHome.enabled()
+                    local ok, why = DeviceHome.set(on)
+                    if ok then
+                        UIManager:show(InfoMessage:new{
+                            text = on and _("KOReader will start in place of the PocketBook desktop after a restart. USB file transfer will not work until this is turned off.")
+                                or _("The PocketBook desktop is back. Restart to see it."),
+                            timeout = 6,
+                        })
+                    else
+                        UIManager:show(InfoMessage:new{
+                            text = T(_("Could not change it: %1"), tostring(why)),
+                            timeout = 8,
+                        })
+                    end
+                end,
+                keep_menu_open = true,
+                separator = true,
             },
             {
                 text = _("Books and news"),
