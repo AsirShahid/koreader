@@ -49,6 +49,7 @@ local Home = require("crossplay_home")
 local Books = require("crossplay_books")
 local KindaFix = require("crossplay_kinda")
 local NativeWifi = require("crossplay_nativewifi")
+local Corner = require("crossplay_corner")
 
 -- Home-screen defaults (crossplay_home.lua) at load time, before any plugin's init runs: Kinda reads its
 -- update-check setting in its own init.
@@ -77,6 +78,7 @@ local DEFAULTS = {
     on_wifi_news = false,   -- also run News downloader then
     check_every_hours = 6,
     send_log = true,        -- send KOReader's log to the sync server after syncs (PUT /inbox/log)
+    corner_shortcuts = true, -- bottom-right: one tap rotation menu, two taps night mode (crossplay_corner.lua)
 }
 
 -- The log goes up at most this often from the Wi-Fi trigger; Sync Books and the menu send at once.
@@ -629,6 +631,8 @@ function CrossPlay:onReaderReady()
     if self.settings.quiet_sync ~= false and self.ui.kosync then
         pcall(QuietSync.install, self.ui.kosync, require("device"))
     end
+    -- Bottom-right corner and the right part of the status bar (crossplay_corner.lua).
+    if self.settings.corner_shortcuts ~= false then pcall(Corner.install, self.ui) end
 end
 
 function CrossPlay:onSuspend()
@@ -640,6 +644,7 @@ function CrossPlay:onSuspend()
     -- Whether Wi-Fi was on going into the sleep, so the next wake line's drain can be read against it.
     local okw, on = pcall(function() return require("ui/network/manager"):isWifiOn() end)
     self:noteBattery((okw and on or WifiSaver.on_since ~= nil) and "sleep, Wi-Fi was on" or "sleep")
+    pcall(Corner.cancel)
     pcall(QuietSync.onSuspend)
     if self.settings.wifi_saver ~= false and WifiSaver.applies(require("device")) then pcall(WifiSaver.onSuspend) end
 end
@@ -658,6 +663,7 @@ end
 --- wait and the statistics know more books than at the last import, i.e. one was opened here for the first time
 --- since (Asir, Dec 12: The No-Stats All-Star still had no X4 time after he opened it).
 function CrossPlay:onCloseDocument()
+    pcall(Corner.cancel)
     -- A HOOPS / RSS post just read does not stay in the reading history (crossplay_books.lua).
     local closed = self.ui and self.ui.document and self.ui.document.file
     if closed then
@@ -978,6 +984,21 @@ function CrossPlay:addToMainMenu(menu_items)
                 separator = true,
             },
             self:homeScreenMenu(),
+            {
+                text = _("Corner shortcuts in a book"),
+                help_text = _("The bottom-right corner and the right part of the status bar: one tap opens the rotation menu (90° left, Invert rotation, 90° right) where you touch, and two taps turn night mode on or off. The rest of the status bar still cycles its content. The first tap waits 0.4 s for a second one."),
+                checked_func = function() return self.settings.corner_shortcuts ~= false end,
+                callback = function()
+                    self.settings.corner_shortcuts = self.settings.corner_shortcuts == false
+                    self:save()
+                    if self.settings.corner_shortcuts == false then
+                        pcall(Corner.remove, self.ui)
+                    else
+                        pcall(Corner.install, self.ui)
+                    end
+                end,
+                keep_menu_open = true,
+            },
             {
                 text = _("Books and news"),
                 help_text = _("Which books to sync, the folder, what happens when Wi-Fi connects, and refreshing every news feed."),

@@ -126,8 +126,8 @@ local function listChecks(where, tag)
     local ok = true
     for k, w in ipairs(want) do if not (names[k + 1] or ""):find(w, 1, true) then ok = false end end
     check(where .. ": then Sync books, news, X4 time, updates and Home screen", ok, table.concat(names, " | "))
-    local groups = (names[7] or "") .. "|" .. (names[8] or "") .. "|" .. (names[9] or "")
-    check(where .. ": the rest is in three named groups", groups == "Books and news|Wi-Fi and battery|Log and diagnostics", groups)
+    local groups = (names[7] or "") .. "|" .. (names[8] or "") .. "|" .. (names[9] or "") .. "|" .. (names[10] or "")
+    check(where .. ": then the corner switch and three named groups", groups == "Corner shortcuts in a book|Books and news|Wi-Fi and battery|Log and diagnostics", groups)
     shot("reach-" .. tag .. "-crossplay")
     return true
 end
@@ -242,6 +242,6 @@ step(1, function()
         if tab.id == "tools" then for _, it in ipairs(tab) do if it.id == "crossplay" then t = it end end end
     end
     local first = t and t.sub_item_table and text(t.sub_item_table[1]) or "?"
-    check("Tools > CrossPlay (KOReader's own menu) has the same list", first:find("^Send device log now") ~= nil and #t.sub_item_table == 9, first .. " / " .. tostring(t and #t.sub_item_table))
+    check("Tools > CrossPlay (KOReader's own menu) has the same list", first:find("^Send device log now") ~= nil and #t.sub_item_table == 10, first .. " / " .. tostring(t and #t.sub_item_table))
 end)
 run(1)
