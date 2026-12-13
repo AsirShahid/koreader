@@ -461,19 +461,50 @@ function Core.powerSleep(handler)
             logger.info("ButtonShortcuts POWER held " .. held .. " ms: left to the firmware")
             return true
         end
-        Core.sleep_guard_until = now + AFTER_SLEEP_MS
-        Core.last_sleep_ms = now
-        local NW = nativeWifi()
-        if NW then NW.sleepPressed() end
-        logger.info("ButtonShortcuts POWER press " .. held .. " ms: sleep")
-        UIManager:nextTick(function()
-            local Device = require("device")
-            local ok, err = pcall(Device.suspend, Device)
-            if not ok then logger.err("ButtonShortcuts POWER sleep failed:", err) end
-        end)
+        Core.sleepNow("POWER press " .. held .. " ms")
         return true
     end
     return true -- repeats
+end
+
+--- The one way this reader really goes to sleep: ask the firmware to lock (Device:suspend, REQ_KEYLOCK). The power
+-- button and the Sleep action both end here. KOReader's own Sleep action (RequestSuspend -> UIManager:suspend) is
+-- not a sleep on a PocketBook: its Suspend handler only runs powerd:beforeSuspend, which blocks input and
+-- broadcasts Suspend while the screen stays on.
+function Core.sleepNow(label)
+    local now = monoMs()
+    Core.sleep_guard_until = now + AFTER_SLEEP_MS
+    Core.last_sleep_ms = now
+    local NW = nativeWifi()
+    if NW then NW.sleepPressed() end
+    logger.info("ButtonShortcuts " .. label .. ": sleep")
+    UIManager:nextTick(function()
+        local Device = require("device")
+        local ok, err = pcall(Device.suspend, Device)
+        if not ok then logger.err("ButtonShortcuts sleep failed:", err) end
+    end)
+end
+
+--- Makes the Sleep action (Button shortcuts holds, gestures, profiles) a real sleep on the Verta. The action sends
+-- RequestSuspend through UIManager:sendEvent, which reaches only the top window and the always-active ones, so with
+-- any dialog open KOReader's own handler (DeviceListener) never sees it. It is taken here, in the sendEvent wrapper,
+-- so a Sleep button sleeps whatever is on screen.
+function Core.installSleepAction(Device)
+    if not (Device and Device.model == "PB635") or Core.sleep_action then return false end
+    Core.sleep_action = true
+    -- Offer the action even where KOReader decided the device cannot suspend (canSuspend is set only when the raw
+    -- input opened): the power button sleeps through Device:suspend either way, and so does this.
+    local defs = actionDefs()
+    if defs and defs.suspend then defs.suspend.condition = true end
+    return true
+end
+
+function Core.onSleepAction()
+    if Core.sleep_guard_until and monoMs() < Core.sleep_guard_until then
+        logger.info("ButtonShortcuts SLEEP action right after sleep or wake: ignored")
+        return
+    end
+    Core.sleepNow("SLEEP action")
 end
 
 function Core.onResumed()
@@ -761,6 +792,11 @@ function Core.install()
     Core.orig_sendEvent = UIManager.sendEvent
     UIManager.sendEvent = function(self, event)
         local handler = event and event.handler
+        if handler == "onRequestSuspend" and Core.sleep_action then
+            local ok, err = pcall(Core.onSleepAction)
+            if not ok then logger.err("buttonshortcuts: sleep action error", err) end
+            return
+        end
         if handler == "onKeyPress" or handler == "onKeyRepeat" or handler == "onKeyRelease" then
             local ok, consumed = pcall(Core.onKey, handler, event)
             if not ok then
@@ -806,6 +842,7 @@ function ButtonShortcuts:init()
     self.conf = getConf()
     pcall(Core.fixPageRotation, require("device"))
     pcall(Core.watchSensor, require("device"))
+    pcall(Core.installSleepAction, require("device"))
     self.ui.menu:registerToMainMenu(self)
 end
 

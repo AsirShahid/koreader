@@ -37,3 +37,15 @@ to the firmware. A press within 3 s of asking for sleep (monotonic time, which s
 Resume is ignored, so the wake press cannot send the reader straight back to sleep. Log lines: `ButtonShortcuts POWER ...`.
 The key tester also writes each key to the log as `ButtonShortcuts KEY <name> <press|repeat|release> [ms]`.
 Test: `tools/crossplay/headless/power_sleep_test.lua`.
+
+## The Sleep action (PocketBook Verta)
+
+Any trigger (a hold, both page buttons, a gesture, a profile) can run Sleep from KOReader's action chooser (General or
+Device). On a PocketBook KOReader's own Sleep action is not a sleep: it ends in `UIManager:suspend()`, whose PocketBook
+handler only runs `powerd:beforeSuspend()` (blocks input, broadcasts Suspend) while the screen stays on. On the Verta this
+plugin takes the Sleep action (`RequestSuspend`, in its `UIManager.sendEvent` wrapper, so it works with a dialog open too)
+and runs the power button's path: `Device:suspend()`, the firmware lock, with the same wake-press guard and the Wi-Fi menu
+guard told it is a real sleep. It is also offered where KOReader hides it because `canSuspend` is no. Log lines:
+`ButtonShortcuts SLEEP action: sleep`. Hold Menu does nothing while "Power button sleeps" is on (that key is the power
+button), so bind Sleep to Hold Home, Hold Page back/forward or Both page buttons.
+Test: `tools/crossplay/headless/sleep_action_test.lua`.
