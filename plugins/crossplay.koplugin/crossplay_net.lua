@@ -8,6 +8,7 @@ local http = require("socket.http")
 local lfs = require("libs/libkoreader-lfs")
 local ltn12 = require("ltn12")
 local rapidjson = require("rapidjson")
+local sha2 = require("ffi/sha2")
 local socket = require("socket")
 local socketutil = require("socketutil")
 local url = require("socket.url")
@@ -127,25 +128,36 @@ function Net.putJSONUntracked(target, body, headers)
     return decoded
 end
 
---- Stream a URL to a file through <dest>.part, then rename. Checks the size when known. Tracked by the
--- download meter as `tag`, with the expected size for its bar.
--- @treturn boolean ok, string|nil error
-function Net.download(target, dest, headers, expected_bytes, tag)
+--- Stream a URL to a file through <dest>.part, then rename. Checks the size (and sha256 when given)
+-- before replacing dest. Tracked by the download meter as `tag`, with the expected size for its bar.
+-- @treturn boolean ok, string|nil error, string|nil actual_sha256
+function Net.download(target, dest, headers, expected_bytes, tag, expected_sha256)
     local total = (expected_bytes and expected_bytes > 0) and expected_bytes or nil
     return Meter.track(tag or "FILE", target, function()
-        return Net.downloadUntracked(target, dest, headers, expected_bytes)
+        return Net.downloadUntracked(target, dest, headers, expected_bytes, expected_sha256)
     end, { total = total })
 end
 
-function Net.downloadUntracked(target, dest, headers, expected_bytes)
+function Net.downloadUntracked(target, dest, headers, expected_bytes, expected_sha256)
     local part = dest .. ".part"
     os.remove(part)
+    local want_sha
+    if type(expected_sha256) == "string" and #expected_sha256 == 64 and expected_sha256:match("^%x+$") then
+        want_sha = expected_sha256:lower()
+    end
     local h = { ["User-Agent"] = Net.user_agent, ["Accept-Encoding"] = "identity" }
     for k, v in pairs(headers or {}) do h[k] = v end
+    local hasher
     local function sink_factory()
         local fh, err = io.open(part, "wb")
         if not fh then return ltn12.sink.error(err) end
-        return socketutil.file_sink(fh)
+        local file_sink = socketutil.file_sink(fh)
+        if not want_sha then return file_sink end
+        hasher = sha2.sha256()
+        return function(chunk, sink_err)
+            if chunk then hasher(chunk) end
+            return file_sink(chunk, sink_err)
+        end
     end
     -- Books can be tens of MiB: allow a slow link up to 30 minutes per file.
     local block_timeout, total_timeout = socketutil:set_timeout(30, 1800)
@@ -169,12 +181,20 @@ function Net.downloadUntracked(target, dest, headers, expected_bytes)
         os.remove(part)
         return false, string.format("incomplete download (%d of %d bytes)", size, expected_bytes)
     end
+    local actual_sha
+    if want_sha then
+        actual_sha = hasher and hasher() or nil
+        if actual_sha ~= want_sha then
+            os.remove(part)
+            return false, "checksum mismatch (file changed or download corrupted)"
+        end
+    end
     local ok, err = os.rename(part, dest)
     if not ok then
         os.remove(part)
         return false, "could not save the file: " .. tostring(err)
     end
-    return true
+    return true, nil, actual_sha
 end
 
 return Net

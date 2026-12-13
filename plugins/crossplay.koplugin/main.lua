@@ -202,6 +202,141 @@ end
 
 -- Sync Books ---------------------------------------------------------------
 
+function CrossPlay:bookHashesPath()
+    return DataStorage:getSettingsDir() .. "/crossplay_booksync_hashes.lua"
+end
+
+function CrossPlay:loadBookHashes()
+    local ok, s = pcall(LuaSettings.open, LuaSettings, self:bookHashesPath())
+    if not (ok and s) then return {} end
+    local h = s:readSetting("hashes")
+    return type(h) == "table" and h or {}
+end
+
+function CrossPlay:saveBookHashes(hashes)
+    if type(hashes) ~= "table" then return end
+    BookSync.pruneHashes(hashes)
+    local ok, s = pcall(LuaSettings.open, LuaSettings, self:bookHashesPath())
+    if not (ok and s) then return end
+    s:saveSetting("hashes", hashes)
+    s:flush()
+end
+
+function CrossPlay:openDocumentPath()
+    if self.ui and self.ui.document and self.ui.document.file then
+        return self.ui.document.file
+    end
+    local ReaderUI = package.loaded["apps/reader/readerui"]
+    if type(ReaderUI) == "table" and ReaderUI.instance
+            and ReaderUI.instance.document and ReaderUI.instance.document.file then
+        return ReaderUI.instance.document.file
+    end
+    return nil
+end
+
+--- Drops cached metadata for books replaced in place and triggers re-extraction so Bookshelf and
+-- CoverBrowser pick up updated series, title and author tags without restarting KOReader.
+function CrossPlay:invalidateUpdatedBooks(replaced_paths, new_count)
+    replaced_paths = type(replaced_paths) == "table" and replaced_paths or {}
+    new_count = tonumber(new_count) or 0
+    if #replaced_paths == 0 and new_count == 0 then return end
+
+    local ok_bim, BIM = pcall(require, "bookinfomanager")
+    if #replaced_paths > 0 then
+        local deleted_tx = false
+        if ok_bim and BIM then
+            local loc = BIM.db_location
+            local is_cb_db = type(loc) ~= "string" or loc:find("/bookinfo_cache%.sqlite3$") ~= nil
+            if is_cb_db then
+                pcall(function()
+                    BIM:openDbConnection()
+                    local conn = BIM.db_conn
+                    if not conn then return end
+                    local in_tx = pcall(function() conn:exec("BEGIN;") end)
+                    local stmt = conn:prepare("DELETE FROM bookinfo WHERE directory=? AND filename=?;")
+                    for _i, fp in ipairs(replaced_paths) do
+                        local dir, name = util.splitFilePathName(fp)
+                        if dir and name then
+                            stmt:reset()
+                            stmt:bind(dir, name)
+                            stmt:step()
+                            stmt:clearbind()
+                        end
+                    end
+                    stmt:close()
+                    if in_tx then pcall(function() conn:exec("COMMIT;") end) end
+                    deleted_tx = true
+                end)
+            end
+        end
+        if not deleted_tx then
+            for _i, fp in ipairs(replaced_paths) do
+                UIManager:broadcastEvent(Event:new("InvalidateMetadataCache", fp))
+            end
+        end
+    end
+
+    local function dropBookshelfCaches(reason, drop_files)
+        local Repo = package.loaded["lib/bookshelf_book_repository"]
+        if type(Repo) ~= "table" then return end
+        if drop_files then
+            local SCC = package.loaded["lib/bookshelf_scaled_cover_cache"]
+            for _i, fp in ipairs(replaced_paths) do
+                if Repo.forgetBook then pcall(Repo.forgetBook, fp) end
+                if type(SCC) == "table" and SCC.drop then pcall(SCC.drop, SCC, fp) end
+            end
+            if new_count > 0 and Repo.invalidateWalkCache then
+                pcall(Repo.invalidateWalkCache)
+            end
+        end
+        if not drop_files and #replaced_paths > 0 and Repo.reloadLightMeta then
+            pcall(Repo.reloadLightMeta)
+        end
+        if #replaced_paths > 0 and Repo.invalidateLightMeta then
+            pcall(Repo.invalidateLightMeta)
+        end
+        if Repo.invalidateBookCache then
+            pcall(Repo.invalidateBookCache, reason)
+        end
+    end
+
+    dropBookshelfCaches("crossplay-booksync", true)
+
+    local extracting = false
+    if #replaced_paths > 0 and ok_bim and BIM and BIM.extractInBackground then
+        local files = {}
+        for _i, fp in ipairs(replaced_paths) do
+            files[#files + 1] = { filepath = fp }
+        end
+        extracting = pcall(function() BIM:extractInBackground(files) end)
+    end
+
+    UIManager:broadcastEvent(Event:new("BookMetadataChanged"))
+
+    if extracting and BIM.isExtractingInBackground then
+        if CrossPlay._meta_watch_fn then
+            UIManager:unschedule(CrossPlay._meta_watch_fn)
+            CrossPlay._meta_watch_fn = nil
+        end
+        local deadline = os.time() + 60
+        local watch
+        watch = function()
+            CrossPlay._meta_watch_fn = nil
+            local ok_b, busy = pcall(function() return BIM:isExtractingInBackground() end)
+            if ok_b and busy and os.time() < deadline then
+                CrossPlay._meta_watch_fn = watch
+                UIManager:scheduleIn(1, watch)
+                return
+            end
+            dropBookshelfCaches("crossplay-booksync-extracted", false)
+            UIManager:broadcastEvent(Event:new("BookMetadataChanged"))
+            self:refreshFileBrowser()
+        end
+        CrossPlay._meta_watch_fn = watch
+        UIManager:scheduleIn(0.5, watch)
+    end
+end
+
 function CrossPlay:onCrossPlaySyncBooks()
     self:syncBooks(false)
     return true
@@ -250,17 +385,34 @@ end
 function CrossPlay:syncBooksWrapped(creds, auto)
     local books_dir = self.settings.books_dir
     local opts = { scope = self.settings.scope, originals = self.settings.originals }
+    local hash_cache = self:loadBookHashes()
+    local open_file = self:openDocumentPath()
+    local function checkServer()
+        local res = BookSync.fetchManifest(creds, opts)
+        if not (res and res.ok) then return res end
+        local queue, have, skipped, stats, cache_updates = BookSync.plan(res.books, books_dir, {
+            hashes = hash_cache,
+            open_file = open_file,
+        })
+        return {
+            ok = true,
+            queue = queue,
+            have = have,
+            skipped = skipped,
+            stats = stats,
+            cache_updates = cache_updates,
+        }
+    end
     -- In auto mode the check is invisible and a tap anywhere simply cancels it.
     local completed, result
     if auto then
-        completed, result = Trapper:dismissableRunInSubprocess(function()
-            return BookSync.fetchManifest(creds, opts)
-        end, true)
+        completed, result = Trapper:dismissableRunInSubprocess(checkServer, true)
     else
         local _choice
-        completed, _choice, result = MeterUI.run(function()
-            return BookSync.fetchManifest(creds, opts)
-        end, { title = _("Sync Books"), detail = _("Asking the server for your book list") })
+        completed, _choice, result = MeterUI.run(checkServer, {
+            title = _("Sync Books"),
+            detail = _("Checking your books against the server"),
+        })
     end
     if not completed then
         Trapper:reset()
@@ -273,29 +425,37 @@ function CrossPlay:syncBooksWrapped(creds, auto)
         end
         return
     end
-    local missing, have, skipped = BookSync.plan(result.books, books_dir)
+    local queue = result.queue or {}
+    local have = result.have or 0
+    local skipped = result.skipped or 0
+    local stats = result.stats or { missing = #queue, changed = 0, open = 0, hashed = 0 }
+    if BookSync.mergeHashes(hash_cache, result.cache_updates) > 0 then
+        self:saveBookHashes(hash_cache)
+    end
     self.settings.last_check = os.time()
     self:save()
-    if #missing == 0 then
+    if #queue == 0 then
         Trapper:reset()
         if not auto then
-            UIManager:show(InfoMessage:new{
-                text = T(_("All %1 books are already here.\n\n%2"), have, books_dir),
-                timeout = 4,
-            })
+            local msg = T(_("All %1 books are already up to date.\n\n%2"), have, books_dir)
+            if (stats.open or 0) > 0 then
+                msg = T(_("%1 books are up to date, and %2 open book(s) have an update. Close the open book and sync again.\n\n%3"),
+                    have, stats.open, books_dir)
+            end
+            UIManager:show(InfoMessage:new{ text = msg, timeout = 4 })
         end
         return
     end
 
     local total = 0
-    for _, b in ipairs(missing) do total = total + (b.bytes or 0) end
+    for _, b in ipairs(queue) do total = total + (b.bytes or 0) end
     if auto and self.settings.on_wifi ~= "download" and self.settings.on_wifi ~= "ask" then
         Trapper:reset()
         return
     end
     if auto and self.settings.on_wifi == "ask" then
         local go = Trapper:confirm(
-            T(_("%1 new books are on your server (%2).\n\nDownload them now?"), #missing, BookSync.humanSize(total)),
+            BookSync.askText(stats.missing, stats.changed, total, false),
             _("Later"), _("Download"))
         if not go then
             Trapper:reset()
@@ -304,17 +464,21 @@ function CrossPlay:syncBooksWrapped(creds, auto)
     end
 
     util.makePath(books_dir)
-    local got, failed, skipped_now, stopped = {}, {}, {}, false
+    local got_new, got_changed, replaced, failed, skipped_now, stopped = {}, {}, {}, {}, {}, false
+    local cache_dirty = false
     local started = os.time()
     local dialog = MeterUI.dialog{
         title = _("Sync Books"),
         buttons = { { id = "skip", text = _("Skip") }, { id = "stop", text = _("Stop") } },
     }
     local left = total
-    for i, book in ipairs(missing) do
-        local detail = T(_("Book %1 of %2: %3"), i, #missing, BookSync.label(book))
-        if #missing > 1 then detail = detail .. "\n" .. T(_("%1 left in all"), BookSync.humanSize(left)) end
-        local done, choice, ok, err = MeterUI.run(function()
+    for i, book in ipairs(queue) do
+        local prefix = book.reason == "changed"
+            and T(_("Updating %1 of %2: %3"), i, #queue, BookSync.label(book))
+            or T(_("Book %1 of %2: %3"), i, #queue, BookSync.label(book))
+        local detail = prefix
+        if #queue > 1 then detail = detail .. "\n" .. T(_("%1 left in all"), BookSync.humanSize(left)) end
+        local done, choice, ok, err, meta = MeterUI.run(function()
             return BookSync.download(creds, book)
         end, { dialog = dialog, keep = true, detail = detail, total = (book.bytes or 0) > 0 and book.bytes or nil })
         left = math.max(0, left - (book.bytes or 0))
@@ -327,26 +491,50 @@ function CrossPlay:syncBooksWrapped(creds, auto)
                 break
             end
         elseif ok then
-            table.insert(got, book)
+            if book.reason == "changed" then
+                table.insert(got_changed, book)
+                table.insert(replaced, book.dest)
+            else
+                table.insert(got_new, book)
+            end
+            if meta then
+                hash_cache[book.dest] = meta
+                cache_dirty = true
+            end
         else
             table.insert(failed, BookSync.label(book) .. ": " .. tostring(err))
         end
     end
     MeterUI.close(dialog)
     Trapper:reset()
-    Meter.log(string.format("CrossPlay SYNC %d of %d downloaded, %d skipped, %d failed%s, %d already here, %d s",
-        #got, #missing, #skipped_now, #failed, stopped and ", stopped" or "", have, os.time() - started))
+    local got_total = #got_new + #got_changed
+    if cache_dirty then
+        self:saveBookHashes(hash_cache)
+    end
+    Meter.log(string.format("CrossPlay SYNC %d of %d downloaded%s, %d skipped, %d failed%s, %d already here%s, %d s",
+        got_total, #queue,
+        #got_changed > 0 and string.format(" (%d new, %d updated)", #got_new, #got_changed) or "",
+        #skipped_now, #failed, stopped and ", stopped" or "", have,
+        (stats.open or 0) > 0 and string.format(", %d open", stats.open) or "",
+        os.time() - started))
 
     self.settings.last_sync = os.time()
-    self.settings.last_result = string.format("%d downloaded, %d already here, %d failed%s%s",
-        #got, have, #failed, #skipped_now > 0 and string.format(", %d skipped", #skipped_now) or "",
+    self.settings.last_result = string.format("%d downloaded%s, %d up to date, %d failed%s%s",
+        got_total,
+        #got_changed > 0 and string.format(" (%d updated)", #got_changed) or "",
+        have, #failed,
+        #skipped_now > 0 and string.format(", %d skipped", #skipped_now) or "",
         stopped and ", stopped" or "")
     self:save()
+    self:invalidateUpdatedBooks(replaced, #got_new)
     self:refreshFileBrowser()
 
     local lines = {}
-    table.insert(lines, T(_("Downloaded %1 of %2 missing books."), #got, #missing))
-    table.insert(lines, T(_("Already here: %1."), have))
+    table.insert(lines, BookSync.summaryLine(#got_new, #got_changed, stats.missing, stats.changed))
+    table.insert(lines, T(_("Up to date: %1."), have))
+    if (stats.open or 0) > 0 then
+        table.insert(lines, T(_("Open book skipped: %1 (close it and sync again)."), stats.open))
+    end
     if #skipped_now > 0 then table.insert(lines, T(_("Skipped: %1 (they download next time)."), #skipped_now)) end
     if stopped then table.insert(lines, _("Stopped before the end.")) end
     if skipped > 0 then table.insert(lines, T(_("Skipped %1 entries with unusable names."), skipped)) end
@@ -419,8 +607,8 @@ function CrossPlay:refreshNewsBackground()
     end)
 end
 
---- Books: the server's list is checked in the background. New books download in the background too, after
--- one question when Wi-Fi sync is set to "ask" (asked in the library only; otherwise next time).
+--- Books: the server's list is checked in the background. New and updated books download in the background
+-- too, after one question when Wi-Fi sync is set to "ask" (asked in the library only; otherwise next time).
 function CrossPlay:syncBooksBackground(after)
     local function done() if after then after() end end
     if CrossPlay.syncing or Bg.running("books") or Bg.running("books-check") or not NetworkMgr:isOnline() then return done() end
@@ -428,27 +616,45 @@ function CrossPlay:syncBooksBackground(after)
     if not creds then return done() end
     local books_dir = self.settings.books_dir
     local opts = { scope = self.settings.scope, originals = self.settings.originals }
+    local hash_cache = self:loadBookHashes()
+    local open_file = self:openDocumentPath()
     local started = Bg.start("books-check", function()
         local result = BookSync.fetchManifest(creds, opts)
         if not (result and result.ok) then return { ok = false, err = result and result.err or "?" } end
-        local missing, have, skipped = BookSync.plan(result.books, books_dir)
-        return { ok = true, missing = missing, have = have, skipped = skipped }
+        local queue, have, skipped, stats, cache_updates = BookSync.plan(result.books, books_dir, {
+            hashes = hash_cache,
+            open_file = open_file,
+        })
+        return {
+            ok = true,
+            missing = queue,
+            have = have,
+            skipped = skipped,
+            stats = stats,
+            cache_updates = cache_updates,
+        }
     end, function(res, err)
         if not (res and res.ok) then
             logger.warn("CrossPlay SYNC background check failed:", err or (res and res.err))
             return done()
         end
+        if BookSync.mergeHashes(hash_cache, res.cache_updates) > 0 then
+            self:saveBookHashes(hash_cache)
+        end
         self.settings.last_check = os.time()
         self:save()
-        local missing = res.missing or {}
-        if #missing == 0 then
-            Meter.log(string.format("CrossPlay SYNC background check: all %d books here", res.have or 0))
+        local queue = res.missing or {}
+        local stats = res.stats or { missing = #queue, changed = 0, open = 0 }
+        if #queue == 0 then
+            Meter.log(string.format("CrossPlay SYNC background check: all %d books up to date%s",
+                res.have or 0,
+                (stats.open or 0) > 0 and string.format(" (%d open book skipped)", stats.open) or ""))
             return done()
         end
         local total = 0
-        for _i, b in ipairs(missing) do total = total + (b.bytes or 0) end
+        for _i, b in ipairs(queue) do total = total + (b.bytes or 0) end
         if self.settings.on_wifi == "download" then
-            return self:downloadBooksBackground(creds, missing, res.have or 0, done)
+            return self:downloadBooksBackground(creds, queue, res.have or 0, done)
         end
         -- "ask": only where a question belongs, the library; otherwise the next Wi-Fi check asks.
         local FileManager = require("apps/filemanager/filemanager")
@@ -459,35 +665,66 @@ function CrossPlay:syncBooksBackground(after)
         end
         local ConfirmBox = require("ui/widget/confirmbox")
         UIManager:show(ConfirmBox:new{
-            text = T(_("%1 new books are on your server (%2).\n\nDownload them in the background?"), #missing, BookSync.humanSize(total)),
+            text = BookSync.askText(stats.missing, stats.changed, total, true),
             cancel_text = _("Later"),
             ok_text = _("Download"),
-            ok_callback = function() self:downloadBooksBackground(creds, missing, res.have or 0, done) end,
+            ok_callback = function() self:downloadBooksBackground(creds, queue, res.have or 0, done) end,
             cancel_callback = done,
         })
     end, { max_s = 300 })
     if not started then done() end
 end
 
-function CrossPlay:downloadBooksBackground(creds, missing, have, after)
+function CrossPlay:downloadBooksBackground(creds, queue, have, after)
     local books_dir = self.settings.books_dir
     util.makePath(books_dir)
     local started = Bg.start("books", function(status)
-        local got, failed = 0, {}
+        local got_new, got_changed, replaced, hash_updates, failed = 0, 0, {}, {}, {}
         local t0 = os.time()
-        for i, book in ipairs(missing) do
-            status{ pos = i, total = #missing, label = BookSync.label(book) }
-            local ok, err = BookSync.download(creds, book)
-            if ok then got = got + 1 else failed[#failed + 1] = BookSync.label(book) .. ": " .. tostring(err) end
+        for i, book in ipairs(queue) do
+            status{ pos = i, total = #queue, label = BookSync.label(book) }
+            local ok, err, meta = BookSync.download(creds, book)
+            if ok then
+                if book.reason == "changed" then
+                    got_changed = got_changed + 1
+                    replaced[#replaced + 1] = book.dest
+                else
+                    got_new = got_new + 1
+                end
+                if meta then hash_updates[book.dest] = meta end
+            else
+                failed[#failed + 1] = BookSync.label(book) .. ": " .. tostring(err)
+            end
         end
-        Meter.log(string.format("CrossPlay SYNC %d of %d downloaded (background), %d failed, %d already here, %d s",
-            got, #missing, #failed, have, os.time() - t0))
-        return { got = got, failed = failed }
+        local got = got_new + got_changed
+        Meter.log(string.format("CrossPlay SYNC %d of %d downloaded%s (background), %d failed, %d already here, %d s",
+            got, #queue,
+            got_changed > 0 and string.format(" (%d new, %d updated)", got_new, got_changed) or "",
+            #failed, have, os.time() - t0))
+        return {
+            got = got,
+            got_new = got_new,
+            got_changed = got_changed,
+            replaced = replaced,
+            hash_updates = hash_updates,
+            failed = failed,
+        }
     end, function(res, err)
+        if res and type(res.hash_updates) == "table" and next(res.hash_updates) ~= nil then
+            local hash_cache = self:loadBookHashes()
+            if BookSync.mergeHashes(hash_cache, res.hash_updates) > 0 then
+                self:saveBookHashes(hash_cache)
+            end
+        end
         self.settings.last_sync = os.time()
-        self.settings.last_result = res and string.format("%d downloaded, %d already here, %d failed (background)",
-            res.got, have, #res.failed) or ("background sync: " .. tostring(err))
+        self.settings.last_result = res and string.format("%d downloaded%s, %d up to date, %d failed (background)",
+            res.got,
+            (res.got_changed or 0) > 0 and string.format(" (%d updated)", res.got_changed) or "",
+            have, #res.failed) or ("background sync: " .. tostring(err))
         self:save()
+        if res then
+            self:invalidateUpdatedBooks(res.replaced, res.got_new)
+        end
         self:refreshFileBrowser()
         if after then after() end
     end, { max_s = 3600 })
@@ -1053,7 +1290,7 @@ function CrossPlay:addToMainMenu(menu_items)
                     },
                     {
                         text = _("Full-size originals"),
-                        help_text = _("Download the original EPUB instead of the X4's small e-ink edition for books over 1 MB. The text is identical; pictures are sharper. Takes effect for books not yet downloaded."),
+                        help_text = _("Download the original EPUB instead of the X4's small e-ink edition for books over 1 MB. The text is identical; pictures are sharper. Changed files update on the next Sync Books."),
                         checked_func = function() return self.settings.originals end,
                         callback = function() self.settings.originals = not self.settings.originals; self:save() end,
                     },
@@ -1062,7 +1299,7 @@ function CrossPlay:addToMainMenu(menu_items)
                             local label = ({ ask = _("ask"), download = _("download"), off = _("off") })[self.settings.on_wifi] or _("ask")
                             return T(_("When Wi-Fi connects: %1"), label)
                         end,
-                        help_text = _("Checks for new books when Wi-Fi connects while you are in the library (never while a book is open), at most every few hours."),
+                        help_text = _("Checks for new or updated books when Wi-Fi connects while you are in the library (never while a book is open), at most every few hours."),
                         sub_item_table = {
                             {
                                 text = _("Ask before downloading"),

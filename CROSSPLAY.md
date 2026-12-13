@@ -35,7 +35,7 @@ update, installed only when missing or older than the pinned version (`crossplay
 
 | CrossPlay on the X4 | Here |
 | --- | --- |
-| Sync Books (reader-inbox manifest) | `crossplay` plugin: Tools > CrossPlay > Sync books now. Whole library or the Relay app's shelf picks, full-size originals or e-ink editions, an optional check when Wi-Fi connects (asks first, never mid-book). |
+| Sync Books (reader-inbox manifest) | `crossplay` plugin: Tools > CrossPlay > Sync books now. Whole library or the Relay app's shelf picks, full-size originals or e-ink editions, an optional check when Wi-Fi connects (asks first, never mid-book). Compares each book against the server's `sha256` (cached locally by size and mtime in `settings/crossplay_booksync_hashes.lua`), re-downloads changed books in place (preserving `.sdr` reading progress, skipping any currently open book, verifying the checksum before replacing), and invalidates BookInfoManager and Bookshelf caches so updated series/title tags appear without restarting KOReader. |
 | Progress sync, Sync On Sleep, Sync On Book Open | KOReader's Progress sync (kosync) against the same server: pull on open and resume, push on close and suspend. Binary document matching, so BookBridge audiobook positions arrive as XPointers. |
 | Check for updates from the fork | Tools > CrossPlay > Check for CrossPlay updates (plugins); KOReader's own updater for the core. |
 | Weather app | `weather` plugin (Open-Meteo, no key): now, next 12 hours, 7 days, location search, offline cache. Dispatcher action "Show weather". |
