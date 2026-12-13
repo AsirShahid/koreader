@@ -98,28 +98,48 @@ step(0.4, function()
 end)
 
 -- One tap top-right: the rotation menu for this screen opens, and a turn works.
+-- Collects every row (an InputContainer with the icon and the label) of the menu on top.
+local function menuRows(w, out)
+    out = out or {}
+    if type(w) ~= "table" then return out end
+    if w.onTapRow then out[#out + 1] = w end
+    for i = 1, #w do menuRows(w[i], out) end
+    return out
+end
+local function rowText(row)
+    local t = ""
+    local function walk(w)
+        if type(w) ~= "table" then return end
+        if type(w.text) == "string" then t = t .. " " .. w.text end
+        for i = 1, #w do walk(w[i]) end
+    end
+    walk(row)
+    return t
+end
+
 step(0.5, function() clear(); tapAt(Device.screen:getWidth() - 40, 30) end)
 step(0.9, function() -- the first tap waits 0.4 s for a second one
     local m = top()
-    local rows = (m and (m.buttons or m.buttontable)) or {}
-    local found = "?"
-    if m then
-        for name, mod in pairs(package.loaded) do
-            if type(mod) == "table" and mod == getmetatable(m) then found = name end
-        end
-    end
-    check("top right tap opens a menu here", m ~= nil and #rows == 3,
-        tostring(#rows) .. " row(s), top=" .. found)
-    local rot = Device.screen:getRotationMode()
-    local b
+    local rows = menuRows(m)
+    check("top right tap opens a menu here", m ~= nil and #rows == 3, tostring(#rows) .. " row(s)")
+    local icons = 0
     for _i, row in ipairs(rows) do
-        for _j, item in ipairs(row) do
-            if type(item.text) == "string" and item.text:find("right", 1, true) and item.callback then b = item end
+        local function countIcons(w)
+            if type(w) ~= "table" then return end
+            if w.file and w.is_icon then icons = icons + 1 end
+            for i = 1, #w do countIcons(w[i]) end
         end
+        countIcons(row)
     end
-    check("the menu offers the three turns", b ~= nil)
-    if b then
-        b.callback()
+    check("each row carries its icon", icons == 3, icons .. "/3 drawn")
+    local rot = Device.screen:getRotationMode()
+    local target
+    for _i, row in ipairs(rows) do
+        if rowText(row):find("right", 1, true) then target = row end
+    end
+    check("the menu offers the three turns", target ~= nil)
+    if target then
+        target:onTapRow()
         UIManager:_checkTasks()
         check("a turn changes the library's rotation", Device.screen:getRotationMode() ~= rot,
             rot .. " -> " .. Device.screen:getRotationMode())

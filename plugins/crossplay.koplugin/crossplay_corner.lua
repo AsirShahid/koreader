@@ -31,28 +31,14 @@ local _ = require("gettext")
 
 local Corner = {}
 
-Corner.DOUBLE_TAP_MS = 400
+--- This plugin's folder (icons/ lives beside this file).
+function Corner.iconDir()
+    local src = debug.getinfo(1, "S").source
+    local dir = src:match("^@(.*)/[^/]*$")
+    return (dir or ".") .. "/icons"
+end
 
--- The three rotation actions, in the order the menu shows them (the same
--- table the Gestures plugin saves for a three-action QuickMenu). The names say
--- what happens to the screen rather than which way it turns: on the home screen
--- there is no page to read, so "Rotate by 90°" alone told nothing (Asir,
--- Dec 13: "The rotating from the top menu is still useless").
-local ROTATION = {
-    iterate_rotation_ccw = true,
-    invert_rotation = true,
-    iterate_rotation = true,
-    settings = {
-        anchor_quickmenu = true,
-        show_as_quickmenu = true,
-        order = { "iterate_rotation_ccw", "invert_rotation", "iterate_rotation" },
-        quickmenu_action_names = {
-            iterate_rotation_ccw = "Rotate 90° left (landscape)",
-            invert_rotation = "Upside down (180°)",
-            iterate_rotation = "Rotate 90° right (landscape)",
-        },
-    },
-}
+Corner.DOUBLE_TAP_MS = 400
 
 -- Ratios of the upright screen, so they follow a rotation (KOReader recomputes
 -- registered zones on resize and translates touches back to upright).
@@ -65,12 +51,96 @@ local CORNER_ZONE = {
     ratio_x = 0.84, ratio_y = 0.84, ratio_w = 0.16, ratio_h = 0.16,
 }
 
---- One tap: show the rotation menu where the finger is.
+--- The three turns, -1 quarter, a half, +1 quarter.
+local TURNS = {
+    { icon = "rotate-left", label = _("Rotate left"), step = -1 },
+    { icon = "rotate-invert", label = _("Upside down"), step = 2 },
+    { icon = "rotate-right", label = _("Rotate right"), step = 1 },
+}
+
+--- The menu itself: a 54 px icon and a label per row, its own rows rather than a ButtonDialog,
+-- because a Button draws either its text or its icon and never both, and the icon is what tells the
+-- three turns apart at a glance. Icons are generic turn arrows, not a page preview: a page shrunk to a
+-- row cannot be read, and which page it is does not matter (Asir, Dec 13). `apply(step)` does the turn.
+local function rotationMenu(apply)
+    local Screen = require("device").screen
+    local FrameContainer = require("ui/widget/container/framecontainer")
+    local CenterContainer = require("ui/widget/container/centercontainer")
+    local HorizontalGroup = require("ui/widget/horizontalgroup")
+    local HorizontalSpan = require("ui/widget/horizontalspan")
+    local IconWidget = require("ui/widget/iconwidget")
+    local InputContainer = require("ui/widget/container/inputcontainer")
+    local TextWidget = require("ui/widget/textwidget")
+    local VerticalGroup = require("ui/widget/verticalgroup")
+    local GestureRange = require("ui/gesturerange")
+    local Font = require("ui/font")
+    local Size = require("ui/size")
+
+    local icon_size = Screen:scaleBySize(30) -- ~10 mm at 300 dpi, drawn from a 96 px master
+    local label_face = Font:getFace("smallinfofont", 24)
+    local row_h = icon_size + Screen:scaleBySize(14)
+    local pad = Size.padding.large
+    local dialog_w = math.min(Screen:scaleBySize(300), Screen:getWidth() - 2 * pad)
+    local text_w = dialog_w - icon_size - pad * 3
+
+    local rows = VerticalGroup:new{}
+    local dialog
+    for _i, e in ipairs(TURNS) do
+        local row = HorizontalGroup:new{
+            align = "center",
+            -- IconWidget's `icon` is a NAME looked up in KOReader's own folders; a file of our own
+            -- goes in `file` (it would otherwise show the not-found placeholder).
+            IconWidget:new{
+                file = Corner.iconDir() .. "/" .. e.icon .. ".png",
+                width = icon_size, height = icon_size,
+            },
+            HorizontalSpan:new{ width = pad },
+            TextWidget:new{ text = e.label, face = label_face, max_width = text_w },
+        }
+        local item
+        item = InputContainer:new{
+            dimen = Geom:new{ w = dialog_w - 2 * pad, h = row_h },
+            [1] = row,
+        }
+        item.ges_events = {
+            TapRow = { GestureRange:new{ ges = "tap", range = function() return item.dimen end } },
+        }
+        function item:onTapRow()
+            UIManager:close(dialog)
+            apply(e.step)
+            return true
+        end
+        rows[#rows + 1] = item
+    end
+    dialog = FrameContainer:new{
+        padding = pad,
+        margin = 0,
+        bordersize = Size.border.window,
+        radius = Size.radius.window,
+        width = dialog_w,
+        rows,
+    }
+    local holder = CenterContainer:new{
+        dimen = Geom:new{ w = Screen:getWidth(), h = Screen:getHeight() },
+        dialog,
+    }
+    UIManager:show(holder)
+    logger.info(string.format("CrossPlay CORNER: rotation menu (%d rows, %d px icons)", #TURNS, icon_size))
+    return holder
+end
+Corner.rotationMenu = rotationMenu
+
+--- One tap in a book's corner: the rotation menu, turned through KOReader's own events (the reader
+-- owns the rotation and its setting).
 local function showRotation(ges)
-    -- Dispatcher is normally initialised by the Gestures plugin; be safe if it
-    -- is disabled.
-    Dispatcher:init()
-    Dispatcher:execute(ROTATION, { gesture = ges, qm_anchor = ges.end_pos or ges.pos })
+    return rotationMenu(function(step)
+        if step == 2 then
+            UIManager:broadcastEvent(Event:new("InvertRotation"))
+        else
+            UIManager:broadcastEvent(Event:new("IterateRotation", step < 0))
+        end
+        logger.info("CrossPlay CORNER: rotation " .. (step == 2 and "inverted" or (step < 0 and "left" or "right")))
+    end)
 end
 
 --- The rotation menu outside a book. The Dispatcher's rotation actions only reach
@@ -79,33 +149,15 @@ end
 -- SetRotationMode, so this menu calls it directly, and keeps the library's own rotation the way
 -- FileManager:setRotationMode reads it back (fm_rotation_mode), unless the rotation is locked.
 local function showLibraryRotation(ges)
-    local point = (ges and (ges.end_pos or ges.pos)) or Geom:new{ x = 0, y = 0 }
-    local ButtonDialog = require("ui/widget/buttondialog")
     local Screen = require("device").screen
-    local function turn(step)
+    return rotationMenu(function(step)
         local FM = require("apps/filemanager/filemanager").instance
         if not FM or G_reader_settings:isTrue("lock_rotation") then return end
         local mode = bit.band(Screen:getRotationMode() + step, 3)
         FM:onSetRotationMode(mode)
         G_reader_settings:saveSetting("fm_rotation_mode", mode)
         logger.info("CrossPlay CORNER library: rotation " .. mode)
-    end
-    local dialog
-    dialog = ButtonDialog:new{
-        buttons = {
-            { { text = _("Rotate 90° left (landscape)"), menu_style = true,
-                callback = function() UIManager:close(dialog); turn(-1) end } },
-            { { text = _("Upside down (180°)"), menu_style = true,
-                callback = function() UIManager:close(dialog); turn(2) end } },
-            { { text = _("Rotate 90° right (landscape)"), menu_style = true,
-                callback = function() UIManager:close(dialog); turn(1) end } },
-        },
-    }
-    UIManager:show(dialog)
-    logger.info(string.format("CrossPlay CORNER library: rotation menu at %d,%d", point.x or 0, point.y or 0))
-    -- Anchored at the finger where the platform allows it (the same call the Dispatcher's menu uses).
-    pcall(function() dialog:setPosition(point) end)
-    return dialog
+    end)
 end
 Corner.showLibraryRotation = showLibraryRotation
 

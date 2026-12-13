@@ -49,13 +49,27 @@ local function tapAt(x, y)
         time = require("ui/time").realtime(),
     }))
 end
+local function rotationMenuOpen()
+    local w = top()
+    if not w or w == ReaderUI.instance then return false end
+    local function has_row(x, depth)
+        if type(x) ~= "table" or (depth or 0) > 6 then return false end
+        if x.onTapRow then return true end
+        for i = 1, #x do
+            if has_row(x[i], (depth or 0) + 1) then return true end
+        end
+        return false
+    end
+    return has_row(w)
+end
 local function menu()
     local w = top()
     return w and w.buttontable and w
 end
 local function closeMenu()
-    local w = menu()
-    if w then UIManager:close(w) end
+    -- Our own rows dialog, not a ButtonDialog: close whatever is on top of the reader.
+    local w = top()
+    if w and w ~= ReaderUI.instance and getmetatable(w) ~= InfoMessage then UIManager:close(w) end
 end
 local function footer()
     return ReaderUI.instance.view.footer
@@ -115,7 +129,7 @@ step(0.3, function()
     os.execute("python3 " .. os.getenv("KO_CORNER_XTAP") .. " single " .. x .. " " .. y .. " &")
 end)
 step(0.9, function()
-    check("real input: one tap opens the menu", menu() ~= nil and #menu().buttons == 3, topName())
+    check("real input: one tap opens the menu", rotationMenuOpen(), topName())
     closeMenu()
 end)
 
@@ -126,19 +140,32 @@ step(0.3, function()
     local x, y = corner()
     tapAt(x, y)
 end)
+local function rowsOf(w, out)
+    out = out or {}
+    if type(w) ~= "table" then return out end
+    if w.onTapRow then out[#out + 1] = w end
+    for i = 1, #w do rowsOf(w[i], out) end
+    return out
+end
+local function textOf(row)
+    local t = ""
+    local function walk(w)
+        if type(w) ~= "table" then return end
+        if type(w.text) == "string" then t = t .. " " .. w.text end
+        for i = 1, #w do walk(w[i]) end
+    end
+    walk(row)
+    return t
+end
 step(0.7, function()
-    local w = menu()
-    check("one tap in the corner opens the menu", w ~= nil and w.buttons and #w.buttons == 3, topName())
-    check("menu has the three rotations", (function()
-        if not w then return false end
-        local seen = {}
-        for _, row in ipairs(w.buttons) do
-            if row[1] and row[1].text then seen[row[1].text] = true end
-        end
-        -- The names say what happens to the screen (crossplay_corner.lua ROTATION.settings).
-        return seen["Rotate 90° left (landscape)"] and seen["Upside down (180°)"]
-            and seen["Rotate 90° right (landscape)"]
-    end)())
+    local rows = rowsOf(top())
+    check("one tap in the corner opens the menu", #rows == 3, tostring(#rows) .. " row(s)")
+    local labels = {}
+    for _i, row in ipairs(rows) do labels[#labels + 1] = textOf(row) end
+    local seen = table.concat(labels, "|")
+    -- The names say what happens to the screen, and each row carries its turn icon.
+    check("menu has the three rotations", seen:find("Rotate left", 1, true) ~= nil
+        and seen:find("Upside down", 1, true) ~= nil and seen:find("Rotate right", 1, true) ~= nil, seen)
     check("status bar not cycled", footer().mode == footer_mode, "mode " .. tostring(footer().mode))
     check("page did not change", ReaderUI.instance.view.state.page == page)
     shot("corner-menu")
@@ -150,7 +177,7 @@ step(0.3, function()
     tapAt(footer_right())
 end)
 step(0.7, function()
-    check("right part of the status bar opens the menu", menu() ~= nil and #menu().buttons == 3, topName())
+    check("right part of the status bar opens the menu", rotationMenuOpen(), topName())
     closeMenu()
 end)
 
@@ -161,7 +188,7 @@ step(0.3, function()
     tapAt(footer_left())
 end)
 step(0.5, function()
-    check("rest of the status bar still cycles", menu() == nil and footer().mode ~= left_before,
+    check("rest of the status bar still cycles", not rotationMenuOpen() and footer().mode ~= left_before,
         "mode " .. tostring(left_before) .. " -> " .. tostring(footer().mode))
 end)
 
@@ -176,7 +203,7 @@ step(0.12, function()
 end)
 step(0.4, function()
     check("two taps turn night mode on", G_reader_settings:isTrue("night_mode"))
-    check("two taps open no menu", menu() == nil, topName())
+    check("two taps open no menu", not rotationMenuOpen(), topName())
     shot("corner-night")
 end)
 step(0.2, function()
@@ -202,7 +229,7 @@ step(0.5, function()
     tapAt(x, y)
 end)
 step(0.7, function()
-    check("landscape: one tap opens the menu", menu() ~= nil and #menu().buttons == 3, topName())
+    check("landscape: one tap opens the menu", rotationMenuOpen(), topName())
     shot("corner-landscape")
     closeMenu()
     Device.screen:setRotationMode(0)
@@ -241,7 +268,7 @@ step(0.3, function()
     tapAt(x, y)
 end)
 step(0.6, function()
-    check("off: corner no longer opens the menu", menu() == nil, topName())
+    check("off: corner no longer opens the menu", not rotationMenuOpen(), topName())
     shot("corner-off")
     -- and back on for the record
     ReaderUI.instance.crossplay.settings.corner_shortcuts = true
