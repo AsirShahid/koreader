@@ -48,6 +48,78 @@ check(q == 0 and not off, "no reading: keep")
 q, off = W.step(0, 4 * 1024, 1, false)
 check(q == 0 and not off, "exactly the limit counts as use")
 
+-- netBytes: sums rx + tx across all non-loopback interfaces; ignores lo/dummy.
+local dev2 = [[
+Inter-|   Receive                                                |  Transmit
+ face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed
+    lo:   99999      12    0    0    0     0          0         0    99999      12    0    0    0     0       0          0
+dummy0:   88888      10    0    0    0     0          0         0    88888      10    0    0    0     0       0          0
+  eth0:       0       0    0    0    0     0          0         0        0       0    0    0    0     0       0          0
+ wlan0: 1200000     900    0    0    0     0          0         0    50000     400    0    0    0     0       0          0
+]]
+local nb = W.netBytes(dev2, "eth0")
+check(nb ~= nil and nb.rx == 1200000 and nb.tx == 50000 and #nb.ifaces == 2, "netBytes sums eth0 + wlan0, ignores lo/dummy0")
+check(W.netBytes("    lo: 100 1 0 0 0 0 0 0 100 1 0 0 0 0 0 0\n", "eth0") == nil, "netBytes nil when only lo")
+
+-- step with { rx, tx } tables: broken tx=0 driver still resets idle on >= 64 KB rx download, while LAN chatter stays quiet.
+q, off = W.step({ rx = 0, tx = 0 }, { rx = 12 * 1024, tx = 500 }, 0, false)
+check(q == 1 and not off, "12 KB rx LAN chatter + 500 B tx is still quiet")
+q, off = W.step({ rx = 12 * 1024, tx = 500 }, { rx = 24 * 1024, tx = 900 }, q, false)
+check(q == 2 and off, "second window of LAN chatter switches off")
+q, off = W.step({ rx = 0, tx = 0 }, { rx = 500 * 1024, tx = 0 }, 1, false)
+check(q == 0 and not off, "500 KB download with stuck tx=0 resets quiet")
+q, off = W.step({ rx = 500 * 1024, tx = 0 }, { rx = 100, tx = 0 }, 1, false)
+check(q == 0 and not off, "rx counter rollback resets quiet")
+
+-- hold / release refcounting.
+W.holds = {}
+W.hold("sync")
+W.hold("sync")
+check(W.holds.sync == 2, "hold refcounts nested acquires")
+W.release("sync")
+check(W.holds.sync == 1, "first release leaves hold active")
+W.release("sync")
+check(W.holds.sync == nil, "second release clears hold")
+W.release("missing")
+check(next(W.holds) == nil, "releasing unknown key is safe")
+
+-- Real default busy() checks holds, MeterUI.isBusy(), Meter.active, and recent Meter.last_http_at.
+do
+    local saved_deps = W.deps
+    local fake_now = 1000
+    package.loaded["ui/network/manager"] = {}
+    package.loaded["ui/uimanager"] = {}
+    package.loaded["crossplay_bg"] = { jobs = {} }
+    local fake_mui = { contexts = {}, active = 0, dialogs = {} }
+    fake_mui.isBusy = function() return fake_mui.active > 0 or next(fake_mui.contexts) ~= nil or next(fake_mui.dialogs) ~= nil end
+    package.loaded["crossplay_meterui"] = fake_mui
+    local fake_meter = { active = nil, last_http_at = nil }
+    package.loaded["crossplay_meter"] = fake_meter
+    local d = saved_deps()
+    d.now = function() return fake_now end
+    check(d.busy() == false, "default busy() false when nothing active")
+    W.hold("sync")
+    check(d.busy() == true, "default busy() true while WifiSaver.hold active")
+    W.release("sync")
+    check(d.busy() == false, "default busy() false after release")
+    fake_mui.active = 1
+    check(d.busy() == true, "default busy() true while MeterUI.run active")
+    fake_mui.active = 0
+    fake_mui.dialogs["dlg"] = true
+    check(d.busy() == true, "default busy() true while kept MeterUI dialog open")
+    fake_mui.dialogs["dlg"] = nil
+    fake_meter.active = {}
+    check(d.busy() == true, "default busy() true while Meter.active in-process")
+    fake_meter.active = nil
+    fake_meter.last_http_at = 985
+    check(d.busy() == true, "default busy() true when in-process HTTP happened < CHECK_S ago")
+    fake_now = 1015
+    check(d.busy() == false, "default busy() false once in-process HTTP is >= CHECK_S old")
+    package.loaded["crossplay_meter"] = nil
+    package.loaded["crossplay_meterui"] = nil
+    package.loaded["crossplay_bg"] = nil
+end
+
 -- off / onSuspend / checks with stubs.
 local clock, wifi, disabled, power, scheduled, ticks = 0, true, 0, {}, {}, {}
 local tx = 0

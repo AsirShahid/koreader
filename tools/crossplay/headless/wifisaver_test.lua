@@ -100,9 +100,38 @@ UIManager:scheduleIn(9, function()
                             tostring(seen("CrossPlay BATTERY")))
                         check("logged", seen("CrossPlay WIFI off: sleep") ~= nil)
                         UIManager:broadcastEvent(Event:new("Resume"))
-                        logger.info = orig_info
-                        io.stderr:write(failed == 0 and "WIFISAVER PASS\n" or ("WIFISAVER FAIL " .. failed .. "\n"))
-                        UIManager:quit()
+                        -- 3. Regression for the 0.3.19 Sync Books bug: /proc/net/dev stuck at rx=0, tx=0 while
+                        --    MeterUI.run (Sync Books / News / Updates / AMBOSS) or WifiSaver.hold("sync") runs
+                        --    longer than 2 * CHECK_S. Wi-Fi must stay ON throughout, then turn off once idle.
+                        local MeterUI = require("crossplay_meterui")
+                        local Trapper = require("ui/trapper")
+                        online, seq, power, tx = true, {}, {}, 0
+                        UIManager:broadcastEvent(Event:new("NetworkConnected"))
+                        Trapper:wrap(function()
+                            local done, _choice, val = MeterUI.run(function()
+                                local ffi = require("ffi")
+                                local t0 = os.clock()
+                                require("socket").sleep(2.6)
+                                return "ok:" .. tostring(t0 >= 0)
+                            end, { title = "Sync Books", detail = "Downloading test book" })
+                            check("MeterUI.run finished without Wi-Fi drop", done and val == "ok:true" and online,
+                                "done=" .. tostring(done) .. " online=" .. tostring(online))
+                            -- Now hold across two windows with tx=0, rx=0 (e.g. between books / confirm box / log upload).
+                            W.hold("sync")
+                            UIManager:scheduleIn(2.6, function()
+                                check("WifiSaver.hold keeps Wi-Fi on across 2+ idle windows", online)
+                                W.release("sync")
+                                UIManager:scheduleIn(2.6, function()
+                                    check("after sync finishes and 2 quiet windows pass: Wi-Fi turns off", not online)
+                                    check("idle log includes /proc/net/dev counter delta",
+                                        tostring(logs[#logs]):find("rx=+0 B tx=+0 B", 1, true) ~= nil,
+                                        tostring(logs[#logs]))
+                                    logger.info = orig_info
+                                    io.stderr:write(failed == 0 and "WIFISAVER PASS\n" or ("WIFISAVER FAIL " .. failed .. "\n"))
+                                    UIManager:quit()
+                                end)
+                            end)
+                        end)
                     end)
                 end)
             end)

@@ -363,6 +363,7 @@ function CrossPlay:syncBooks(auto, after)
     local run = function()
         Trapper:wrap(function()
             CrossPlay.syncing = true
+            WifiSaver.hold("sync")
             local ok, e = pcall(self.syncBooksWrapped, self, creds, auto)
             if not ok then
                 logger.err("CrossPlay: Sync Books failed:", e)
@@ -371,6 +372,7 @@ function CrossPlay:syncBooks(auto, after)
             end
             -- The log goes up with the sync, success or not: a failed run is the one most worth reading.
             pcall(self.uploadLogWrapped, self, false)
+            WifiSaver.release("sync")
             CrossPlay.syncing = false
             if after then UIManager:nextTick(after) end
         end)
@@ -833,7 +835,9 @@ function CrossPlay:refreshNews(scope, auto, opts)
     local run = function()
         Trapper:wrap(function()
             CrossPlay.news_running = true
+            WifiSaver.hold("news")
             local ok, e = pcall(News.runWrapped, self, scope, auto, opts)
+            WifiSaver.release("news")
             CrossPlay.news_running = false
             if not ok then
                 logger.err("CrossPlay NEWS: refresh failed:", e)
@@ -1026,7 +1030,9 @@ function CrossPlay:sendLogNow()
         end
         Trapper:wrap(function()
             CrossPlay.syncing = true
+            WifiSaver.hold("sync")
             pcall(self.uploadLogWrapped, self, true)
+            WifiSaver.release("sync")
             CrossPlay.syncing = false
         end)
     end)
@@ -1091,40 +1097,49 @@ function CrossPlay:checkForUpdates()
     end
     NetworkMgr:runWhenOnline(function()
         Trapper:wrap(function()
-            local completed, _c, rel = MeterUI.run(function()
-                return Updater.latest()
-            end, { title = _("CrossPlay updates"), detail = _("Checking GitHub for a newer release") })
-            Trapper:reset()
-            if not completed then return end
-            if not (rel and rel.ok) then
-                UIManager:show(InfoMessage:new{ text = T(_("Could not check for updates:\n%1"), rel and rel.err or "?") })
-                return
-            end
-            self.settings.last_update_check = os.time()
-            self:save()
-            if not Updater.newer(rel.version, VERSION) then
-                UIManager:show(InfoMessage:new{
-                    text = T(_("CrossPlay %1 is the newest release."), VERSION), timeout = 3,
-                })
-                return
-            end
-            local go = Trapper:confirm(T(_("CrossPlay %1 is available (you have %2).\n\n%3\n\nInstall it?"),
-                rel.version, VERSION, rel.notes or ""), _("Not now"), _("Install"))
-            if not go then
+            WifiSaver.hold("update")
+            local ok, e = pcall(function()
+                local completed, _c, rel = MeterUI.run(function()
+                    return Updater.latest()
+                end, { title = _("CrossPlay updates"), detail = _("Checking GitHub for a newer release") })
                 Trapper:reset()
-                return
+                if not completed then return end
+                if not (rel and rel.ok) then
+                    UIManager:show(InfoMessage:new{ text = T(_("Could not check for updates:\n%1"), rel and rel.err or "?") })
+                    return
+                end
+                self.settings.last_update_check = os.time()
+                self:save()
+                if not Updater.newer(rel.version, VERSION) then
+                    UIManager:show(InfoMessage:new{
+                        text = T(_("CrossPlay %1 is the newest release."), VERSION), timeout = 3,
+                    })
+                    return
+                end
+                local go = Trapper:confirm(T(_("CrossPlay %1 is available (you have %2).\n\n%3\n\nInstall it?"),
+                    rel.version, VERSION, rel.notes or ""), _("Not now"), _("Install"))
+                if not go then
+                    Trapper:reset()
+                    return
+                end
+                local done, _c2, res = MeterUI.run(function()
+                    return Updater.fetch(rel, plugins_dir)
+                end, { title = _("CrossPlay updates"), detail = T(_("Downloading CrossPlay %1"), rel.version),
+                    total = tonumber(rel.bytes) })
+                Trapper:reset()
+                if not done then return end
+                if not (res and res.ok) then
+                    UIManager:show(InfoMessage:new{ text = T(_("The update failed:\n%1"), res and res.err or "?") })
+                    return
+                end
+                self:finishPluginInstall(plugins_dir, res, rel.version)
+            end)
+            WifiSaver.release("update")
+            if not ok then
+                logger.err("CrossPlay: update check failed:", e)
+                Trapper:reset()
+                UIManager:show(InfoMessage:new{ text = T(_("The update failed:\n%1"), tostring(e)) })
             end
-            local done, _c2, res = MeterUI.run(function()
-                return Updater.fetch(rel, plugins_dir)
-            end, { title = _("CrossPlay updates"), detail = T(_("Downloading CrossPlay %1"), rel.version),
-                total = tonumber(rel.bytes) })
-            Trapper:reset()
-            if not done then return end
-            if not (res and res.ok) then
-                UIManager:show(InfoMessage:new{ text = T(_("The update failed:\n%1"), res and res.err or "?") })
-                return
-            end
-            self:finishPluginInstall(plugins_dir, res, rel.version)
         end)
     end)
 end

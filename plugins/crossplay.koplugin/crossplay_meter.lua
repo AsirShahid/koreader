@@ -26,6 +26,7 @@ local Meter = {
     LONG_GAP_MS = 2000,  -- gaps at least this long are counted
     active = nil,        -- the tracker of the request in hand, if any
     child = nil,         -- set inside a meter subprocess: { path = progress file, total = expected bytes }
+    last_http_at = nil,  -- os.time() of the latest in-process socket.http activity (read by WifiSaver)
 }
 
 local gettime
@@ -471,6 +472,7 @@ function Meter.instrument()
     end
     local real_open = http.open
     http.open = function(host, port, create)
+        Meter.last_http_at = os.time()
         local t = Meter.active
         if not t then return real_open(host, port, create) end
         t:attempt()
@@ -498,8 +500,10 @@ function Meter.track(tag, url, fn, opts)
         quiet = opts.quiet,
     })
     Meter.active = t
+    Meter.last_http_at = os.time()
     local res = table.pack(pcall(fn))
     Meter.active = nil
+    Meter.last_http_at = os.time()
     if not res[1] then
         t:finish("error (" .. tostring(res[2]):sub(1, 60) .. ")")
         error(res[2], 0)

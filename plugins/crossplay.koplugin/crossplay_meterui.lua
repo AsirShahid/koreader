@@ -155,7 +155,19 @@ local MeterUI = {
     Dialog = MeterDialog,
     SHOW_AFTER_MS = 800,
     contexts = setmetatable({}, { __mode = "k" }),
+    dialogs = setmetatable({}, { __mode = "k" }),
+    active = 0,
 }
+
+--- True while any MeterUI.run subprocess, MeterUI.wrap coroutine, or kept MeterDialog is active.
+-- Checked by WifiSaver so long multi-file downloads (Sync Books, News, Updates, AMBOSS) never lose Wi-Fi mid-run.
+function MeterUI.isBusy()
+    if (MeterUI.active or 0) > 0 or next(MeterUI.contexts) ~= nil then return true end
+    for dlg in pairs(MeterUI.dialogs) do
+        if dlg.shown then return true end
+    end
+    return false
+end
 
 function MeterUI.dialog(opts)
     opts = opts or {}
@@ -163,7 +175,9 @@ function MeterUI.dialog(opts)
 end
 
 function MeterUI.close(dialog)
-    if not dialog or not dialog.shown then return end
+    if not dialog then return end
+    MeterUI.dialogs[dialog] = nil
+    if not dialog.shown then return end
     local region = (not dialog.invisible) and dialog:boxRegion() or nil
     UIManager:close(dialog, region and "ui" or nil, region)
     dialog.shown = false
@@ -184,7 +198,11 @@ end
 function MeterUI.run(task, opts)
     opts = opts or {}
     if not coroutine.running() then
-        return true, nil, task()
+        MeterUI.active = (MeterUI.active or 0) + 1
+        local res = table.pack(pcall(task))
+        MeterUI.active = math.max(0, (MeterUI.active or 1) - 1)
+        if not res[1] then error(res[2], 0) end
+        return true, nil, unpack(res, 2, res.n)
     end
     local dialog = opts.dialog or MeterUI.dialog(opts)
     if opts.dialog and opts.detail then dialog.detail = opts.detail end
@@ -195,11 +213,13 @@ function MeterUI.run(task, opts)
     local window = Meter.window()
     dialog.view = Meter.view(nil, started, nil, { total = opts.total, started = started })
     if dialog.shown then
+        MeterUI.dialogs[dialog] = true
         dialog:refresh()
     else
         dialog:rebuild()
         UIManager:show(dialog)
         dialog.shown = true
+        MeterUI.dialogs[dialog] = true
     end
     local running = true
     local tick
@@ -220,14 +240,24 @@ function MeterUI.run(task, opts)
     end
     UIManager:scheduleIn(math.min(opts.show_after_ms or MeterUI.SHOW_AFTER_MS, 1000) / 1000, tick)
     local total = opts.total
-    local res = table.pack(Trapper:dismissableRunInSubprocess(function()
-        Meter.child = { path = path, total = total }
-        return task()
-    end, dialog))
+    MeterUI.active = (MeterUI.active or 0) + 1
+    local ok, res = pcall(function()
+        return table.pack(Trapper:dismissableRunInSubprocess(function()
+            Meter.child = { path = path, total = total }
+            return task()
+        end, dialog))
+    end)
+    MeterUI.active = math.max(0, (MeterUI.active or 1) - 1)
     running = false
     UIManager:unschedule(tick)
     -- Trapper leaves its callback on the widget; a tap after the run must not resume anything.
     dialog.dismiss_callback = nil
+    if not ok then
+        os.remove(path)
+        os.remove(path .. ".tmp")
+        if not opts.keep then MeterUI.close(dialog) end
+        error(res, 0)
+    end
     if not res[1] then
         -- Ended from here: the subprocess never wrote its log lines, so write them from what it reported.
         local t = Meter.revive(Meter.readProgress(path))

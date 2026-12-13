@@ -24,11 +24,34 @@ local logger = require("logger")
 local WifiSaver = {
     CHECK_S = 30,
     IDLE_CHECKS = 2,            -- two quiet half-minutes after syncs/downloads finish
-    IDLE_TX_BYTES = 4 * 1024,   -- per window; pings and DHCP stay far below, a sync or download far above
+    IDLE_TX_BYTES = 4 * 1024,   -- per window; pings and DHCP stay far below, a sync or upload far above
+    IDLE_RX_BYTES = 64 * 1024,  -- per window; campus LAN chatter stays below, any real download far above
+    holds = {},                 -- refcounted active-job holds (Sync Books, News, Updates, Log)
     force = nil,                -- tests: run off PocketBook
 }
 
+--- Holds Wi-Fi awake while a foreground job (Sync Books, News, Updates, Log) is running.
+-- Refcounted by key so nested/repeated calls match their releases.
+function WifiSaver.hold(key)
+    if key == nil then return end
+    WifiSaver.holds[key] = (WifiSaver.holds[key] or 0) + 1
+end
+
+function WifiSaver.release(key)
+    if key == nil then return end
+    local n = (WifiSaver.holds[key] or 0) - 1
+    WifiSaver.holds[key] = n > 0 and n or nil
+end
+
 -- Pure parts ---------------------------------------------------------------------------------------------
+
+local function isIgnoredIface(name)
+    return name == "lo"
+        or name:find("^dummy") ~= nil
+        or name:find("^sit") ~= nil
+        or name:find("^ip6tnl") ~= nil
+        or name:find("^tunl") ~= nil
+end
 
 --- Bytes sent by `iface`, from the text of /proc/net/dev.
 function WifiSaver.txBytes(dev_text, iface)
@@ -44,13 +67,62 @@ function WifiSaver.txBytes(dev_text, iface)
     return nil
 end
 
+--- { rx, tx, ifaces } summed across all non-loopback interfaces in /proc/net/dev.
+-- Summing non-loopback interfaces catches traffic even when /proc/net/wireless lists one interface (e.g. eth0)
+-- while packets move on another (e.g. wlan0), and reading rx as well as tx catches downloads if a driver
+-- under-reports tx_bytes.
+function WifiSaver.netBytes(dev_text, iface)
+    if not dev_text then return nil end
+    local rx, tx, found = 0, 0, false
+    local names = {}
+    for line in tostring(dev_text):gmatch("[^\n]+") do
+        local name, rest = line:match("^%s*([^%s:]+):%s*(.*)$")
+        if name and not isIgnoredIface(name) then
+            local f = {}
+            for n in rest:gmatch("%d+") do f[#f + 1] = tonumber(n) end
+            if f[1] and f[9] then
+                rx = rx + f[1]
+                tx = tx + f[9]
+                found = true
+                names[#names + 1] = name
+            end
+        end
+    end
+    if not found then return nil end
+    return { rx = rx, tx = tx, ifaces = names, iface = iface }
+end
+
+function WifiSaver.formatDelta(prev_net, cur_net, start_net, fallback_iface)
+    if type(prev_net) ~= "table" or type(cur_net) ~= "table" then return "" end
+    local label = (cur_net.ifaces and #cur_net.ifaces > 0) and table.concat(cur_net.ifaces, "+") or tostring(fallback_iface or "?")
+    local drx = math.max(0, (cur_net.rx or 0) - (prev_net.rx or 0))
+    local dtx = math.max(0, (cur_net.tx or 0) - (prev_net.tx or 0))
+    local s = string.format(", %s rx=+%d B tx=+%d B", label, drx, dtx)
+    if type(start_net) == "table" then
+        local srx = math.max(0, (cur_net.rx or 0) - (start_net.rx or 0))
+        local stx = math.max(0, (cur_net.tx or 0) - (start_net.tx or 0))
+        s = s .. string.format(" (session rx=+%d B tx=+%d B)", srx, stx)
+    end
+    return s
+end
+
 --- One check: returns the new quiet count and whether to switch off.
-function WifiSaver.step(prev_tx, cur_tx, quiet, busy, opts)
+-- prev/cur may be numbers (tx bytes) or { rx, tx } tables from netBytes().
+function WifiSaver.step(prev, cur, quiet, busy, opts)
     opts = opts or {}
     local need = opts.idle_checks or WifiSaver.IDLE_CHECKS
-    local limit = opts.idle_tx_bytes or WifiSaver.IDLE_TX_BYTES
-    if busy or not (prev_tx and cur_tx) or cur_tx < prev_tx then return 0, false end
-    if cur_tx - prev_tx < limit then
+    local tx_limit = opts.idle_tx_bytes or WifiSaver.IDLE_TX_BYTES
+    local rx_limit = opts.idle_rx_bytes or WifiSaver.IDLE_RX_BYTES
+    if busy or not (prev and cur) then return 0, false end
+    local ptx = type(prev) == "table" and prev.tx or prev
+    local ctx = type(cur) == "table" and cur.tx or cur
+    local prx = type(prev) == "table" and prev.rx or nil
+    local crx = type(cur) == "table" and cur.rx or nil
+    if not (ptx and ctx) or ctx < ptx then return 0, false end
+    if prx and crx and crx < prx then return 0, false end
+    local dtx = ctx - ptx
+    local drx = (prx and crx) and (crx - prx) or 0
+    if dtx < tx_limit and drx < rx_limit then
         quiet = (quiet or 0) + 1
         return quiet, quiet >= need
     end
@@ -60,7 +132,8 @@ end
 -- KOReader side --------------------------------------------------------------------------------------------
 
 function WifiSaver.deps()
-    return {
+    local d
+    d = {
         NetworkMgr = require("ui/network/manager"),
         UIManager = require("ui/uimanager"),
         readFile = function(p)
@@ -72,14 +145,24 @@ function WifiSaver.deps()
         end,
         now = os.time,
         inkview = (function() local ok, iv = pcall(require, "ffi/inkview") return ok and iv or nil end)(),
-        busy = function()
-            local okb, Bg = pcall(require, "crossplay_bg")
-            if okb and Bg.jobs and next(Bg.jobs) ~= nil then return true end
-            local okm, MeterUI = pcall(require, "crossplay_meterui")
-            if okm and MeterUI.contexts and next(MeterUI.contexts) ~= nil then return true end
-            return false
-        end,
     }
+    d.busy = function()
+        if next(WifiSaver.holds) ~= nil then return true end
+        local okb, Bg = pcall(require, "crossplay_bg")
+        if okb and Bg.jobs and next(Bg.jobs) ~= nil then return true end
+        local okm, MeterUI = pcall(require, "crossplay_meterui")
+        if okm then
+            if MeterUI.isBusy and MeterUI.isBusy() then return true end
+            if MeterUI.contexts and next(MeterUI.contexts) ~= nil then return true end
+        end
+        local okc, Meter = pcall(require, "crossplay_meter")
+        if okc then
+            if Meter.active ~= nil then return true end
+            if Meter.last_http_at and (d.now() - Meter.last_http_at) < WifiSaver.CHECK_S then return true end
+        end
+        return false
+    end
+    return d
 end
 
 function WifiSaver.applies(Device)
@@ -113,7 +196,7 @@ function WifiSaver.stopChecks()
         WifiSaver.deps().UIManager:unschedule(WifiSaver.check_fn)
         WifiSaver.check_fn = nil
     end
-    WifiSaver.last_tx, WifiSaver.quiet = nil, 0
+    WifiSaver.last_tx, WifiSaver.last_net, WifiSaver.start_net, WifiSaver.quiet = nil, nil, nil, 0
 end
 
 --- Starts the idle checks (called when Wi-Fi connects).
@@ -121,22 +204,32 @@ function WifiSaver.startChecks()
     local d = WifiSaver.deps()
     WifiSaver.stopChecks()
     WifiSaver.on_since = WifiSaver.on_since or d.now()
+    pcall(function()
+        local M = require("crossplay_meter")
+        if M and M.instrument then M.instrument() end
+    end)
     local name = iface(d)
     if not name then
         logger.info("CrossPlay WIFI saver: no wireless interface in /proc/net/wireless, idle checks off")
         return false
     end
-    WifiSaver.last_tx = WifiSaver.txBytes(d.readFile("/proc/net/dev"), name)
+    local init_net = WifiSaver.netBytes(d.readFile("/proc/net/dev"), name)
+    WifiSaver.start_net = init_net
+    WifiSaver.last_net = init_net
+    WifiSaver.last_tx = init_net and init_net.tx or nil
     local function tick()
         WifiSaver.check_fn = nil
         local dd = WifiSaver.deps()
         if not dd.NetworkMgr:isWifiOn() then WifiSaver.stopChecks() return end
-        local cur = WifiSaver.txBytes(dd.readFile("/proc/net/dev"), name)
+        local prev_net = WifiSaver.last_net
+        local cur_net = WifiSaver.netBytes(dd.readFile("/proc/net/dev"), name)
         local off
-        WifiSaver.quiet, off = WifiSaver.step(WifiSaver.last_tx, cur, WifiSaver.quiet, dd.busy())
-        WifiSaver.last_tx = cur
+        WifiSaver.quiet, off = WifiSaver.step(prev_net, cur_net, WifiSaver.quiet, dd.busy())
+        WifiSaver.last_net = cur_net
+        WifiSaver.last_tx = cur_net and cur_net.tx or nil
         if off then
-            WifiSaver.off(string.format("idle %d min", WifiSaver.CHECK_S * WifiSaver.IDLE_CHECKS / 60))
+            local stat = WifiSaver.formatDelta(prev_net, cur_net, WifiSaver.start_net, name)
+            WifiSaver.off(string.format("idle %d min%s", WifiSaver.CHECK_S * WifiSaver.IDLE_CHECKS / 60, stat))
             return
         end
         WifiSaver.check_fn = tick
