@@ -45,6 +45,7 @@ end
 function Lock:enter(label)
     if self.widget then return end
     local device = self.device
+    local gap = now() - self.last
     local widget = Frame:new{
         modal = true, covers_fullscreen = true, background = BB.COLOR_WHITE,
         padding = 0, bordersize = 0,
@@ -63,10 +64,14 @@ function Lock:enter(label)
     -- false keeps key delivery enabled, unlike PocketBookPowerD:beforeSuspend().
     step(device._beforeSuspend, device, false)
     UI:show(widget, 'full')
-    logger.info('ButtonShortcuts LOCAL LOCK:', label, 'light before/now', self.light, step(pd.frontlightIntensity, pd))
+    -- One line a hardware check can read: what asked, how long the reader had been quiet,
+    -- the light as it was, and the wall-minus-monotonic offset (near zero while awake,
+    -- hours after a standby, so it shows whether the device was asleep just before).
+    logger.info(string.format('ButtonShortcuts LOCAL LOCK: %s; %d s since input; light was %s (turned off); clock offset %+.1f s',
+        label, math.max(0, math.floor(time.to_s(gap))), tostring(self.light), now() - time.monotonic()))
 end
 
-function Lock:wake()
+function Lock:wake(key_name)
     local device, widget = self.device, self.widget
     self.widget, self.down, self.last = nil, nil, now()
     local pd = device:getPowerDevice()
@@ -76,16 +81,24 @@ function Lock:wake()
     step(device._afterResume, device, false)
     UI:setDirty('all', 'full')
     local elapsed = self.last - self.started
-    logger.info(string.format('ButtonShortcuts LOCAL WAKE: %.1f s locked, about %.1f s CPU standby; light %s',
-        time.to_s(elapsed), math.max(0, time.to_s(elapsed - (time.monotonic() - self.mono))),
-        tostring(step(pd.frontlightIntensity, pd))))
+    logger.info(string.format('ButtonShortcuts LOCAL WAKE: %s; %.1f s locked, about %.1f s CPU standby; light %s restored',
+        key_name or 'power', time.to_s(elapsed), math.max(0, time.to_s(elapsed - (time.monotonic() - self.mono))),
+        tostring(self.light)))
 end
 
 function Lock:consume(handler, event)
     local key = handler == 'onKeyPress' or handler == 'onKeyRelease' or handler == 'onKeyRepeat'
     local input = key or handler == 'onGesture' or handler == 'onGenericInput'
     if not self.widget then
-        if input then self.last = now() end
+        if input then
+            -- An input this close to the timer resetting it is the useful case: it proves the
+            -- idle clock was running and nothing else was holding the screen awake.
+            local left = self:remaining()
+            if left and left < time.s(30) then
+                logger.info(string.format('ButtonShortcuts LOCAL IDLE: %s %d s before the lock reset it', handler, math.floor(time.to_s(left))))
+            end
+            self.last = now()
+        end
         return false
     end
     if key and event.args and event.args[1] and event.args[1].key == 'Menu' then
@@ -93,7 +106,9 @@ function Lock:consume(handler, event)
         if handler == 'onKeyRelease' then
             local down = self.down
             self.down = nil
-            if down and now() - down < time.ms(1500) then self:wake() end
+            if down and now() - down < time.ms(1500) then
+                self:wake((event.args[1].key or 'power') .. ' key')
+            end
         end
     end
     return input or handler == 'onSetRotationMode' or handler == 'onRequestSuspend'
@@ -117,7 +132,14 @@ function Lock.install(core, device)
     local wait = input.waitEvent
     input.waitEvent = function(this, start, deadline)
         local left = Lock:remaining()
-        if left then deadline = math.min(deadline or math.huge, start + math.max(0, left)) end
+        if left then
+            local bound = math.max(0, left)
+            if bound > 0 and bound < time.s(2) then
+                logger.info(string.format('ButtonShortcuts LOCAL IDLE: input wait shortened to %.1f s of the %d s lock timer',
+                    time.to_s(bound), Lock.idle_s))
+            end
+            deadline = math.min(deadline or math.huge, start + bound)
+        end
         local events = wait(this, start, deadline)
         if events then
             for _, event in ipairs(events) do

@@ -11,6 +11,21 @@ local function check(name, ok)
     io.stderr:write('CHECK ' .. name .. (ok and ' PASS\n' or ' FAIL\n'))
     if not ok then failed = failed + 1 end
 end
+-- Capture the log so the fields a hardware check needs are asserted here, not assumed.
+local logs = {}
+local logger = require('logger')
+local orig_info = logger.info
+logger.info = function(...)
+    local parts = {}
+    for i = 1, select('#', ...) do parts[i] = tostring((select(i, ...))) end
+    logs[#logs + 1] = table.concat(parts, ' ')
+    return orig_info(...)
+end
+local function logged(pattern)
+    for i = #logs, 1, -1 do
+        if logs[i]:find(pattern, 1, true) then return logs[i] end
+    end
+end
 local function finish()
     io.stderr:write(failed == 0 and 'VERTA LOCK PASS\n' or 'VERTA LOCK FAIL\n')
     UI:quit()
@@ -47,10 +62,14 @@ UI:scheduleIn(1.5, function()
     os.getenv = function(k) if k == 'CROSSPLAY_BOOT' then return '1' end; return getenv(k) end
     Core.installSleepAction(Device)
     os.getenv = getenv
+    check('log states the direct boot and the idle setting', logged('LOCAL LOCK: direct boot') and logged('idle seconds 600'))
     local prior = UI:getTopmostVisibleWidget()
     tap('Menu')
     UI:scheduleIn(0.15, function()
         check('direct boot avoids the global keylock request', requests == 0)
+        local entry = logged('LOCAL LOCK: POWER press') or ''
+        check('log names the trigger, the idle gap and the light change',
+            entry:find('s since input', 1, true) and entry:find('light was 26', 1, true))
         check('power turns off the light and suspends plugins', light == 0 and starts == 1)
         local lock = Core.verta_lock
         if not lock then return finish() end
@@ -71,6 +90,9 @@ UI:scheduleIn(1.5, function()
         tap('Menu')
         check('second tap wakes after standby without waiting for monotonic time', light == 26 and ends == 1 and not lock.widget)
         check('the same window returns', UI:getTopmostVisibleWidget() == prior)
+        local wake = logged('LOCAL WAKE') or ''
+        check('log states the locked span, CPU standby and the restored light',
+            wake:find('CPU standby', 1, true) and wake:find('light 26 restored', 1, true))
         check('stock timer choices', lock.interval(0) == 0 and lock.interval(1) == 300 and lock.interval(2) == 600)
         check('ten minutes when setting is missing', lock.idle_s == 600)
         lock.idle_s = 0
@@ -90,8 +112,10 @@ UI:scheduleIn(1.5, function()
         wait(599, key('LPgFwd','KeyRelease'))
         wait(599)
         check('activity resets the full ten minutes', not lock.widget and light == 26)
+        check('log notes an input just before the lock', logged('LOCAL IDLE'))
         wait(1)
         check('ten minutes across standby locks with no input', lock.widget and light == 0 and starts == 2)
+        check('log says the input wait was shortened to the idle deadline', logged('input wait shortened'))
         boot = boot + time.s(10); tap('Menu')
         check('auto lock wakes with a single tap', not lock.widget and ends == 2 and light == 26)
         light = 0
