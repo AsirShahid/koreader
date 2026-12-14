@@ -27,12 +27,23 @@ cp "$ROOT/plugins/crossplay.koplugin/core/fixes.txt" "$ROOT/plugins/crossplay.ko
 
 # 2. Staging against other KOReaders: an upstream edit elsewhere in a fixed file is fine (the blocks still apply);
 # an edit where a fix goes, a fix upstream already has, and a diff that no longer gives the fork's file stop it (exit 3).
-stock_tree() { # dir: a KOReader tree holding every fixed file as this KOReader has it
-  grep -vE '^[[:space:]]*(#|$)' "$ROOT/plugins/crossplay.koplugin/core/fixes.txt" | while read -r _m p _b; do
-    mkdir -p "$1/$(dirname "$p")"; cp "$KO/$p" "$1/$p"; done
+# Upstream's files the fixes were made from, rebuilt from the fork's files and the diffs (blocks.lua base), so these
+# checks do not depend on which nightly is cached: CI fetches the newest one, often newer than the fork's base.
+mkdir -p "$T/base"
+grep -vE '^[[:space:]]*(#|$)' "$ROOT/plugins/crossplay.koplugin/core/fixes.txt" > "$T/fixlist"
+bad=
+while read -r _m p sum; do
+  mkdir -p "$T/base/$(dirname "$p")"
+  "$KO/luajit" "$HERE/blocks.lua" base "$ROOT/$p" "$ROOT/plugins/crossplay.koplugin/core/diffs/$p.diff" "$T/base/$p" > /dev/null \
+    && [ "$(sha256sum < "$T/base/$p" | cut -d' ' -f1)" = "$sum" ] || bad="$bad $p"
+done < "$T/fixlist"
+if [ -z "$bad" ]; then say "ok   each diff, backwards, gives exactly the upstream file fixes.txt names (its sha256)"
+else say "FAIL a diff does not match its file and sha256:$bad (run update_fixes.sh)"; fail=1; fi
+stock_tree() { # dir: a KOReader tree holding every fixed file as upstream had it at the fixes' base
+  mkdir -p "$1"; cp -r "$T/base/." "$1/"
 }
 stock_tree "$T/newer"
-{ echo "-- upstream moved on"; cat "$KO/$DRIVER"; echo "-- and here"; } > "$T/newer/$DRIVER"
+{ echo "-- upstream moved on"; cat "$T/base/$DRIVER"; echo "-- and here"; } > "$T/newer/$DRIVER"
 if "$HERE/stage.sh" "$T/out-newer" "$T/newer" > "$T/newer.log" 2>&1 && grep -q "newer than the fix's base; the fix still applies" "$T/newer.log" \
     && [ -f "$T/out-newer/core/diffs/$DRIVER.diff" ]; then
   say "ok   stage.sh: upstream edited the driver elsewhere: the fix still applies and is staged"
@@ -64,7 +75,7 @@ cp -r "$ROOT/plugins/crossplay.koplugin/core" "$F/plugins/crossplay.koplugin/"
 grep -vE '^[[:space:]]*(#|$)' "$ROOT/plugins/crossplay.koplugin/core/fixes.txt" | while read -r _m p _b; do
   mkdir -p "$F/$(dirname "$p")"; cp "$ROOT/$p" "$F/$p"; done
 echo "-- a later edit in the fork" >> "$F/$DRIVER"
-"$F/tools/crossplay/core/stage.sh" "$T/out-stale" "$KO" > "$T/stale.log" 2>&1; rc=$?
+"$F/tools/crossplay/core/stage.sh" "$T/out-stale" "$T/base" > "$T/stale.log" 2>&1; rc=$?
 if [ "$rc" = 3 ] && grep -q "does not turn upstream's file into the fork's" "$T/stale.log"; then
   say "ok   stage.sh: a diff older than the fork's file: exit 3, run update_fixes.sh"
 else say "FAIL stage.sh: a stale diff gave exit $rc: $(cat "$T/stale.log")"; fail=1; fi

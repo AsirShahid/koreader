@@ -278,10 +278,22 @@ if staged and stock then
     for _, fix in ipairs(Loader.parse(read(PLUGIN .. "/core/fixes.txt"))) do
         local M = fix.module
         check("real: the " .. M .. " fix applies to this KOReader", state.active[M] ~= nil, state.skipped[M] or state.error)
-        check("real: " .. M .. ": this KOReader's file is the fix's base", state.active[M] ~= nil and not state.newer[M])
         local blocks = Loader.parseDiff(read(Loader.diffPath(staged .. "/core", fix.path)))
         local fixed = blocks and Loader.applyBlocks(read(stock .. "/" .. fix.path), blocks)
-        check("real: " .. M .. ": what the reader loads is the fork's file byte for byte", fixed ~= nil and fixed == read(ROOT .. "/" .. fix.path))
+        local is_base = require("ffi/sha2").sha256(read(stock .. "/" .. fix.path) or "") == fix.base
+        check("real: " .. M .. ": 'newer' is said exactly when this KOReader's file is not the fix's base",
+            state.active[M] ~= nil and (not state.newer[M]) == is_base)
+        if is_base then
+            check("real: " .. M .. ": what the reader loads is the fork's file byte for byte", fixed ~= nil and fixed == read(ROOT .. "/" .. fix.path))
+        else
+            -- A newer nightly (CI fetches the newest): upstream's other changes stay, and every fixed block is in.
+            local all = fixed ~= nil
+            for _i, blk in ipairs(blocks or {}) do
+                if not (fixed and fixed:find(blk.new, 1, true)) then all = false end
+            end
+            check("real: " .. M .. ": on this newer KOReader file, every fixed block is in what the reader loads", all)
+            print("NOTE " .. M .. ": this KOReader's file is newer than the fix's base; the fix applies to it")
+        end
         check("real: " .. M .. ": registered under KOReader's own file", preload[M] and debug.getinfo(preload[M], "S").source == "@" .. stock .. "/" .. fix.path)
     end
     local drv = read(ROOT .. "/frontend/device/pocketbook/device.lua") or ""
