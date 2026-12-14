@@ -55,6 +55,9 @@ jobs:
           while read -r p; do
             [ -n "$p" ] && cp -r "plugins/$p.koplugin" out/crossplay-plugins/
           done < tools/crossplay/plugins.txt
+          # Core fixes (tier 3): the fork's fixed KOReader core files ride inside the crossplay plugin
+          # (plugins/crossplay.koplugin/core/fixes.txt lists them; core/loader.lua loads them on the reader).
+          tools/crossplay/core/stage.sh out/crossplay-plugins/crossplay.koplugin
           (cd out && zip -qr crossplay-plugins.zip crossplay-plugins)
 
       - name: Smoke test in headless KOReader
@@ -94,7 +97,14 @@ jobs:
           gh release download ota -R koreader/koreader -p "$asset" -D out
           mkdir -p out/pkg
           tar -xJf "out/$asset" -C out/pkg
+          # Core fixes: each fixed file must have been made from the file this very KOReader ships. If upstream
+          # changed one, stop here (exit 3) rather than publish a fix that no reader would load: rebase the
+          # fork, redo the fix, tools/crossplay/core/update_fixes.sh.
+          tools/crossplay/core/stage.sh out/crossplay-plugins/crossplay.koplugin out/pkg/applications/koreader
           cp -r out/crossplay-plugins/* out/pkg/applications/koreader/plugins/
+          # A fresh install has the patch file from the first start (an updated reader gets it from the plugin).
+          mkdir -p out/pkg/applications/koreader/patches
+          cp plugins/crossplay.koplugin/core/1-crossplay-core.lua out/pkg/applications/koreader/patches/
           cp -r out/thirdparty/* out/pkg/applications/koreader/plugins/
           kover=$(cat out/pkg/applications/koreader/git-rev)
           name="koreader-crossplay-${VERSION}-${kover}.zip"
@@ -112,6 +122,8 @@ jobs:
           {
             if [ -f "$notes" ]; then cat "$notes"; echo; fi
             echo "KOReader core in the full package: \`$KOVER\` (upstream nightly)."
+            echo
+            echo "Core fixes carried by the crossplay plugin (loaded only over the upstream file they were made from): $(grep -vE '^[[:space:]]*(#|$)' ../plugins/crossplay.koplugin/core/fixes.txt | awk '{print $2}' | paste -sd ' ')"
             echo
             echo "Plugins: $(tr '\n' ' ' < ../tools/crossplay/plugins.txt)"
             echo

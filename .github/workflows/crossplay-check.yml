@@ -44,6 +44,12 @@ jobs:
           exit $fail
       - name: Device log tests (cursor, trim recovery, chunking; plain LuaJIT)
         run: CROSSPLAY_CACHE=$HOME/.cache/crossplay-headless tools/crossplay/devlog/run_test.sh
+      - name: Core fixes (loader and plugin rules, staging, the PocketBook driver fix on the real driver file; plain LuaJIT)
+        run: CROSSPLAY_CACHE=$HOME/.cache/crossplay-headless tools/crossplay/core/run_test.sh
+      - name: Core fixes end to end (headless KOReader, three starts)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: tools/crossplay/core/run_e2e.sh "$PWD/smoke-core"
       - name: Download meter and news rules (plain LuaJIT)
         run: CROSSPLAY_CACHE=$HOME/.cache/crossplay-headless tools/crossplay/meter/run_test.sh
       - name: Download meter end to end (headless KOReader against a local slow server)

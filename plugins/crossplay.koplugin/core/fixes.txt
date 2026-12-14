@@ -1,0 +1,10 @@
+# CrossPlay core fixes (tier 3): KOReader core files this fork fixes in place, in git, at their own path.
+# The CrossPlay plugin carries a copy of each (core/<path>, put there when a package is built:
+# tools/crossplay/core/stage.sh) and core/loader.lua loads it in place of KOReader's own file, only while
+# KOReader's file is byte for byte the one the fix was made from (the sha256 below).
+#
+# After a rebase onto a newer upstream, or when a line is added: tools/crossplay/core/update_fixes.sh
+# Remove a line when upstream has merged the fix, and delete the plugin workaround it replaced with it.
+#
+# module                     path                                      sha256 of upstream's file
+device/pocketbook/device     frontend/device/pocketbook/device.lua     da21dbb6e2b0bbf1ee0ff1138c031bb68735d9ac929ff47caafdbf8417fe1d60

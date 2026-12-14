@@ -10,6 +10,7 @@
 # screenshots with require("device").screen:shot(os.getenv("KO_SHOTS") .. "/name.png") and must end with
 # require("ui/uimanager"):quit(). Put an EPUB in $KO_HOME/books via KO_TEST_BOOK=/path/book.epub.
 # KO_HOME_DIR=<dir> reuses a KO_HOME between runs (to test saved state); KO_DISPLAY picks the Xvfb display.
+# The fork's core fixes (tools/crossplay/core) are loaded as on a reader; KO_NO_CORE_SHIM=1 starts without their patch file.
 # A KO_HOME made here is removed after a passing run; a failing run keeps it, and so does KO_KEEP_HOME=1.
 # Needs: gh (authenticated), Xvfb, tar with xz.
 set -eu
@@ -39,13 +40,41 @@ KO="$CACHE/$asset.d/lib/koreader"
 HOME_DIR=${KO_HOME_DIR:-$(mktemp -d "$CACHE/home.XXXXXX")}
 mkdir -p "$HOME_DIR/plugins" "$HOME_DIR/patches" "$HOME_DIR/books"
 cp "$(dirname "$0")/2-harness.lua" "$HOME_DIR/patches/"
+# A real folder already in plugins/ (a test put an older release there, or an update was installed into this
+# home) stays as it is. Never link over it: `ln -sfn` onto a folder puts the link INSIDE it, pointing at the
+# source tree, and the updater's cleanup (purgeDir) follows links and empties what they point to.
+# The one folder this script makes itself (the crossplay plugin's copy, below, marked .harness-core) is
+# thrown away and linked afresh at every run.
+link_plugin() {
+  if [ -d "$2" ] && [ ! -L "$2" ]; then
+    [ -f "$2/.harness-core" ] || return 0
+    find "$2" -depth -delete
+  fi
+  ln -sfn "$1" "$2"
+}
 while read -r p; do
-  [ -n "$p" ] && ln -sfn "$ROOT/plugins/$p.koplugin" "$HOME_DIR/plugins/$p.koplugin"
+  [ -n "$p" ] && link_plugin "$ROOT/plugins/$p.koplugin" "$HOME_DIR/plugins/$p.koplugin"
 done < "$ROOT/tools/crossplay/plugins.txt"
 # KO_EXTRA_PLUGINS="dir1 dir2": more <name>.koplugin folders to link in (e.g. from tools/crossplay/thirdparty.sh).
 for p in ${KO_EXTRA_PLUGINS:-}; do
-  ln -sfn "$p" "$HOME_DIR/plugins/$(basename "$p")"
+  link_plugin "$p" "$HOME_DIR/plugins/$(basename "$p")"
 done
+# Core fixes (tools/crossplay/core): in a package the crossplay plugin carries the fork's fixed KOReader core
+# files in core/frontend/, and KOReader's patch hook loads them at start. The same here: when the plugin in
+# use is this tree's (not an older one a test linked in with KO_EXTRA_PLUGINS, nor a real folder), its link
+# becomes a copy (no links inside: see above) with the fixed files staged and checked against this KOReader
+# (a changed upstream file stops the run: see stage.sh), and the patch file sits in patches/ as in the full
+# package. KO_NO_CORE_SHIM=1 leaves the patch file out, as after an update from a version without core
+# fixes: the plugin then installs it itself.
+CP="$HOME_DIR/plugins/crossplay.koplugin"
+if [ -f "$ROOT/plugins/crossplay.koplugin/core/fixes.txt" ] && [ -L "$CP" ] \
+    && [ "$(readlink "$CP")" = "$ROOT/plugins/crossplay.koplugin" ]; then
+  rm -f "$CP"
+  cp -r "$ROOT/plugins/crossplay.koplugin" "$CP"
+  : > "$CP/.harness-core"
+  "$ROOT/tools/crossplay/core/stage.sh" "$CP" "$KO" > /dev/null
+  [ -n "${KO_NO_CORE_SHIM:-}" ] || cp "$ROOT/plugins/crossplay.koplugin/core/1-crossplay-core.lua" "$HOME_DIR/patches/"
+fi
 [ -n "${KO_TEST_BOOK:-}" ] && cp "$KO_TEST_BOOK" "$HOME_DIR/books/"
 
 DISP=${KO_DISPLAY:-:91}

@@ -43,6 +43,7 @@ local Meter = require("crossplay_meter")
 local MeterUI = require("crossplay_meterui")
 local News = require("crossplay_news")
 local Setup = require("crossplay_setup")
+local Core = require("crossplay_core")
 local Updater = require("crossplay_updater")
 local VERSION = require("crossplay_version")
 local Home = require("crossplay_home")
@@ -105,6 +106,24 @@ function CrossPlay:init()
     end
     self:onDispatcherRegisterActions()
     self.ui.menu:registerToMainMenu(self)
+    -- Core fixes (crossplay_core.lua): KOReader's patch hook loads the fork's fixed core files before the driver
+    -- starts. Keep its patch file in place; the first time it arrives, KOReader restarts once to bring them in.
+    if not CrossPlay.core_checked then
+        CrossPlay.core_checked = true
+        local okc, errc = pcall(Core.check, self.path, self.settings, function()
+            self:save()
+            G_reader_settings:flush()
+        end, function()
+            UIManager:scheduleIn(1.5, function()
+                UIManager:show(InfoMessage:new{
+                    text = _("CrossPlay is finishing its update. KOReader restarts once."),
+                    timeout = 4,
+                })
+                UIManager:scheduleIn(2.5, function() UIManager:restartKOReader() end)
+            end)
+        end)
+        if not okc then logger.warn("CrossPlay CORE check failed:", errc) end
+    end
     -- Kinda's Before you go: the X goes home once the book is marked finished (crossplay_books.lua).
     pcall(Books.installBeforeYouGo)
     -- Kinda's control centre: opening it with a swipe down no longer sets the brightness slider (crossplay_kinda.lua).
