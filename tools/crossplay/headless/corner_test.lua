@@ -92,6 +92,7 @@ end
 
 local steps = {}
 local function step(delay, fn) steps[#steps + 1] = { delay, fn } end
+local wait_tries = 0
 local function run(i)
     local s = steps[i]
     if not s then
@@ -101,7 +102,14 @@ local function run(i)
         return UIManager:quit()
     end
     UIManager:scheduleIn(s[1], function()
-        local ok, err = pcall(s[2])
+        -- A step may return "wait" to be tried again 0.3 s later (up to 20 times); its last try is told so.
+        local ok, err = pcall(s[2], wait_tries >= 20)
+        if ok and err == "wait" and wait_tries < 20 then
+            wait_tries = wait_tries + 1
+            steps[i] = { 0.3, s[2] }
+            return run(i)
+        end
+        wait_tries = 0
         if not ok then check("step " .. i .. " ran without error", false, tostring(err)) end
         run(i + 1)
     end)
@@ -131,7 +139,10 @@ step(0.3, function()
     local x, y = corner()
     os.execute("python3 " .. os.getenv("KO_CORNER_XTAP") .. " single " .. x .. " " .. y .. " &")
 end)
-step(0.9, function()
+step(0.9, function(last)
+    -- The tap comes from a separate process through X: under load (the release gates run four suites at once) it
+    -- can land after 0.9 s, so wait for it, up to 6 s more.
+    if not rotationMenuOpen() and not last then return "wait" end
     check("real input: one tap opens the menu", rotationMenuOpen(), topName())
     closeMenu()
 end)

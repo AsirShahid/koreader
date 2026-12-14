@@ -141,6 +141,119 @@ local function step(fn, ...)
     return result
 end
 
+-- What apps leave for the sleep screen (shelf/lib/sleepstatus.lua, CrossPlay 0.4): Sign keeps its page as the
+-- sleep screen; Pomodoro leaves a line ("Focus ends 3:25 PM") drawn in a band at the bottom, and the lock wakes
+-- the reader when that line changes ("Focus done at 3:25 PM") to redraw it; a running timer holds off the idle
+-- lock. Read from package.loaded only, never required: without the shelf the lock is as before. The apps write
+-- it when their state changes; nothing here calls into an app.
+Lock.wall = os.time -- the clock the apps' times are in; tests replace it
+
+function Lock:status()
+    local S = package.loaded['shelf/lib/sleepstatus']
+    if type(S) ~= 'table' or type(S.state) ~= 'function' then return nil end
+    local ok, st = pcall(S.state, Lock.wall())
+    return ok and type(st) == 'table' and st or nil
+end
+
+local function linesText(st)
+    return st and type(st.lines) == 'table' and #st.lines > 0 and table.concat(st.lines, '\n') or nil
+end
+
+--- The band's frame and where it goes; never smaller than `min` (the band it replaces), so a redraw covers the
+-- old band whole and nothing under the lock is repainted (the page there may have moved on; e-ink would show
+-- pieces of it around the band).
+function Lock:bandFrame(text, min)
+    local Font = require('ui/font')
+    local TextWidget = require('ui/widget/textwidget')
+    local VerticalGroup = require('ui/widget/verticalgroup')
+    local FrameContainer = require('ui/widget/container/framecontainer')
+    local CenterContainer = require('ui/widget/container/centercontainer')
+    local screen = self.device.screen
+    local w, h = screen:getWidth(), screen:getHeight()
+    local pad, border = screen:scaleBySize(10), screen:scaleBySize(2)
+    local group = VerticalGroup:new{ align = 'center' }
+    for line in text:gmatch('[^\n]+') do
+        table.insert(group, TextWidget:new{ text = line, face = Font:getFace('cfont', 22), bold = true,
+            max_width = w - 8 * pad })
+    end
+    local inner = group:getSize()
+    local iw, ih = inner.w, inner.h
+    if min then
+        iw = math.max(iw, min.w - 4 * pad - 2 * border)
+        ih = math.max(ih, min.h - 2 * pad - 2 * border)
+    end
+    local frame = FrameContainer:new{
+        background = BB.COLOR_WHITE, bordersize = border, radius = screen:scaleBySize(8),
+        padding = pad, padding_left = 2 * pad, padding_right = 2 * pad,
+        CenterContainer:new{ dimen = Geom:new{ w = iw, h = ih }, group },
+    }
+    local size = frame:getSize()
+    return frame, Geom:new{ x = math.floor((w - size.w) / 2), y = h - size.h - 3 * pad, w = size.w, h = size.h }
+end
+
+--- The band of status lines at the bottom of the sleep screen. Returns the widget.
+function Lock:showBand(text)
+    local frame, dimen = self:bandFrame(text)
+    local band = Widget:new{ dimen = dimen, frame = frame }
+    band.paintTo = function(this, bb) this.frame:paintTo(bb, this.dimen.x, this.dimen.y) end
+    band.modal = true
+    UI:show(band, 'ui', dimen)
+    return band
+end
+
+function Lock:closeBand(refresh)
+    if self.band then
+        local dimen = self.band.dimen
+        if refresh then step(UI.close, UI, self.band, 'ui', dimen) else step(UI.close, UI, self.band) end
+    end
+    self.band, self.band_text = nil, nil
+end
+
+--- True while locked when the band no longer says what the apps say (its time passed, an app wrote).
+function Lock:bandStale()
+    if not self.locked or self.visual_kind == 'kept' then return false end
+    return linesText(self:status()) ~= self.band_text
+end
+
+function Lock:redrawBand()
+    local text = linesText(self:status())
+    if self.band and text then
+        -- In place: only the band is painted and refreshed.
+        local ok, frame, dimen = pcall(self.bandFrame, self, text, self.band.dimen)
+        if ok then
+            self.band.frame, self.band.dimen = frame, dimen
+            UI:setDirty(self.band, 'ui', dimen)
+        else
+            logger.warn('ButtonShortcuts LOCAL LOCK: status band:', frame)
+        end
+    elseif self.band then
+        self:closeBand(true)
+    elseif text then
+        self.band = step(self.showBand, self, text)
+    end
+    self.band_text = text -- what was asked for, even if drawing failed: never redrawn in a loop
+    self.sleep_not_before = now() + Lock.SLEEP_SETTLE
+    self.settle_until = self.sleep_not_before
+    logger.info('ButtonShortcuts LOCAL LOCK: sleep screen status now: ' .. (text and text:gsub('\n', ' / ') or 'none'))
+end
+
+--- While locked, when the input wait must return even without a key: the end of a redraw's settle, or the moment
+-- the status changes. nil: nothing due.
+function Lock:lockedWakeAt()
+    local at
+    if self.settle_until then
+        if self.settle_until > now() then at = self.settle_until else self.settle_until = nil end
+    end
+    if self.visual_kind ~= 'kept' then
+        local st = self:status()
+        if st and st.next_change then
+            local t = now() + time.s(math.max(0, st.next_change - Lock.wall()))
+            if not at or t < at then at = t end
+        end
+    end
+    return at
+end
+
 -- While locked, CrossPlay puts the reader to sleep itself for up to 30 minutes at a time. InkView's own
 -- loop (iv_process_event_loop_ex) caps a sleep at 5 minutes unless PocketBook's keylock is set (then 2 hours,
 -- "deep"), and only the firmware desktop sets that lock, so the locked Verta woke every 5 minutes: about 11 s
@@ -179,6 +292,7 @@ end
 
 function Lock:longSleep()
     for n = 1, Lock.SLEEPS_PER_WAIT do
+        if self:bandStale() then return 'status' end
         local outcome = self:sleepOnce()
         -- Only a full sleep (the alarm) goes straight back to sleep. A button, the charger or anything else
         -- that woke the reader early is read by the normal wait right after this.
@@ -206,8 +320,16 @@ function Lock:sleepOnce()
         self.sleep_not_before = now() + Lock.SLEEP_BACKOFF
         return
     end
+    -- A status line that changes while asleep ("Focus ends" to "Focus done"): wake then to redraw it.
+    local ms = Lock.LONG_SLEEP_MS
+    local st = self.visual_kind ~= 'kept' and self:status()
+    if st and st.next_change then
+        local left = (st.next_change - Lock.wall()) * 1000
+        if left <= 0 then return end
+        ms = math.max(1000, math.min(ms, math.ceil(left)))
+    end
     local wall0, mono0 = now(), time.monotonic()
-    local ok = pcall(api.go, Lock.LONG_SLEEP_MS, 0)
+    local ok = pcall(api.go, ms, 0)
     local slept = (now() - wall0) - (time.monotonic() - mono0)
     if not ok or slept < time.ms(100) then
         self.sleep_refused = self.sleep_refused + 1
@@ -216,7 +338,7 @@ function Lock:sleepOnce()
     end
     self.sleep_count = self.sleep_count + 1
     self.sleep_total = self.sleep_total + slept
-    if slept >= time.ms(Lock.LONG_SLEEP_MS) - time.s(5) then return 'alarm' end
+    if slept >= time.ms(ms) - math.min(time.s(5), time.ms(ms) / 2) then return 'alarm' end
     return 'early'
 end
 
@@ -252,6 +374,11 @@ function Lock:showOverlay(image, w, h)
 end
 
 function Lock:showScreen()
+    local st = self:status()
+    if st and st.keep then
+        -- Sign: its page is the sleep screen. Nothing drawn; the e-ink panel keeps it with the power off.
+        return 'kept', 'kept by ' .. tostring(st.keep) .. ' (its page stays on the screen)'
+    end
     local Screensaver = require('ui/screensaver')
     local kind = G_reader_settings:readSetting('screensaver_type')
     local screen = self.device.screen
@@ -312,14 +439,24 @@ function Lock:enter(label)
     local ok, kind, what = pcall(self.showScreen, self)
     if not ok then logger.warn('ButtonShortcuts LOCAL LOCK: sleep screen failed:', kind) end
     self.visual_kind = ok and kind or nil
+    self.settle_until = nil
+    local status = ''
+    if self.visual_kind ~= 'kept' then
+        local text = linesText(self:status())
+        if text then
+            self.band = step(self.showBand, self, text)
+            status = '; status: ' .. text:gsub('\n', ' / ')
+        end
+        self.band_text = text
+    end
     step(device._beforeSuspend, device, false)
     -- One line a hardware check can read: what asked, how long the reader had been quiet,
     -- the light as it was, and the wall-minus-monotonic offset (near zero while awake,
     -- hours after a standby, so it shows whether the device was asleep just before).
-    logger.info(string.format('ButtonShortcuts LOCAL LOCK: %s; %d s since input; light was %s (turned off); %s; clock offset %+.1f s; screen: %s',
+    logger.info(string.format('ButtonShortcuts LOCAL LOCK: %s; %d s since input; light was %s (turned off); %s; clock offset %+.1f s; screen: %s%s',
         label, math.max(0, math.floor(time.to_s(gap))), tostring(self.light),
         self.touch_off and 'touch panel off' or (touch and 'touch panel unchanged (switch failed)' or 'touch panel unchanged (no switch)'),
-        now() - time.monotonic(), ok and tostring(what) or 'none (failed)'))
+        now() - time.monotonic(), ok and tostring(what) or 'none (failed)', status))
 end
 
 function Lock:wake(key_name)
@@ -334,10 +471,12 @@ function Lock:wake(key_name)
         self.touch_off = false
     end
     step(device.input.resetState, device.input)
+    self:closeBand(false)
+    self.settle_until = nil
     if self.overlay then
         step(UI.close, UI, self.overlay)
         self.overlay = nil
-    elseif self.visual_kind then
+    elseif self.visual_kind and self.visual_kind ~= 'kept' then
         local Screensaver = require('ui/screensaver')
         step(Screensaver.close, Screensaver)
     end
@@ -385,6 +524,21 @@ end
 
 function Lock:remaining()
     if self.locked or self.background or self.idle_s == 0 then return end
+    -- An app holding the reader awake (a running Pomodoro): no idle lock; the idle time counts again from when it
+    -- lets go, as CrossPlay resets its inactivity timer while preventAutoSleep() holds.
+    local st = self:status()
+    if st and st.awake then
+        if self.held_by ~= st.awake then
+            self.held_by = st.awake
+            logger.info('ButtonShortcuts LOCAL IDLE: no idle lock while ' .. tostring(st.awake) .. ' holds the reader awake')
+        end
+        return
+    end
+    if self.held_by then
+        logger.info('ButtonShortcuts LOCAL IDLE: ' .. tostring(self.held_by) .. ' let go; idle lock in ' .. self.idle_s .. ' s')
+        self.held_by = nil
+        self.last = now()
+    end
     return self.last + time.s(self.idle_s) - now()
 end
 
@@ -405,7 +559,14 @@ function Lock.install(core, device)
     local input = device.input
     local wait = input.waitEvent
     input.waitEvent = function(this, start, deadline)
-        if Lock.locked then Lock:longSleep() end
+        if Lock.locked then
+            -- A status line to redraw: return without waiting so the loop paints it, then sleep again.
+            if Lock:bandStale() then Lock:redrawBand() return end
+            Lock:longSleep()
+            if Lock:bandStale() then Lock:redrawBand() return end
+            local at = Lock:lockedWakeAt()
+            if at then deadline = math.min(deadline or math.huge, start + math.max(0, at - now())) end
+        end
         local left = Lock:remaining()
         if left then
             local bound = math.max(0, left)

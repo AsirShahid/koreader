@@ -645,7 +645,7 @@ function CrossPlay:onNetworkConnected()
             and (CrossPlay.x4_due or not (CrossPlay.last_x4_auto and now - CrossPlay.last_x4_auto < 30 * 60)) then
         CrossPlay.x4_due = nil
         CrossPlay.last_x4_auto = now
-        UIManager:scheduleIn(5, function() if not SyncAll.busy() then self:importX4Stats(true) end end)
+        UIManager:scheduleIn(5, function() if not SyncAll.ranSince(now) then self:importX4Stats(true) end end)
     end
     if not books_due and not news_due then return end
     if books_due then CrossPlay.last_auto = now end
@@ -654,7 +654,7 @@ function CrossPlay:onNetworkConnected()
         if news_due then self:refreshNewsBackground() end
     end
     UIManager:scheduleIn(3, function()
-        if SyncAll.busy() then return end
+        if SyncAll.ranSince(now) then return end
         if books_due and self.settings.on_wifi ~= "off" then
             self:syncBooksBackground(news)
         else
@@ -1013,7 +1013,7 @@ function CrossPlay:onCloseDocument()
     UIManager:scheduleIn(3, function()
         local FileManager = require("apps/filemanager/filemanager")
         local cp = FileManager.instance and FileManager.instance.crossplay
-        if not (cp and CrossPlay.x4_due and NetworkMgr:isOnline()) then return end
+        if not (cp and CrossPlay.x4_due and NetworkMgr:isOnline()) or SyncAll.busy() then return end
         CrossPlay.x4_due = nil
         CrossPlay.last_x4_auto = os.time()
         logger.info(string.format("CrossPlay STATS X4 %s book(s) wait and a book was opened here for the first time: importing",
@@ -1093,10 +1093,11 @@ function CrossPlay:scheduleLogUpload()
     if CrossPlay.last_log_upload and os.time() - CrossPlay.last_log_upload < LOG_EVERY_S then return end
     if CrossPlay.log_scheduled then return end
     CrossPlay.log_scheduled = true
+    local at = os.time()
     UIManager:scheduleIn(20, function()
         CrossPlay.log_scheduled = false
         -- In the background, so a book may be open: nothing on screen takes a tap.
-        if Bg.running("log") or not NetworkMgr:isOnline() or SyncAll.busy() then return end
+        if Bg.running("log") or not NetworkMgr:isOnline() or SyncAll.ranSince(at) then return end
         self:uploadLogBackground()
     end)
 end

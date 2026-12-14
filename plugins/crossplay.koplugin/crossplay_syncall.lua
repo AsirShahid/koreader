@@ -65,6 +65,13 @@ function SyncAll.busy()
     return SyncAll.running or (SyncAll.pending_until ~= nil and os.time() < SyncAll.pending_until)
 end
 
+--- For a job Wi-Fi scheduled at `t` (os.time()): true while a run is going on or when one started since `t`. That
+-- run did the job, so it is skipped, not run a second time right after (a connection a few seconds before the
+-- tap: its X4 import, due 5 s later, came just after the run ended; release gates, Dec 14).
+function SyncAll.ranSince(t)
+    return SyncAll.busy() or (SyncAll.started_at ~= nil and t ~= nil and SyncAll.started_at >= t)
+end
+
 --- Inside the run's coroutine: start(done) begins something that calls done(...) later (KOSync's requests answer
 -- on a later tick). Returns done's arguments packed, or nil and why after timeout_s.
 function SyncAll.await(start, timeout_s)
@@ -358,6 +365,7 @@ function SyncAll.run(cp, CP, creds, wifi_off_before)
     local Trapper = require("ui/trapper")
     SyncAll.pending_until = nil
     SyncAll.running = true
+    SyncAll.started_at = os.time()
     CP.syncing = true
     WifiSaver.hold(SyncAll.KEY)
     local started = os.time()

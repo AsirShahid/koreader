@@ -6,6 +6,8 @@ The shelf plugin (`plugins/shelf.koplugin`) is CrossPlay's Games and Apps folder
 
 Source of truth for each port: the C++ in `~/projects/crosspoint-reader/src/apps_local/<dir>/`, its docs in
 `~/projects/crosspoint-reader/docs/` and its host tests in `~/projects/crosspoint-reader/host-tests/<dir>/`.
+That checkout holds CrossPlay as of Dec 5 (`57c9d6e`). Items added later (v1.16.3, Dec 10: Train Tracks, Sign,
+Pomodoro) come from a checkout of `ma-r-s/crossplay` at the release tag; the task brief gives its path.
 Port the rules, computer players, puzzle and word data, scoring, records and how-to text faithfully.
 Leave out two-device "link" play (`LinkPlay`, `*Link.h`, `ChessWire.h`); keep pass-and-play on one device.
 
@@ -43,6 +45,9 @@ Module names are paths: `require("shelf/items/<id>/core")`.
   timeouts and `rapidjson`; see `plugins/crossplay.koplugin/crossplay_net.lua` and
   `plugins/weather.koplugin/weather_api.lua`. Show "Loading..." in the status line first
   (`setStatus` then `require("ui/uimanager"):forceRePaint()`), and handle failures with a message, never a crash.
+- The sleep screen: `shelf/lib/sleepstatus.lua` is where an app leaves what the sleep screen should show
+  (keep this screen as it is, a status line and when it changes, hold off the idle lock). The lock only reads
+  it; set it when your state changes and clear it in `onCloseWidget`. Read the file header.
 - User content on the device belongs in a folder under the home folder:
   `G_reader_settings:readSetting("home_dir") or require("device").home_dir` (on the Verta `/mnt/ext1/...`).
 
@@ -79,8 +84,8 @@ CPU: 4x Cortex-A55 1.8 GHz, 1 GB RAM, LuaJIT on 32-bit ARM.
 ## Testing
 
 ```sh
-export CROSSPLAY_CACHE=/home/ubuntu/scratch/2026-12-09-verta-games/hcache   # cached KOReader nightly
-KO=$(ls -d $CROSSPLAY_CACHE/koreader-linux-*.d)/lib/koreader
+export CROSSPLAY_CACHE=$HOME/.cache/crossplay-headless   # cached KOReader nightly (the default)
+KO=$(ls -d $CROSSPLAY_CACHE/koreader-linux-*.d | tail -1)/lib/koreader
 cd ~/projects/koreader
 tools/crossplay/shelf/run_core_test.sh tools/crossplay/shelf/tests/<id>_core_test.lua
 KO_DISPLAY=:<your display> tools/crossplay/headless/run.sh tools/crossplay/shelf/tests/<id>_ui_test.lua <shots dir> 180

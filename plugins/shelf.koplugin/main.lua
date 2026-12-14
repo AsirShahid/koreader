@@ -14,6 +14,13 @@ Every item lives in shelf/items/<id>/ and is found automatically. Its main.lua r
 The shelf never needs editing when an item is added: order comes from ORDER below (CrossPlay's
 shelf order), and unknown items go after it, alphabetically.
 
+What a folder shows is the reader's own choice (CrossPlay 0.4; CrossPlay's own shelf hides items since v1.16): hold
+a row to pin it to the top or hide it, or tap the title bar's settings icon for the list of everything, each row
+Shown or Hidden. Hiding only takes an item off the list: its saves stay, and showing it again brings it back as it
+was (HOOPS and RSS keep their Dispatcher actions either way). Saved by item id (setting shelf_layout = { hidden = { [id] = true }, pinned = { id, ... } }),
+never by row number, so an item added in a later release never inherits another's choice; an id no item has today
+is kept, so an older build does not forget what a newer one hid.
+
 @module koplugin.shelf
 ]]
 
@@ -26,14 +33,16 @@ local WidgetContainer = require("ui/widget/container/widgetcontainer")
 local lfs = require("libs/libkoreader-lfs")
 local logger = require("logger")
 local _ = require("gettext")
+local T = require("ffi/util").template
 local Screen = require("device").screen
 
 local ORDER = {
     games = { "chess", "battleship", "connections", "solitaire", "hearts", "dungeon", "insider", "jaipur",
               "seasalt", "murdle", "checkers", "connectfour", "yahtzee", "knucklebones", "minesweeper", "sudoku",
-              "picross", "toybattle", "forehead", "trivia", "wavelength", "go", "hex", "underhand", "wordle" },
+              "picross", "toybattle", "forehead", "trivia", "wavelength", "go", "hex", "underhand", "wordle",
+              "traintracks" },
     apps = { "amboss", "study", "hackernews", "xkcd", "instapaper", "wallpapers", "wikipedia", "calculator", "notes",
-             "hoops", "rss", "weather", "readingstats" },
+             "hoops", "rss", "weather", "readingstats", "pomodoro", "sign" },
 }
 
 local Shelf = WidgetContainer:extend{
@@ -42,6 +51,9 @@ local Shelf = WidgetContainer:extend{
 }
 
 function Shelf:init()
+    -- Sign keeps its screen while the reader sleeps: KOReader's own sleep screen leaves a kept screen alone
+    -- (shelf/lib/sleepstatus.lua; CrossPlay's Verta lock reads the same status).
+    pcall(function() require("shelf/lib/sleepstatus").installScreensaverHook() end)
     self:onDispatcherRegisterActions()
     self.ui.menu:registerToMainMenu(self)
     -- A post opened from HOOPS or RSS was just closed: back to the list it came from.
@@ -133,11 +145,69 @@ function Shelf:discover()
     return found
 end
 
-function Shelf:items(folder)
+-- The reader's choices ------------------------------------------------------------------------------------
+
+--- { hidden = { [id] = true }, pinned = { id, ... } }, sanitised: whatever is wrong in the setting is dropped and
+-- the folder shows everything it can (a damaged setting never hides anything by accident).
+function Shelf.layout()
+    local raw = G_reader_settings:readSetting("shelf_layout")
+    local l = { hidden = {}, pinned = {} }
+    if type(raw) ~= "table" then return l end
+    if type(raw.hidden) == "table" then
+        for id, v in pairs(raw.hidden) do
+            if type(id) == "string" and v == true then l.hidden[id] = true end
+        end
+    end
+    if type(raw.pinned) == "table" then
+        local seen = {}
+        for _i, id in ipairs(raw.pinned) do
+            if type(id) == "string" and not seen[id] then seen[id] = true table.insert(l.pinned, id) end
+        end
+    end
+    return l
+end
+
+function Shelf.saveLayout(l)
+    G_reader_settings:saveSetting("shelf_layout", l)
+end
+
+function Shelf.isPinned(l, id)
+    for i, v in ipairs(l.pinned) do if v == id then return i end end
+end
+
+--- Pin to the top (after the items already pinned) or unpin. A pinned item is shown again.
+function Shelf.setPinned(id, on)
+    local l = Shelf.layout()
+    local at = Shelf.isPinned(l, id)
+    if on and not at then
+        table.insert(l.pinned, id)
+        l.hidden[id] = nil
+    elseif not on and at then
+        table.remove(l.pinned, at)
+    end
+    Shelf.saveLayout(l)
+    logger.info("Shelf: " .. id .. (on and " pinned" or " unpinned"))
+end
+
+--- Hide or show. A hidden item is unpinned.
+function Shelf.setHidden(id, on)
+    local l = Shelf.layout()
+    l.hidden[id] = on and true or nil
+    if on then
+        local at = Shelf.isPinned(l, id)
+        if at then table.remove(l.pinned, at) end
+    end
+    Shelf.saveLayout(l)
+    logger.info("Shelf: " .. id .. (on and " hidden" or " shown"))
+end
+
+--- Everything a folder holds, hidden ones included, in the shelf's own order (the chooser's rows: hiding one
+-- never moves the row under the finger).
+function Shelf:allItems(folder)
     local rank = {}
     for i, id in ipairs(ORDER[folder] or {}) do rank[id] = i end
     local list = {}
-    for _, desc in ipairs(self:discover()) do
+    for _i, desc in ipairs(self:discover()) do
         if (desc.folder or "games") == folder and not desc.hidden then table.insert(list, desc) end
     end
     table.sort(list, function(a, b)
@@ -145,6 +215,24 @@ function Shelf:items(folder)
         if ra ~= rb then return ra < rb end
         return a.title < b.title
     end)
+    return list
+end
+
+--- What the folder shows: pinned items first, in the order they were pinned, then the rest in the shelf's order,
+-- hidden ones left out.
+function Shelf:items(folder)
+    local l = Shelf.layout()
+    local pinned, rest = {}, {}
+    for _i, desc in ipairs(self:allItems(folder)) do
+        if not l.hidden[desc.id] then
+            local at = Shelf.isPinned(l, desc.id)
+            if at then table.insert(pinned, { at = at, desc = desc }) else table.insert(rest, desc) end
+        end
+    end
+    table.sort(pinned, function(a, b) return a.at < b.at end)
+    local list = {}
+    for _i, p in ipairs(pinned) do table.insert(list, p.desc) end
+    for _i, d in ipairs(rest) do table.insert(list, d) end
     return list
 end
 
@@ -163,19 +251,45 @@ function Shelf:openItem(desc)
     end
 end
 
-function Shelf:showFolder(folder)
-    local list = self:items(folder)
-    local menu
-    local item_table = {}
-    for _, desc in ipairs(list) do
-        table.insert(item_table, { text = desc.title, desc = desc })
+function Shelf.folderTitle(folder)
+    return folder == "games" and _("Games") or _("Apps")
+end
+
+--- The rows of a folder as it shows now.
+function Shelf:folderRows(folder)
+    local l = Shelf.layout()
+    local rows = {}
+    for _i, desc in ipairs(self:items(folder)) do
+        table.insert(rows, { text = desc.title, desc = desc, mandatory = Shelf.isPinned(l, desc.id) and _("Pinned") or nil })
     end
-    if #item_table == 0 then
-        table.insert(item_table, { text = _("Nothing here yet"), select_enabled = false })
+    if #rows == 0 then
+        if #self:allItems(folder) > 0 then
+            -- Everything hidden: the empty folder is its own way back (CrossPlay's rule too).
+            table.insert(rows, { text = _("Everything here is hidden. Tap to choose what shows."), choose = true })
+        else
+            table.insert(rows, { text = _("Nothing here yet"), select_enabled = false })
+        end
+    end
+    return rows
+end
+
+--- The list of everything in a folder, each row Shown or Hidden; a tap switches it. Closing it updates the folder.
+function Shelf:showChooser(folder, on_done)
+    local menu
+    local function rows()
+        local l = Shelf.layout()
+        local out = {}
+        for _i, desc in ipairs(self:allItems(folder)) do
+            local hidden = l.hidden[desc.id] == true
+            table.insert(out, { text = desc.title, desc = desc, dim = hidden,
+                mandatory = hidden and _("Hidden") or (Shelf.isPinned(l, desc.id) and _("Shown, pinned") or _("Shown")) })
+        end
+        return out
     end
     menu = Menu:new{
-        title = folder == "games" and _("Games") or _("Apps"),
-        item_table = item_table,
+        title = T(_("What %1 shows"), Shelf.folderTitle(folder)),
+        subtitle = _("Tap a row to show or hide it"),
+        item_table = rows(),
         is_borderless = true,
         is_popout = false,
         covers_fullscreen = true,
@@ -183,8 +297,84 @@ function Shelf:showFolder(folder)
         height = Screen:getHeight(),
         items_per_page = 12,
     }
+    -- No close_callback: Menu calls it after every tap, and the list stays open for as many as wanted.
+    menu.onMenuChoice = function(_, item)
+        if item.desc then
+            Shelf.setHidden(item.desc.id, not Shelf.layout().hidden[item.desc.id])
+            menu:switchItemTable(nil, rows(), -1)
+        end
+        return true
+    end
+    menu.onCloseWidget = function(this)
+        Menu.onCloseWidget(this)
+        if Shelf.chooser == this then Shelf.chooser = nil end
+        if on_done then on_done() end
+    end
+    Shelf.chooser = menu
+    UIManager:show(menu)
+    return menu
+end
+
+--- Hold on a row: pin or unpin, hide, or the whole list.
+function Shelf:showItemActions(folder, desc, refresh)
+    local ButtonDialog = require("ui/widget/buttondialog")
+    local dialog
+    local pinned = Shelf.isPinned(Shelf.layout(), desc.id) ~= nil
+    local function act(fn)
+        return function()
+            UIManager:close(dialog)
+            fn()
+            refresh()
+        end
+    end
+    dialog = ButtonDialog:new{
+        title = desc.title,
+        title_align = "center",
+        buttons = {
+            { { text = pinned and _("Unpin") or _("Pin to the top"), callback = act(function() Shelf.setPinned(desc.id, not pinned) end) } },
+            { { text = T(_("Hide from %1"), Shelf.folderTitle(folder)), callback = act(function() Shelf.setHidden(desc.id, true) end) } },
+            { { text = _("Show or hide items"), callback = function()
+                UIManager:close(dialog)
+                self:showChooser(folder, refresh)
+            end } },
+        },
+    }
+    Shelf.item_actions = dialog
+    UIManager:show(dialog)
+    return dialog
+end
+
+function Shelf:showFolder(folder)
+    local menu
+    menu = Menu:new{
+        title = Shelf.folderTitle(folder),
+        item_table = self:folderRows(folder),
+        is_borderless = true,
+        is_popout = false,
+        covers_fullscreen = true,
+        width = Screen:getWidth(),
+        height = Screen:getHeight(),
+        items_per_page = 12,
+        title_bar_left_icon = "appbar.settings",
+    }
+    local function refresh()
+        menu:switchItemTable(nil, self:folderRows(folder), -1)
+    end
+    menu.onLeftButtonTap = function() self:showChooser(folder, refresh) end
     menu.onMenuChoice = function(_, item)
         if item.desc then self:openItem(item.desc) end
+        return true
+    end
+    -- The "everything hidden" row opens the list over the folder; Menu would close the folder after it.
+    menu.onMenuSelect = function(this, item)
+        if item.choose then
+            self:showChooser(folder, refresh)
+            return true
+        end
+        return Menu.onMenuSelect(this, item)
+    end
+    menu.onMenuHold = function(_, item)
+        if item.desc then self:showItemActions(folder, item.desc, refresh) end
         return true
     end
     menu.close_callback = function()

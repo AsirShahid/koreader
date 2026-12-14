@@ -348,6 +348,11 @@ UIManager:scheduleIn(2, function()
             h_all .. "/" .. r_all)
         check("no other job held Wi-Fi meanwhile", #other == 0, table.concat(other, ", "))
         check("Wi-Fi's own background jobs held back (books, X4, log)", #bg_started == 0, table.concat(bg_started, ", "))
+        -- Jobs Wi-Fi scheduled before the tap that fire only after the run: the run did them, so they do nothing.
+        local before_late = #bg_started
+        for _i, fn in ipairs(idle_jobs) do pcall(fn) end
+        check("jobs scheduled before the tap do nothing when they fire after the run", not SyncAll.busy()
+            and #bg_started == before_late, table.concat(bg_started, ", "))
         check("AMBOSS synced once (its own Wi-Fi sync held back)", countOf(c, "AMBOSS-PLAN") == 1 and amboss_auto == 0,
             countOf(c, "AMBOSS-PLAN") .. " plan fetch(es), " .. amboss_auto .. " in this process")
         local iK, iM = firstIndex(c, "KOSYNC update cccc"), firstIndex(c, "MANIFEST")
