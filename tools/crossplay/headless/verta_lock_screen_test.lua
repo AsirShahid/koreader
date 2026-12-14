@@ -88,6 +88,12 @@ UI:scheduleIn(1.5, function()
     local fw = home .. '/fw'
     lfs.mkdir(fw)
     lock.firmware_dirs = { fw }
+    -- Startup notices time out on their own; close them so "the window" is the library, not a notice.
+    local InfoMessage = require('ui/widget/infomessage')
+    for i = #UI._window_stack, 1, -1 do
+        local e = UI._window_stack[i]
+        if e and getmetatable(e.widget) == InfoMessage then UI:close(e.widget) end
+    end
     local prior = UI:getTopmostVisibleWidget()
 
     -- 1. The Wallpapers app picks a picture, through its own code.

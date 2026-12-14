@@ -63,6 +63,13 @@ UI:scheduleIn(1.5, function()
     Core.installSleepAction(Device)
     os.getenv = getenv
     check('log states the direct boot and the idle setting', logged('LOCAL LOCK: direct boot') and logged('idle seconds 600'))
+    -- Startup notices ("Book info cache database updated.", the colour rendering note) time out on their own;
+    -- taken as "the window" they made the return check depend on timing. Close them first.
+    local InfoMessage = require('ui/widget/infomessage')
+    for i = #UI._window_stack, 1, -1 do
+        local e = UI._window_stack[i]
+        if e and getmetatable(e.widget) == InfoMessage then UI:close(e.widget) end
+    end
     local prior = UI:getTopmostVisibleWidget()
     tap('Menu')
     UI:scheduleIn(0.15, function()
