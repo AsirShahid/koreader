@@ -17,9 +17,16 @@ return {
     tap_feedback = true,
 
     render = function(ctx)
-        local ok_k, Kit = pcall(require, "lib/bookshelf_module_kit")
+        local okh, Hooks = pcall(require, "crossplay_hooks") -- reports what Bookshelf's module kit still offers
+        local Kit
+        if okh and type(Hooks) == "table" then
+            Kit = Hooks.probe("amboss.module_kit", { load = true })
+        else
+            local ok_k, K = pcall(require, "lib/bookshelf_module_kit")
+            Kit = ok_k and K or nil
+        end
         local ok_b, BS = pcall(require, "amboss_bookshelf")
-        if not (ok_k and Kit and Kit.valueCard and ok_b and BS) then
+        if not (Kit and Kit.valueCard and ok_b and BS) then
             return nil
         end
         local due = BS.nextDueSummary()

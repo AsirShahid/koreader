@@ -31,6 +31,7 @@ running value and the file together, and runs again where revision 1 was recorde
 ]]
 
 local logger = require("logger")
+local Hooks = require("crossplay_hooks")
 
 local ShelfTweaks = {}
 
@@ -44,13 +45,7 @@ ShelfTweaks.DEFAULTS = {
 
 --- Bookshelf's settings store, or nil when Bookshelf is not installed.
 function ShelfTweaks.store()
-    local S = package.loaded["lib/bookshelf_settings_store"]
-    if not S then
-        local ok, m = pcall(require, "lib/bookshelf_settings_store")
-        S = ok and m or nil
-    end
-    if type(S) == "table" and type(S.read) == "function" and type(S.save) == "function" then return S end
-    return nil
+    return Hooks.target("bookshelf.settings_defaults")
 end
 
 function ShelfTweaks.applies(Device)
@@ -60,12 +55,20 @@ end
 --- Writes each default in DEFAULTS that has never been set, once per revision. Returns true when it wrote one.
 -- `store` is for tests: a stand-in store, or false for "Bookshelf is not installed".
 function ShelfTweaks.install(Device, store)
-    if not ShelfTweaks.applies(Device) then return false end
+    if not ShelfTweaks.applies(Device) then
+        if store == nil then Hooks.note("bookshelf.settings_defaults", "n/a", "not the Verta") end
+        return false
+    end
     if (tonumber(G_reader_settings:readSetting("crossplay_shelf_tweaks_rev")) or 0) >= ShelfTweaks.REV then
+        -- Done at an earlier start: only look at Bookshelf when it has loaded its settings store already.
+        if store == nil then
+            Hooks.probe("bookshelf.settings_defaults", { noload = true, idle = { "n/a", "defaults already applied" } })
+        end
         return false
     end
     local Store = store
     if Store == nil then Store = ShelfTweaks.store() end
+    if Store and store == nil then Hooks.confirm("bookshelf.settings_defaults") end
     if not Store then
         -- No Bookshelf: nothing to set, and the revision stays open for a start where it is there.
         return false
@@ -80,6 +83,10 @@ function ShelfTweaks.install(Device, store)
             local ok, err = pcall(Store.save, d.key, d.value)
             if not ok then
                 logger.warn("CrossPlay SHELF tweaks: could not save " .. d.key .. " through Bookshelf:", err)
+                if store == nil then
+                    Hooks.failed["bookshelf.settings_defaults"] = true
+                    Hooks.note("bookshelf.settings_defaults", "skipped", "settings_store.save failed for " .. d.key)
+                end
                 G_reader_settings:saveSetting("crossplay_shelf_tweaks_rev", 0)
                 return wrote
             end
@@ -92,22 +99,24 @@ end
 
 --- Bookshelf's reader-park module, or nil.
 function ShelfTweaks.parkModule()
-    local P = package.loaded["lib/bookshelf_reader_park"]
-    if not P then
-        local ok, m = pcall(require, "lib/bookshelf_reader_park")
-        P = ok and m or nil
-    end
-    if type(P) == "table" and type(P.park) == "function" then return P end
-    return nil
+    return Hooks.target("bookshelf.park")
 end
 
 --- Leaving a book the screen was turned in: the shelf takes the reader's orientation, so Bookshelf parks
 -- the book instead of closing it. Wraps Park.park once; returns true when it installed the wrapper.
 -- `Park` is for tests.
 function ShelfTweaks.installPark(Device, Park)
-    if not ShelfTweaks.applies(Device) then return false end
+    local reported = Park == nil -- a stand-in module from a test is not reported
+    if not ShelfTweaks.applies(Device) then
+        if reported then Hooks.note("bookshelf.park", "n/a", "not the Verta") end
+        return false
+    end
     Park = Park or ShelfTweaks.parkModule()
-    if not Park or Park._crossplay_follows_orientation then return false end
+    if not Park then return false end
+    if Park._crossplay_follows_orientation then
+        if reported then Hooks.confirm("bookshelf.park") end
+        return false
+    end
     local orig = Park.park
     Park.park = function(plugin, widget, ...)
         local shelf = widget or (plugin and plugin._widget)
@@ -128,6 +137,7 @@ function ShelfTweaks.installPark(Device, Park)
         return parked
     end
     Park._crossplay_follows_orientation = true
+    if reported then Hooks.confirm("bookshelf.park") end
     logger.info("CrossPlay SHELF park: the shelf follows the reading orientation, so leaving a book parks it")
     return true
 end

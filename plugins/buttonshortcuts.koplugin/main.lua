@@ -218,7 +218,18 @@ Core.topWidget = topWidget
 -- Button navigation
 ----------------------------------------------------------------------------------------------------
 
+-- Tells CrossPlay's hook registry (crossplay_hooks.lua) what a Kinda or Bookshelf module still offers, once per
+-- id, the first time it is used. Nothing happens when the CrossPlay plugin is not there.
+local hook_probed = {}
+local function hookProbe(id)
+    if hook_probed[id] then return end
+    hook_probed[id] = true
+    local okh, Hooks = pcall(require, "crossplay_hooks")
+    if okh and type(Hooks) == "table" then pcall(Hooks.probe, id, { load = true }) end
+end
+
 local function kindaHome()
+    hookProbe("kinda.home_nav")
     local ok, home = pcall(require, "kinda/home")
     if ok and type(home) == "table" and home.is_shown and home.is_shown() then return home end
 end
@@ -483,6 +494,7 @@ local function shelfStartMenu(w)
     if shelf_menu_class == nil then
         local ok, cls = pcall(require, "lib/bookshelf_start_menu")
         shelf_menu_class = ok and cls or false
+        hookProbe("bookshelf.start_menu_paging")
     end
     if not shelf_menu_class then return nil end
     -- Instances carry their class as the metatable; subclasses chain through __index.
