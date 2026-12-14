@@ -73,8 +73,8 @@ UI:scheduleIn(1.5, function()
         check('power turns off the light and suspends plugins', light == 0 and starts == 1)
         local lock = Core.verta_lock
         if not lock then return finish() end
-        check('lock covers an existing window', lock.widget and UI:getTopmostVisibleWidget() == lock.widget)
-        check('locked screen hides underlying dialogs', lock.widget.covers_fullscreen == true)
+        check('lock draws a sleep screen over the window', lock.locked and lock.visual_kind ~= nil and UI:getTopmostVisibleWidget() ~= prior)
+        check('with no picture set it is KOReader\'s Sleeping message', lock.visual_kind == 'koreader')
         UI:forceRePaint(); Device.screen:shot(os.getenv('KO_SHOTS') .. '/locked.png')
         local sent, orig = 0, Core.orig_sendEvent
         Core.orig_sendEvent = function(...) sent = sent + 1; return orig(...) end
@@ -88,7 +88,7 @@ UI:scheduleIn(1.5, function()
         UI:handleInputEvent(key('Menu', 'KeyRelease'))
         check('stray release cannot wake', light == 0)
         tap('Menu')
-        check('second tap wakes after standby without waiting for monotonic time', light == 26 and ends == 1 and not lock.widget)
+        check('second tap wakes after standby without waiting for monotonic time', light == 26 and ends == 1 and not lock.locked)
         check('the same window returns', UI:getTopmostVisibleWidget() == prior)
         local wake = logged('LOCAL WAKE') or ''
         check('log states the locked span, CPU standby and the restored light',
@@ -111,30 +111,30 @@ UI:scheduleIn(1.5, function()
         end
         wait(599, key('LPgFwd','KeyRelease'))
         wait(599)
-        check('activity resets the full ten minutes', not lock.widget and light == 26)
+        check('activity resets the full ten minutes', not lock.locked and light == 26)
         check('log notes an input just before the lock', logged('LOCAL IDLE'))
         wait(1)
-        check('ten minutes across standby locks with no input', lock.widget and light == 0 and starts == 2)
+        check('ten minutes across standby locks with no input', lock.locked and light == 0 and starts == 2)
         check('log says the input wait was shortened to the idle deadline', logged('input wait shortened'))
         boot = boot + time.s(10); tap('Menu')
-        check('auto lock wakes with a single tap', not lock.widget and ends == 2 and light == 26)
+        check('auto lock wakes with a single tap', not lock.locked and ends == 2 and light == 26)
         light = 0
         wait(610, key('Home','KeyPress'))
-        check('first input after overdue timer cannot enter library', lock.widget and UI:getTopmostVisibleWidget() == lock.widget)
+        check('first input after overdue timer cannot enter library', lock.locked and UI:getTopmostVisibleWidget() ~= prior)
         boot = boot + time.s(10); tap('Menu')
-        check('wake preserves a light that was off', not lock.widget and light == 0)
+        check('wake preserves a light that was off', not lock.locked and light == 0)
         Core.sleep_guard_until = 0
         UI:sendEvent(Event:new('RequestSuspend'))
-        check('Sleep action shares direct lock', lock.widget and starts == 4 and requests == 0)
+        check('Sleep action shares direct lock', lock.locked and starts == 4 and requests == 0)
         boot = boot + time.s(3); tap('Menu')
         check('no extra wake or suspend', starts == 4 and ends == 4)
         -- Also run the actual input loop and SDL wait rather than calling the timeout by hand.
         time.boottime_or_realtime = real_clock
         lock.idle_s, lock.last = 0.5, real_clock()
         UI:scheduleIn(1.1, function()
-            check('real input loop auto-locks without a key', lock.widget and starts == 5)
+            check('real input loop auto-locks without a key', lock.locked and starts == 5)
             tap('Menu')
-            check('power wakes after real input wait', not lock.widget and ends == 5)
+            check('power wakes after real input wait', not lock.locked and ends == 5)
             finish()
         end)
     end)

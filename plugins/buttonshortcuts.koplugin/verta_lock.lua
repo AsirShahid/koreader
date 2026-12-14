@@ -2,17 +2,24 @@
 -- both send REQ_KEYLOCK. Without the desktop this can go unanswered. Keep the
 -- normal InkView event loop (and its CPU standby), lock only KOReader input,
 -- and never inhibit the Menu key: it is the Verta's wake button.
+-- What the lock shows (the same picture choice the reader had before, now that the firmware
+-- cannot draw it): KOReader's own sleep screen when one is set (the Wallpapers app writes it),
+-- else the firmware's lock picture drawn over the page, else KOReader's Sleeping message.
 local UI = require('ui/uimanager')
-local Frame = require('ui/widget/container/framecontainer')
-local Center = require('ui/widget/container/centercontainer')
-local Group = require('ui/widget/verticalgroup')
-local Text = require('ui/widget/textwidget')
-local Font = require('ui/font')
+local Widget = require('ui/widget/container/widgetcontainer')
+local ImageWidget = require('ui/widget/imagewidget')
+local Geom = require('ui/geometry')
 local BB = require('ffi/blitbuffer')
+local lfs = require('libs/libkoreader-lfs')
 local logger = require('logger')
 local time = require('ui/time')
 local _ = require('gettext')
-local Lock = {}
+local Lock = {
+    -- Where PocketBook keeps the lock picture: the user-area copy (what the Pokemon pack and
+    -- similar packs replace) first, then the firmware's own folders.
+    firmware_dirs = { '/mnt/ext1/system/resources/Line', '/ebrmain/system/resources/Line',
+                      '/ebrmain/resources/Line', '/ebrmain/themes/Line' },
+}
 
 local function now() return time.boottime_or_realtime() end
 
@@ -36,25 +43,95 @@ local function choice()
     return tonumber(value)
 end
 
+--- The firmware picture for this orientation, or nil.
+function Lock:firmwarePicture(landscape)
+    local name = landscape and 'taskmgr_lock_background_landscape.bmp' or 'taskmgr_lock_background.bmp'
+    for _, dir in ipairs(self.firmware_dirs) do
+        local path = dir .. '/' .. name
+        if lfs.attributes(path, 'mode') == 'file' then return path end
+    end
+end
+
+-- The firmware draws the picture over the page, with #808040 left transparent. Decode it once
+-- (cached by path, size and time) into an image whose alpha is 0 there, so ImageWidget can
+-- blend it over whatever the screen holds.
+local keyed_cache = {}
+local function keyedPicture(path, w, h)
+    local attr = lfs.attributes(path) or {}
+    local stamp = path .. ':' .. tostring(attr.size) .. ':' .. tostring(attr.modification) .. ':' .. w .. 'x' .. h
+    if keyed_cache.stamp == stamp then return keyed_cache.image end
+    local RenderImage = require('ui/renderimage')
+    local src = RenderImage:renderImageFile(path, false)
+    if not src then return nil end
+    if src:getWidth() ~= w or src:getHeight() ~= h then
+        src = RenderImage:scaleBlitBuffer(src, w, h, true)
+    end
+    local out = BB.new(w, h, BB.TYPE_BBRGB32)
+    local clear = BB.ColorRGB32(0, 0, 0, 0)
+    for y = 0, h - 1 do
+        for x = 0, w - 1 do
+            local c = src:getPixel(x, y):getColorRGB32()
+            if math.abs(c.r - 0x80) <= 3 and math.abs(c.g - 0x80) <= 3 and math.abs(c.b - 0x40) <= 3 then
+                out:setPixel(x, y, clear)
+            else
+                out:setPixel(x, y, BB.ColorRGB32(c.r, c.g, c.b, 0xFF))
+            end
+        end
+    end
+    src:free()
+    if keyed_cache.image then keyed_cache.image:free() end
+    keyed_cache.stamp, keyed_cache.image = stamp, out
+    return out
+end
+
 local function step(fn, ...)
     local ok, result = pcall(fn, ...)
     if not ok then logger.warn('ButtonShortcuts LOCAL LOCK:', result); return end
     return result
 end
 
+--- Draws the sleep screen. Returns its kind ('screensaver', 'firmware' or 'koreader') and a
+-- description for the log.
+function Lock:showScreen()
+    local Screensaver = require('ui/screensaver')
+    local kind = G_reader_settings:readSetting('screensaver_type')
+    if kind and kind ~= 'disable' then
+        Screensaver:setup()
+        Screensaver:show()
+        local dir = G_reader_settings:readSetting('screensaver_dir') or ''
+        local app = kind == 'random_image' and dir:sub(-#'/wallpapers/.sleep') == '/wallpapers/.sleep'
+        return 'screensaver', (app and 'wallpapers ' or ('KOReader sleep screen ' .. kind .. ' '))
+            .. tostring(Screensaver.image_file or '')
+    end
+    local screen = self.device.screen
+    local w, h = screen:getWidth(), screen:getHeight()
+    local path = self:firmwarePicture(w > h)
+    if path then
+        local t0 = time.monotonic()
+        local ok, image = pcall(keyedPicture, path, w, h)
+        if ok and image then
+            local overlay = Widget:new{
+                dimen = Geom:new{ x = 0, y = 0, w = w, h = h },
+                ImageWidget:new{ image = image, image_disposable = false, alpha = true, width = w, height = h },
+            }
+            overlay.modal = true
+            self.overlay = overlay
+            UI:show(overlay, 'full')
+            return 'firmware', string.format('firmware %s (%d ms)', path, time.to_ms(time.monotonic() - t0))
+        end
+        logger.warn('ButtonShortcuts LOCAL LOCK: could not draw', path, ok and '' or image)
+    end
+    Screensaver:setup()
+    Screensaver:show()
+    return 'koreader', G_reader_settings:isTrue('screensaver_show_message') and 'KOReader message'
+        or 'KOReader message (off: page left as is)'
+end
+
 function Lock:enter(label)
-    if self.widget then return end
+    if self.locked then return end
     local device = self.device
     local gap = now() - self.last
-    local widget = Frame:new{
-        modal = true, covers_fullscreen = true, background = BB.COLOR_WHITE,
-        padding = 0, bordersize = 0,
-        Center:new{ dimen = device.screen:getSize(), Group:new{
-            Text:new{ text = _('Locked'), face = Font:getFace('tfont', 27), bold = true },
-            Text:new{ text = _('Press power to wake'), face = Font:getFace('cfont', 18) },
-        } },
-    }
-    self.widget, self.started, self.mono = widget, now(), time.monotonic()
+    self.locked, self.started, self.mono = true, now(), time.monotonic()
     self.core.reset()
     step(device.input.resetState, device.input)
     local pd = device:getPowerDevice()
@@ -62,22 +139,32 @@ function Lock:enter(label)
     if self.light and self.light > 0 then step(pd.setIntensityHW, pd, 0) end
     -- Flush reading position and use the same sync and Wi-Fi policies as sleep.
     -- false keeps key delivery enabled, unlike PocketBookPowerD:beforeSuspend().
+    local ok, kind, what = pcall(self.showScreen, self)
+    if not ok then logger.warn('ButtonShortcuts LOCAL LOCK: sleep screen failed:', kind) end
+    self.visual_kind = ok and kind or nil
     step(device._beforeSuspend, device, false)
-    UI:show(widget, 'full')
     -- One line a hardware check can read: what asked, how long the reader had been quiet,
     -- the light as it was, and the wall-minus-monotonic offset (near zero while awake,
     -- hours after a standby, so it shows whether the device was asleep just before).
-    logger.info(string.format('ButtonShortcuts LOCAL LOCK: %s; %d s since input; light was %s (turned off); clock offset %+.1f s',
-        label, math.max(0, math.floor(time.to_s(gap))), tostring(self.light), now() - time.monotonic()))
+    logger.info(string.format('ButtonShortcuts LOCAL LOCK: %s; %d s since input; light was %s (turned off); clock offset %+.1f s; screen: %s',
+        label, math.max(0, math.floor(time.to_s(gap))), tostring(self.light), now() - time.monotonic(),
+        ok and tostring(what) or 'none (failed)'))
 end
 
 function Lock:wake(key_name)
-    local device, widget = self.device, self.widget
-    self.widget, self.down, self.last = nil, nil, now()
+    local device = self.device
+    self.locked, self.down, self.last = false, nil, now()
     local pd = device:getPowerDevice()
     if self.light and self.light > 0 then step(pd.setIntensityHW, pd, self.light) end
     step(device.input.resetState, device.input)
-    step(UI.close, UI, widget)
+    if self.overlay then
+        step(UI.close, UI, self.overlay)
+        self.overlay = nil
+    elseif self.visual_kind then
+        local Screensaver = require('ui/screensaver')
+        step(Screensaver.close, Screensaver)
+    end
+    self.visual_kind = nil
     step(device._afterResume, device, false)
     UI:setDirty('all', 'full')
     local elapsed = self.last - self.started
@@ -89,7 +176,7 @@ end
 function Lock:consume(handler, event)
     local key = handler == 'onKeyPress' or handler == 'onKeyRelease' or handler == 'onKeyRepeat'
     local input = key or handler == 'onGesture' or handler == 'onGenericInput'
-    if not self.widget then
+    if not self.locked then
         if input then
             -- An input this close to the timer resetting it is the useful case: it proves the
             -- idle clock was running and nothing else was holding the screen awake.
@@ -115,7 +202,7 @@ function Lock:consume(handler, event)
 end
 
 function Lock:remaining()
-    if self.widget or self.background or self.idle_s == 0 then return end
+    if self.locked or self.background or self.idle_s == 0 then return end
     return self.last + time.s(self.idle_s) - now()
 end
 
