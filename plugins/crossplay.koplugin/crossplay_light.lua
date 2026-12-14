@@ -263,20 +263,68 @@ function Light.install(Device)
     return true
 end
 
---- The two front-light messages the reader sees, and the reason they were left on the page.
+--- Toasts that stayed on a PocketBook until the next touch, and the guard against it.
+---
+--- Asir, Dec 14: "the front light indicator when I press bottom left still stays until I press the screen or
+--- change the page", and the same for warmth and brightness (one widget: KOReader's Notification, a toast).
+--- A toast closes from a UIManager timer, two seconds after it is shown. On a PocketBook that timer does not
+--- run in a quiet reader. KOReader turns InkView's auto-standby on (Device:setAutoStandby, sleep mode 1), and
+--- InkView suspends the CPU after about two seconds without a touch, knowing nothing of KOReader's timers.
+--- UIManager's clock (CLOCK_MONOTONIC) does not tick while suspended, so the timer waits for the next touch
+--- (ffi/input_pocketbook.lua documents the suspend; the Verta's log of Dec 14 shows it: awake 11 s of a 15.6
+--- minute lock). KOReader's auto-standby plugin holds standby back for only 1 s after an input (its "min"
+--- delay; at 60 % battery or less not at all), less than the toast's 2 s: the reader fell asleep with the toast
+--- on the page, and the next touch woke it and closed the toast. The earlier fix repainted the closing strip
+--- in the "flashui" mode, but a close that never happens repaints nothing; and on a PocketBook "flashui" is
+--- the same InkView PartialUpdate as "ui" (ffi/framebuffer_pocketbook.lua: only "full" calls FullUpdate).
+---
+--- Light.installToasts holds standby back while a toast with a timeout is on the screen
+--- (UIManager:preventStandby when it is shown, UIManager:allowStandby once when it closes), so the timer runs
+--- and the toast clears by itself; the closing strip is still repainted in the flashing mode. Class-wide, so the
+--- front-light toggle, warmth, brightness and every other toast. PocketBook only, once per start.
+function Light.installToasts(Device)
+    Device = Device or require("device")
+    local Notification = require("ui/widget/notification")
+    if Notification._crossplay_toasts then return false end
+    if not Caps.has("pocketbook", Device) then return false end
+    local UIManager = require("ui/uimanager")
+    Notification._crossplay_toasts = true
+
+    local show, close = Notification.onShow, Notification.onCloseWidget
+    Notification.onShow = function(self)
+        local r = show(self)
+        if self.timeout and not self._crossplay_standby_held then
+            self._crossplay_standby_held = true
+            UIManager:preventStandby()
+        end
+        return r
+    end
+    Notification.onCloseWidget = function(self)
+        close(self)
+        if self._crossplay_standby_held then
+            self._crossplay_standby_held = nil
+            pcall(UIManager.allowStandby, UIManager)
+        end
+        local dimen = self.frame and self.frame.dimen
+        if dimen then
+            UIManager:setDirty(nil, function() return "flashui", dimen end)
+        end
+    end
+    logger.info("CrossPlay LIGHT toasts: standby is held while a toast is up, its strip is flashed on close")
+    return true
+end
+
+--- The two front-light messages the reader sees.
 ---
 --- Toggling said only "Frontlight enabled." / "Frontlight disabled.", so the level it came back to was
---- invisible (Asir, Dec 13: "it should tell me what level the brightness is"), and every one of those
---- toasts stayed on screen after its two seconds. The toast's own close repaints its strip in the
---- ordinary "ui" mode, which this firmware does not erase; the same rect in the flashing mode is clear,
---- and only that strip flashes, so a brightness swipe does not flash the whole page.
+--- invisible (Asir, Dec 13: "it should tell me what level the brightness is"). The toggle now says the level
+--- ("Frontlight 47") or "Frontlight off". How the toast clears is Light.installToasts, above.
 ---
 --- Installed on a reader UI (PocketBook with a front light only), once per UI.
 function Light.installNotices(ui)
     if not ui or ui._crossplay_light_notices then return false end
     local Device = require("device")
     if not (Caps.has("light_probe", Device) and Device:hasFrontlight()) then return false end
-    local UIManager = require("ui/uimanager")
     local Notification = require("ui/widget/notification")
     ui._crossplay_light_notices = true
 
@@ -303,17 +351,10 @@ function Light.installNotices(ui)
             return true
         end
         dl.onToggleFrontlight = toggle
-        logger.info("CrossPlay LIGHT toggle notice: shows the level, flashes its strip on close")
+        logger.info("CrossPlay LIGHT toggle notice: shows the level")
     end
-
-    local close = Notification.onCloseWidget
-    Notification.onCloseWidget = function(self)
-        close(self)
-        local dimen = self.frame and self.frame.dimen
-        if dimen then
-            UIManager:setDirty(nil, function() return "flashui", dimen end)
-        end
-    end
+    -- Normally done at start (main.lua); a no-op when it already is.
+    Light.installToasts(Device)
     return true
 end
 

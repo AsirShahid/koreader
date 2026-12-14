@@ -175,6 +175,8 @@ function CrossPlay:init()
     end
     -- PocketBook: log what the firmware reports for each front-light change (see crossplay_light.lua).
     pcall(Light.install, require("device"))
+    -- Toasts (front light, warmth, brightness) clear by themselves: standby is held while one is up (crossplay_light.lua).
+    pcall(Light.installToasts, require("device"))
     -- One line per start, as the X4's BOOT line: which build this log came from, and the memory it had.
     if not CrossPlay.start_logged then
         CrossPlay.start_logged = true

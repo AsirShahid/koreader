@@ -32,6 +32,7 @@ def jobs():
     out.append(("e2e core", [str(T / "core/run_e2e.sh"), str(W / "e2e-core")], {}))
     out.append(("e2e core update", [str(T / "core/run_update_e2e.sh"), str(W / "e2e-core-update")], {}))
     out.append(("e2e bg exit", [str(T / "bg/run_exit_e2e.sh"), str(W / "e2e-bg-exit")], {}))
+    out.append(("e2e light toast", [str(T / "light/run_toast_e2e.sh"), str(W / "e2e-light-toast")], {}))
     for s in ["battery_test", "devhome_test", "devhome_state_test", "home_key_test", "library_corners_test",
               "light_notice_test", "lloyd_epub_test", "page_rotation_test", "power_sleep_test", "sleep_action_test",
               "sleep_trace_test", "start_menu_keys_test", "touch_test", "updater_flow_test", "updater_thirdparty_test",
