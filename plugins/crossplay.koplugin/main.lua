@@ -51,6 +51,7 @@ local KindaFix = require("crossplay_kinda")
 local NativeWifi = require("crossplay_nativewifi")
 local Corner = require("crossplay_corner")
 local ShelfTweaks = require("crossplay_shelf_tweaks")
+local Touch = require("crossplay_touch")
 
 -- Home-screen defaults (crossplay_home.lua) at load time, before any plugin's init runs: Kinda reads its
 -- update-check setting in its own init.
@@ -114,6 +115,9 @@ function CrossPlay:init()
     NativeWifi.install(require("device"), NetworkMgr)
     -- Bookshelf's start menu opened in 2-3 laggy steps on the Verta: one refresh instead (crossplay_shelf_tweaks.lua).
     pcall(ShelfTweaks.install, require("device"))
+    -- A steady tap on the Verta passed KOReader's 500 ms hold line and opened the shelf editor or a book's
+    -- details (crossplay_touch.lua). 900 ms, once, before any viewer reads it.
+    pcall(Touch.install, require("device"))
     -- The library's top corners: front light and the rotation menu (crossplay_corner.lua). Only outside a
     -- book: in a book the bottom-right corner is the reader's own target.
     if self.settings.corner_shortcuts ~= false and self.ui.name ~= "ReaderUI" then
