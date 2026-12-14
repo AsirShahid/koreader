@@ -78,6 +78,83 @@ local function clearShares(bb)
     return clear / n, keyed / n
 end
 
+-- A see-through picture is drawn as large as its art allows. It grows from "fits inside the screen" toward
+-- "covers the screen" until its main art just fits, and rests on the bottom edge; nothing of that art is cut.
+-- The main art is the run of rows (or columns) holding the most ink, clear stretches shorter than ART_GAP
+-- joined, plus any other run at least ART_SIDE of it; a small separate piece (Snorlax's corner of leaves) is
+-- trimmed instead. The four Pokemon pictures are portrait art under a clear top, so in landscape Bulbasaur
+-- spans the whole width, the starters and Abra nearly (1392 and 1384 of 1448), and Snorlax, a tall scene, as
+-- wide as its ears to its flowers allow (1127, was 794): before, the whole canvas was fitted inside the
+-- screen, which made every one of them 74 percent in landscape (Asir, Dec 14: "Wallpapers should fit the
+-- screen properly ... fine portrait and bad landscape, like the Snorlax one I'm using rn").
+Lock.ART_LINE = 0.02 -- a line with less art than this share of its length is clear
+Lock.ART_GAP = 0.03  -- clear stretches shorter than this share of the picture do not split the art
+Lock.ART_SIDE = 0.2  -- another run of art with at least this share of the largest one's ink is kept too
+
+--- Placement of a see-through sw x sh picture on a w x h screen: (s, axis, first, n) = the scale, the axis it is
+-- trimmed on ('rows' or 'cols', nil when nothing is trimmed), the first source line shown on it (0-based) and
+-- how many. counts[i] = art pixels in source line i (1-based) along that axis (rows when w / sw > h / sh).
+function Lock.artPlacement(sw, sh, w, h, counts)
+    local fit, cover = math.min(w / sw, h / sh), math.max(w / sw, h / sh)
+    if cover - fit < 1e-9 or not counts then return fit, nil, 0, nil end
+    local rows = w / sw > h / sh
+    local L, across, E = rows and sh or sw, rows and sw or sh, rows and h or w
+    local runs, a, last = {}, nil, nil
+    local minc, gap = across * Lock.ART_LINE, L * Lock.ART_GAP
+    for i = 1, L do
+        if (counts[i] or 0) >= minc then
+            if a and i - last > gap then runs[#runs + 1] = { a, last }; a = nil end
+            a = a or i
+            last = i
+        end
+    end
+    if a then runs[#runs + 1] = { a, last } end
+    if #runs == 0 then return fit, nil, 0, nil end
+    local sums, most = {}, 0
+    for k, r in ipairs(runs) do
+        local t = 0
+        for i = r[1], r[2] do t = t + counts[i] end
+        sums[k], most = t, math.max(most, t)
+    end
+    local first, final -- 0-based source lines of the art
+    for k, r in ipairs(runs) do
+        if sums[k] >= most * Lock.ART_SIDE then
+            first = math.min(first or r[1] - 1, r[1] - 1)
+            final = math.max(final or r[2] - 1, r[2] - 1)
+        end
+    end
+    local s = math.max(fit, math.min(cover, E / (final - first + 1)))
+    local n = math.min(L, math.floor(E / s + 0.5))
+    if n >= L then return s, nil, 0, nil end
+    -- The window holding the art: as low as it goes (rows: scenes rest on the ground), else centred.
+    local st = rows and (L - n) or math.floor((L - n) / 2)
+    st = math.max(final + 1 - n, math.min(first, st))
+    st = math.max(0, math.min(L - n, st))
+    return s, rows and 'rows' or 'cols', st, n
+end
+
+--- Art pixels per source row (or column) of an RGB32 picture: alpha at least half, every 2nd pixel across.
+local function artCounts(bb, rows)
+    local ffi = require('ffi')
+    local sw, sh = bb:getWidth(), bb:getHeight()
+    local p, stride = ffi.cast('uint8_t*', bb.data), bb.stride
+    local out = {}
+    if rows then
+        for y = 0, sh - 1 do
+            local row, n = p + y * stride, 0
+            for x = 0, sw - 1, 2 do if row[x * 4 + 3] >= 128 then n = n + 2 end end
+            out[y + 1] = n
+        end
+    else
+        for x = 1, sw do out[x] = 0 end
+        for y = 0, sh - 1, 2 do
+            local row = p + y * stride
+            for x = 0, sw - 1 do if row[x * 4 + 3] >= 128 then out[x + 1] = out[x + 1] + 2 end end
+        end
+    end
+    return out
+end
+
 local picture_cache = {}  -- one canvas: { stamp, image, how }
 local opaque_seen = {}    -- stamps of pictures already found opaque (no second decode)
 
@@ -119,9 +196,24 @@ function Lock.overlayPicture(path, w, h, keyed)
         src = out
     end
     local sw, sh = src:getWidth(), src:getHeight()
-    local s = math.min(w / sw, h / sh)
-    local fw, fh = math.max(1, math.floor(sw * s + 0.5)), math.max(1, math.floor(sh * s + 0.5))
-    if fw ~= sw or fh ~= sh then src = RenderImage:scaleBlitBuffer(src, fw, fh, true) end
+    local rows = w / sw > h / sh
+    local counts = math.abs(w / sw - h / sh) > 1e-9 and artCounts(src, rows) or nil
+    local s, axis, first, n = Lock.artPlacement(sw, sh, w, h, counts)
+    local fw, fh
+    if axis then
+        -- Only the window that is shown is scaled: the lines outside it are clear or a trimmed side piece.
+        local win = BB.new(rows and sw or n, rows and n or sh, BB.TYPE_BBRGB32)
+        if rows then win:blitFrom(src, 0, 0, 0, first, sw, n) else win:blitFrom(src, 0, 0, first, 0, n, sh) end
+        src:free()
+        src = win
+        fw = rows and math.min(w, math.max(1, math.floor(sw * s + 0.5))) or w
+        fh = rows and h or math.min(h, math.max(1, math.floor(sh * s + 0.5)))
+    else
+        fw, fh = math.max(1, math.floor(sw * s + 0.5)), math.max(1, math.floor(sh * s + 0.5))
+    end
+    if fw ~= src:getWidth() or fh ~= src:getHeight() then src = RenderImage:scaleBlitBuffer(src, fw, fh, true) end
+    how = string.format('%s, %dx%d', how, fw, fh)
+    Lock.last_place = { s = s, axis = axis, first = first, n = n, w = fw, h = fh }
     local canvas = src
     if fw ~= w or fh ~= h then
         canvas = BB.new(w, h, BB.TYPE_BBRGB32)

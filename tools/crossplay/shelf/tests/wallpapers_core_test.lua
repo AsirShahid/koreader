@@ -308,6 +308,49 @@ do
     for i = 0, 1072 * 1448 - 1, 11 do local v = smooth.buf[i] if v > 40 and v < 215 then midgray = midgray + 1 end end
     T.ok(midgray > 0, "smooth: edges are filtered to gray")
 
+    -- fill (the default from CrossPlay 0.4.2): the whole screen, no margin, even line widths
+    local fs, fdw, fdh, fox, foy = Convert.fillLayout(480, 800, 1072, 1448)
+    T.ok(math.abs(fs - 1072 / 480) < 1e-9 and fdw == 1072 and fdh == 1787 and fox == 0 and foy == -169,
+        string.format("fill covers the Verta: %.4f, %dx%d at %d,%d", fs, fdw, fdh, fox, foy))
+    for stem, keep in pairs(Convert.KEEP) do
+        local ks, kdw, kdh, kox, koy = Convert.fillLayout(480, 800, 1072, 1448, keep)
+        local y0, y1 = keep[1] * ks + koy, (keep[2] + 1) * ks + koy
+        T.ok(y0 >= -0.5 and y1 <= 1448.5 and kdw <= 1072 and kdh >= 1448 and kox == math.floor((1072 - kdw) / 2),
+            string.format("fill keeps %s rows %d to %d on screen (y %.1f to %.1f, %dx%d)", stem, keep[1], keep[2], y0, y1, kdw, kdh))
+    end
+    local ds, ddw = Convert.fillLayout(480, 800, 1072, 1448, Convert.KEEP.dragonflies)
+    T.ok(ddw == 888 and ds < 1.86, "dragonflies stays whole: 888 wide (" .. ddw .. ")")
+    local _ss, sdw = Convert.fillLayout(480, 800, 1072, 1448, Convert.KEEP.sunburst)
+    T.eq(sdw, 1072, "sunburst still fills: its rows fit, the window moves down to them")
+    local _xs, xdw, xdh, xox, xoy = Convert.fillLayout(480, 800, 480, 800)
+    T.ok(xdw == 480 and xdh == 800 and xox == 0 and xoy == 0, "fill on the X4's own screen is 1:1")
+    t0 = os.clock()
+    local fill = Convert.compose(src, 1072, 1448, "fill")
+    print(string.format("TIME fill compose %.3fs", os.clock() - t0))
+    T.ok(fill.w == 1072 and fill.h == 1448, "fill canvas is the screen size")
+    local function hasInk(xs, ys)
+        for _i, x in ipairs(xs) do for _j, y in ipairs(ys) do if fill.buf[y * 1072 + x] < 128 then return true end end end
+        return false
+    end
+    local all_y, all_x = {}, {}
+    for y = 0, 1447, 7 do all_y[#all_y + 1] = y end
+    for x = 0, 1071, 7 do all_x[#all_x + 1] = x end
+    T.ok(hasInk({ 0 }, all_y) and hasInk({ 1071 }, all_y) and hasInk(all_x, { 0 }) and hasInk(all_x, { 1447 }),
+        "fill: the picture reaches all four edges (no white margin)")
+    local fgray = 0
+    for i = 0, 1072 * 1448 - 1, 5 do local v = fill.buf[i] if v ~= 0 and v ~= 255 then fgray = fgray + 1 end end
+    T.ok(fgray / (1072 * 1448 / 5) < 0.06, string.format("fill: crisp, gray only along edges (%.1f%%)", 100 * fgray / (1072 * 1448 / 5)))
+    -- the checker's 40-pixel cells become even 89 to 90 pixel runs (nearest-neighbour at 2.23x would mix 2 and 3)
+    local runs, run, last = {}, 0, nil
+    for x = 0, 1071 do
+        local b = fill.buf[724 * 1072 + x] < 128
+        if last ~= nil and b ~= last then runs[#runs + 1] = run; run = 0 end
+        run, last = run + 1, b
+    end
+    local even = true
+    for i = 2, #runs do if runs[i] < 88 or runs[i] > 91 then even = false end end
+    T.ok(#runs >= 10 and even, "fill: cells keep an even width (" .. table.concat(runs, " ", 2, math.min(#runs, 6)) .. ")")
+
     -- thumbnails
     local th = Convert.thumb(src, 300, 500)
     T.ok(th.w == 300 and th.h == 500, "thumb of 480x800 into 300x500 is exactly 300x500")
@@ -403,7 +446,9 @@ do
     T.eq(settings.data.screensaver_show_message, false, "message switched off")
     T.ok(choice.tookOver and choice.previousName == "Book cover", "reports what it replaced")
     T.eq(prev.values.screensaver_type, "cover", "remembers the previous type")
-    T.eq(prev.unset, { "screensaver_dir", "screensaver_cycle_images_alphabetically" }, "remembers which settings were unset")
+    T.eq(prev.unset, { "screensaver_dir", "screensaver_cycle_images_alphabetically", "screensaver_images_crop_to_fit" },
+        "remembers which settings were unset")
+    T.eq(settings.data.screensaver_images_crop_to_fit, true, "a picture of another shape is cropped to fill the screen")
     T.eq(Core.reachOf(Sleep.readSettings(env), paths.sleep), "always", "reach is now always")
 
     -- copies are self-contained: deleting from the library leaves the sleep copy
@@ -444,7 +489,30 @@ do
     T.eq(settings.data.screensaver_show_message, true, "message is back")
     T.eq(settings.data.screensaver_dir, nil, "folder setting is unset again")
     T.eq(settings.data.screensaver_cycle_images_alphabetically, nil, "turns setting is unset again")
+    T.eq(settings.data.screensaver_images_crop_to_fit, nil, "crop setting is unset again")
     T.ok(not Sleep.restoreSettings(env, nil), "nothing to restore without a record")
+
+    -- A record from before crop-to-fit was managed (0.4.1): applying again learns it before changing it.
+    settings.data = { screensaver_type = "random_image", screensaver_dir = paths.sleep, screensaver_images_crop_to_fit = false }
+    local old = { values = { screensaver_type = "cover" }, unset = { "screensaver_dir" } }
+    choice, prev = Sleep.applySettings(env, paths, 1, old)
+    T.eq(prev.values.screensaver_images_crop_to_fit, false, "an older record learns the crop setting as it was")
+    T.eq(prev.values.screensaver_type, "cover", "... keeping what it had")
+    T.eq(settings.data.screensaver_images_crop_to_fit, true, "... then crop-to-fit is on")
+    Sleep.restoreSettings(env, prev)
+    T.eq(settings.data.screensaver_images_crop_to_fit, false, "... and stopping puts it back as it was")
+
+    -- Pictures made again reach the sleep screen: the chosen copies are refreshed from the library.
+    local lf = io.open(paths.library .. "/zebra.png", "wb") lf:write(("new zebra"):rep(300)) lf:close()
+    T.ok(Sleep.commit(env, paths, { "zebra.png" }), "commit for the refresh")
+    lf = io.open(paths.library .. "/zebra.png", "wb") lf:write(("remade zebra"):rep(300)) lf:close()
+    T.eq(Sleep.refreshChosen(env, paths), 1, "one chosen copy refreshed")
+    local rf = io.open(paths.sleep .. "/zebra.png", "rb") local got = rf:read("*a") rf:close()
+    T.eq(got, ("remade zebra"):rep(300), "the copy is the remade picture")
+    os.remove(paths.library .. "/zebra.png")
+    T.eq(Sleep.refreshChosen(env, paths), 0, "a chosen picture gone from the library is left as it is")
+    T.ok(lfs.attributes(paths.sleep .. "/zebra.png", "mode") == "file", "... still on the sleep screen")
+    Sleep.clearSleepFolder(env, paths)
 
     -- the other direction: the user already had their own random folder
     settings.data = { screensaver_type = "random_image", screensaver_dir = "/mine" }

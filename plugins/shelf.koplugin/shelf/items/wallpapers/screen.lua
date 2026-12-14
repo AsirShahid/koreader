@@ -113,7 +113,9 @@ Choosing a picture sets the sleep screen to "random image from a folder" and tur
 
 The chosen pictures are copies in the folder .sleep inside wallpapers, so deleting a picture from the library leaves it on the sleep screen until you pick another.
 
-Picture size: Sharp doubles each pixel of the built-in art exactly (the top and bottom lose a thin strip). Smooth shows the whole picture a little smaller, filtered.]])
+Picture size: Fill the screen (the default) covers the whole screen with no margin; the top and bottom of the built-in art lose a strip, except that a picture whose subject would be cut (Dragonflies, Adam and Eve) keeps it and may leave a thin margin. Sharp doubles each pixel of the built-in art exactly (the top and bottom lose a thin strip, the sides get a white margin). Smooth shows the whole picture a little smaller, filtered.
+
+Your own pictures are cropped to fill the screen too, and see-through pictures (like the Pokémon ones) are drawn over the page as large as they go without cutting off the picture itself, in either orientation.]])
 
 local function storageRoot()
     return Device.home_dir or G_reader_settings:readSetting("home_dir") or DataStorage:getDataDir()
@@ -148,7 +150,16 @@ end
 
 function Wallpapers:setup()
     local saved = Store.load(self.item_id) or {}
-    self.size_mode = saved.size_mode == "smooth" and "smooth" or "sharp"
+    -- "fill" is the default from CrossPlay 0.4.2 (Asir, Dec 14: "Wallpapers should fit the screen properly").
+    -- A store from before (no fit_rev) was on the old default, "sharp", unless "smooth" was picked: it moves
+    -- to "fill", and the built-ins it made at the old size are made again once (see remakeIfStale).
+    if saved.fit_rev then
+        self.size_mode = (saved.size_mode == "sharp" or saved.size_mode == "smooth") and saved.size_mode or "fill"
+        self.made_mode = saved.made_mode or self.size_mode
+    else
+        self.size_mode = saved.size_mode == "smooth" and "smooth" or "fill"
+        self.made_mode = saved.size_mode == "smooth" and "smooth" or "sharp"
+    end
     self.prev = saved.prev
     self.root = Wallpapers.TEST_ROOT or storageRoot()
     self.paths = Sleep.paths(self.root)
@@ -168,10 +179,28 @@ function Wallpapers:setup()
     self:scan()
     self.view = #self.names == 0 and "offer" or "grid"
     self:refreshStatus()
+    -- The sleep screen was already ours: bring its settings up to date (crop to fill, Core.choiceFor).
+    local ours = self.settings.screensaver_type == "random_image" and self.settings.screensaver_dir == self.paths.sleep
+    if ours and self.prev and not self.settings.screensaver_images_crop_to_fit then
+        self.choice, self.prev = Sleep.applySettings(self.env, self.paths, #self.chosen, self.prev)
+        self:scan()
+        self:save()
+    end
+    self:later(0.3, function() self:remakeIfStale() end)
+end
+
+--- Built-ins made at another size than the one set (an update changed the default, or "Later" was picked):
+-- made again once, with the usual progress, and the chosen copies refreshed when done.
+function Wallpapers:remakeIfStale()
+    if self._closed or self.fetch or self.made_mode == self.size_mode then return end
+    if self.missing >= Core.BUILTIN_COUNT or not self.pack_on_card then return end
+    logger.info(string.format("wallpapers: built-ins were made %s, set to %s: making them again",
+        tostring(self.made_mode), tostring(self.size_mode)))
+    self:startFetch{ force = true }
 end
 
 function Wallpapers:save()
-    Store.save(self.item_id, { size_mode = self.size_mode, prev = self.prev })
+    Store.save(self.item_id, { size_mode = self.size_mode, made_mode = self.made_mode, fit_rev = 1, prev = self.prev })
 end
 
 function Wallpapers:computeWarning()
@@ -1061,6 +1090,15 @@ function Wallpapers:fetchStep()
     if f.index > f.count then
         local made, failed = f.made, f.failed or 0
         self.fetch = nil
+        if failed == 0 and (f.force or f.skipped == 0) then
+            self.made_mode = self.size_mode
+            self:safeSave()
+        end
+        -- The sleep screen reads copies: a picture made again must reach them too.
+        if made > 0 then
+            local okr, n = pcall(Sleep.refreshChosen, self.env, self.paths)
+            if okr and n > 0 then logger.info("wallpapers: refreshed " .. n .. " chosen picture(s) for the sleep screen") end
+        end
         self:scan()
         self:setView(#self.names == 0 and "offer" or "grid")
         if failed > 0 then
@@ -1103,7 +1141,7 @@ function Wallpapers:makeOne(f)
     local src, err = Convert.fromBmp(data)
     if not src then error(err) end
     local _aspect, W, H = screenAspect()
-    local canvas = Convert.compose(src, W, H, self.size_mode)
+    local canvas = Convert.compose(src, W, H, self.size_mode, stem)
     local part = dest .. ".part"
     local ok, perr = Convert.savePng(canvas, part)
     if not ok then os.remove(part) error(perr) end
@@ -1140,6 +1178,10 @@ end
 
 function Wallpapers:getMenuItems()
     local items = {}
+    table.insert(items, {
+        text = _("Picture size: Fill the screen") .. (self.size_mode == "fill" and "  \u{2713}" or ""),
+        callback = function() self:setSizeMode("fill") end,
+    })
     table.insert(items, {
         text = _("Picture size: Sharp (2x)") .. (self.size_mode == "sharp" and "  \u{2713}" or ""),
         callback = function() self:setSizeMode("sharp") end,

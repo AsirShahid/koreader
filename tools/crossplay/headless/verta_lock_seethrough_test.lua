@@ -1,7 +1,7 @@
 -- Direct boot: a Wallpapers picture with see-through areas is drawn over the page, like PocketBook
 -- drew the Pokemon pack: transparent PNG pixels, or the firmware's key colour #808040, show the page.
--- The picture stays upright in the orientation the reader is held in (fitted, never turned), and the
--- page comes back untouched on wake. An opaque picture still goes through KOReader's sleep screen.
+-- The picture stays upright in the orientation the reader is held in (never turned), as large as its art
+-- allows without cutting it (Lock.artPlacement), and the page comes back untouched on wake. An opaque picture still goes through KOReader's sleep screen.
 -- Kinda's time/date/quote overlay is off by default on the Verta (only while never set).
 -- Run: tools/crossplay/headless/run.sh tools/crossplay/headless/verta_lock_seethrough_test.lua SHOTS 90
 local Device = require('device')
@@ -102,6 +102,40 @@ UI:scheduleIn(1.5, function()
     local lock = Core.verta_lock
     check('direct-boot lock installed', lock ~= nil)
     if not lock then return finish() end
+    local VertaLock = require('verta_lock')
+
+    -- The placement rule on its own (Lock.artPlacement), with art counts per line.
+    local function counts(L, across, spans)
+        local c = {}
+        for i = 1, L do c[i] = 0 end
+        for _i, sp in ipairs(spans) do for i = sp[1] + 1, sp[2] + 1 do c[i] = math.floor(across * sp[3]) end end
+        return c
+    end
+    do
+        local s, axis, first, n = VertaLock.artPlacement(1072, 1448, 1448, 1072, counts(1448, 1072, { { 600, 1440, 0.5 } }))
+        check('rule: art under a clear top grows to its height, trimmed on rows', axis == 'rows'
+            and math.abs(s - 1072 / 841) < 1e-6 and first <= 600 and first + n >= 1441,
+            string.format('%.4f %s %s %s', s, tostring(axis), tostring(first), tostring(n)))
+        s, axis, first, n = VertaLock.artPlacement(1072, 1448, 1448, 1072, counts(1448, 1072, { { 642, 1418, 0.6 } }))
+        check('rule: art that fits at full width fills the width, resting low', math.abs(s - 1448 / 1072) < 1e-6
+            and first == 642 and first + n >= 1419, string.format('%.4f %s+%s', s, first, n))
+        s, axis, first, n = VertaLock.artPlacement(1072, 1448, 1448, 1072,
+            counts(1448, 1072, { { 0, 100, 0.4 }, { 400, 1447, 0.9 } }))
+        check('rule: a small separate piece is trimmed, the scene kept whole', math.abs(s - 1072 / 1048) < 1e-6
+            and first == 400 and first + n == 1448, string.format('%.4f %s+%s', s, first, n))
+        s, axis, first, n = VertaLock.artPlacement(1072, 1448, 1448, 1072,
+            counts(1448, 1072, { { 100, 400, 0.8 }, { 900, 1447, 0.6 } }))
+        check('rule: two big pieces are both kept', math.abs(s - 1072 / 1348) < 1e-6 and first <= 100 and first + n >= 1448,
+            string.format('%.4f %s+%s', s, first, n))
+        s, axis, first, n = VertaLock.artPlacement(1448, 1072, 1072, 1448, counts(1448, 1072, { { 400, 1000, 0.5 } }))
+        check('rule: a landscape picture on a portrait screen is trimmed on columns, centred', axis == 'cols'
+            and math.abs(s - 1448 / 1072) < 1e-6 and first <= 400 and first + n >= 1001
+            and math.abs(first - (1448 - n) / 2) <= 1, string.format('%.4f %s %s+%s', s, tostring(axis), first, n))
+        s, axis = VertaLock.artPlacement(1072, 1448, 1448, 1072, counts(1448, 1072, {}))
+        check('rule: no art at all: fitted as before', axis == nil and math.abs(s - 1072 / 1448) < 1e-6)
+        s, axis = VertaLock.artPlacement(1072, 1448, 1072, 1448, nil)
+        check('rule: a picture the size of the screen is drawn 1:1', axis == nil and s == 1)
+    end
     lock.firmware_dirs = { home .. '/nofw' }
 
     local Widget = require('ui/widget/widget')
@@ -162,7 +196,9 @@ UI:scheduleIn(1.5, function()
     check('wake removes it and the page is back', not lock.locked and gray(ink_pt[1], ink_pt[2]) == page_ink,
         gray(ink_pt[1], ink_pt[2]) .. ' vs ' .. page_ink)
 
-    -- 2. Landscape page: not turned to portrait; the picture fits upright, the page shows around it.
+    -- 2. Landscape page: not turned to portrait. The picture grows until its art just fits and rests on the
+    -- bottom: Bulbasaur (art under a clear top) spans the whole width (Asir, Dec 14: "Wallpapers should fit the
+    -- screen properly ... fine portrait and bad landscape").
     Screen:setRotationMode(1)
     UI:setDirty('all', 'full'); UI:forceRePaint()
     local W, H = Screen:getWidth(), Screen:getHeight()
@@ -170,17 +206,65 @@ UI:scheduleIn(1.5, function()
     sleepTap()
     check('landscape: see-through, rotation kept', lock.visual_kind == 'seethrough' and Screen:getRotationMode() == 1,
         tostring(lock.visual_kind) .. ' rotation ' .. Screen:getRotationMode())
-    check('landscape: the page shows beside the fitted picture', gray(40, math.floor(H / 2)) == side,
-        gray(40, math.floor(H / 2)) .. ' vs ' .. side .. ' canvas alpha ' .. tostring(lock.overlay and lock.overlay[1].image:getPixel(40, math.floor(H / 2)):getColorRGB32().alpha))
-    local dark = 0
-    for x = math.floor(W * 0.3), math.floor(W * 0.7), 8 do
-        for y = 0, H - 1, 8 do if gray(x, y) < 40 then dark = dark + 1 end end
+    local P = VertaLock.last_place or {}
+    check('landscape: Bulbasaur spans the whole width (1448x1072)', P.w == W and P.h == H and P.axis == 'rows',
+        string.format('%sx%s axis %s', tostring(P.w), tostring(P.h), tostring(P.axis)))
+    check('... the log gives the size', (logged('LOCAL LOCK: POWER') or ''):find(W .. 'x' .. H, 1, true) ~= nil, logged('LOCAL LOCK: POWER'))
+    -- Every ink pixel of the art lands on screen: the art's top row and bottom row are inside the window.
+    local art_top, art_bottom
+    do
+        local RI = require('ui/renderimage')
+        local b = RI:renderImageFile(poke, false)
+        for y = 0, b:getHeight() - 1 do
+            for x = 0, b:getWidth() - 1, 3 do
+                if b:getPixel(x, y):getColorRGB32().alpha >= 128 then
+                    art_top = art_top or y
+                    art_bottom = y
+                    break
+                end
+            end
+        end
+        b:free()
     end
-    check('landscape: the Pokemon is drawn in the middle', dark > 50, tostring(dark))
+    check('... all of the art is on screen', P.first and art_top >= P.first and art_bottom < P.first + P.n,
+        string.format('art rows %s-%s, shown %s-%s', tostring(art_top), tostring(art_bottom), tostring(P.first),
+            tostring(P.first and P.first + P.n)))
+    -- The source's ink point, mapped: drawn dark. A clear point inside the window, mapped: the page.
+    local function at(sx, sy) return math.floor((W - P.w) / 2 + sx * P.s), math.floor((sy - P.first) * P.s) end
+    local ix, iy = at(ink_pt[1], ink_pt[2])
+    if ink_pt[2] >= P.first then
+        check('landscape: the Pokemon is drawn where its art maps', gray(ix, iy) < 60, ix .. ',' .. iy .. ' ' .. gray(ix, iy))
+    end
+    local cx, cy = at(1040, P.first + 20)
+    check('landscape: the page shows through the clear part', gray(cx, cy) == side, cx .. ',' .. cy .. ' ' .. gray(cx, cy) .. ' vs ' .. side)
     Screen:shot(shots .. '/landscape.png')
     wake()
     check('landscape: wake keeps landscape', not lock.locked and Screen:getRotationMode() == 1)
+
+    -- Snorlax, a tall scene: as wide as its ears-to-flowers allow (1127 of 1448), its corner of leaves trimmed,
+    -- the page beside it.
+    assert(Sleep.copyFile(Ship.dir() .. '/Pokemon 4 Snorlax.png', paths.library .. '/snorlax.png'))
+    choose('snorlax.png')
+    Screen:setRotationMode(1)
+    UI:setDirty('all', 'full'); UI:forceRePaint()
+    sleepTap()
+    P = VertaLock.last_place or {}
+    check('landscape Snorlax: see-through', lock.visual_kind == 'seethrough', tostring(lock.visual_kind))
+    check('landscape Snorlax: 1127 wide (was 794), full height', P.w and math.abs(P.w - 1127) <= 3 and P.h == H,
+        string.format('%sx%s', tostring(P.w), tostring(P.h)))
+    check('... its ears (row 428) to the bottom are on screen, the leaves trimmed', P.first and P.first <= 428 and P.first > 150
+        and P.first + P.n == 1448, string.format('rows %s-%s', tostring(P.first), tostring(P.first and P.first + P.n)))
+    check('... the page shows beside it', gray(40, math.floor(H / 2)) == side and gray(W - 40, math.floor(H / 2)) == side)
+    Screen:shot(shots .. '/landscape-snorlax.png')
+    wake()
     Screen:setRotationMode(0)
+    UI:setDirty('all', 'full'); UI:forceRePaint()
+    sleepTap()
+    P = VertaLock.last_place or {}
+    check('portrait Snorlax: unchanged, the whole screen', P.w == 1072 and P.h == 1448 and P.axis == nil,
+        string.format('%sx%s %s', tostring(P.w), tostring(P.h), tostring(P.axis)))
+    wake()
+    choose('bulbasaur.png')
     UI:setDirty('all', 'full'); UI:forceRePaint()
 
     -- 3. A picture like the firmware packs: #808040 background, black block.

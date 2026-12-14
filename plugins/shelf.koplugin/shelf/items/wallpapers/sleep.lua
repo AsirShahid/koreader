@@ -145,6 +145,17 @@ function Sleep.commit(env, paths, want)
     return true
 end
 
+--- Copies every chosen picture again from the library (when it is still there), so pictures made again at
+-- another size reach the sleep screen. Returns how many were copied.
+function Sleep.refreshChosen(env, paths)
+    local n = 0
+    for _i, name in ipairs(Sleep.listChosen(env, paths)) do
+        local src = paths.library .. "/" .. name
+        if mode(env.lfs, src) == "file" and Sleep.copyFile(src, paths.sleep .. "/" .. name) then n = n + 1 end
+    end
+    return n
+end
+
 --- Points the screensaver at the sleep folder. `prev` is what the store remembers of the settings from
 -- before the first time (nil the first time). Returns the choice table (Core.choiceFor) and the `prev`
 -- to remember.
@@ -156,6 +167,17 @@ function Sleep.applySettings(env, paths, n, prev)
         prev = { values = {}, unset = {} }
         for _i, k in ipairs(Core.SETTING_KEYS) do
             if s[k] == nil then prev.unset[#prev.unset + 1] = k else prev.values[k] = s[k] end
+        end
+    else
+        -- A key added to SETTING_KEYS after the takeover: remember it now, before it is changed.
+        local known = {}
+        for k in pairs(prev.values or {}) do known[k] = true end
+        for _i, k in ipairs(prev.unset or {}) do known[k] = true end
+        prev.values, prev.unset = prev.values or {}, prev.unset or {}
+        for _i, k in ipairs(Core.SETTING_KEYS) do
+            if not known[k] then
+                if s[k] == nil then prev.unset[#prev.unset + 1] = k else prev.values[k] = s[k] end
+            end
         end
     end
     for k, v in pairs(choice.values) do env.settings:saveSetting(k, v) end

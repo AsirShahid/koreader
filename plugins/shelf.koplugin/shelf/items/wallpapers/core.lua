@@ -241,7 +241,7 @@ end
 
 -- The settings this app changes; the old values are remembered so "Stop using wallpapers" can put them back.
 Core.SETTING_KEYS = { "screensaver_type", "screensaver_dir", "screensaver_show_message",
-                      "screensaver_cycle_images_alphabetically" }
+                      "screensaver_cycle_images_alphabetically", "screensaver_images_crop_to_fit" }
 
 local TYPE_NAME = {
     cover = "Book cover",
@@ -278,6 +278,9 @@ function Core.choiceFor(s, sleep_dir, n)
         screensaver_type = "random_image",
         screensaver_dir = sleep_dir,
         screensaver_show_message = false,
+        -- A picture of another shape fills the screen (cropped) instead of sitting between bars (Asir, Dec 14:
+        -- "Wallpapers should fit the screen properly"). The built-ins are made screen-sized already.
+        screensaver_images_crop_to_fit = true,
     }
     if n >= 2 then values.screensaver_cycle_images_alphabetically = true end
     local choice = {

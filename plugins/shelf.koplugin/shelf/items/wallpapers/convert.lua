@@ -3,8 +3,16 @@ Wallpapers image conversion: decode a pack BMP, scale it for the screen, write P
 LuaJIT that ships with KOReader, plus ffi/png); no UI. An "image" here is
 { w = width, h = height, buf = uint8_t[w*h] } of 8-bit gray, row-major, no padding.
 
-Two ways to fit a 480x800 one-bit picture on a portrait screen, chosen by the user:
+Three ways to fit a 480x800 one-bit picture on a portrait screen, chosen by the user:
 
+  "fill"    (the default) the whole screen, no margin. Each source pixel is drawn as a k x k block (k = 3 on
+            the Verta) and the result is area-averaged down to the size that covers the screen (2.23x on the
+            Verta): lines keep even widths, edges stay crisp and halftones keep their dots, where plain
+            nearest-neighbour at 2.23x makes stripes uneven and bilinear turns halftones to grey. The top and
+            bottom are trimmed evenly (about 9.5 percent each on the Verta), except that a built-in whose
+            subject would be cut (Convert.KEEP: an inscription, heads and feet) keeps those rows and grows
+            only as far as they allow, so a thin side margin can remain (Asir, Dec 14: "Wallpapers should
+            fit the screen properly").
   "sharp"   integer nearest-neighbour scaling (480x800 -> 960x1600 on the Verta). Every source pixel
             becomes an exact k x k block, so the dithering and the hatching of the engravings stay
             crisp. When the scaled picture is a little taller than the screen, the top and bottom are
@@ -173,10 +181,53 @@ function Convert.smoothSize(sw, sh, W, H)
     return math.max(1, math.floor(sw * s + 0.5)), math.max(1, math.floor(sh * s + 0.5))
 end
 
---- Lays a picture out on a W x H white canvas. mode "sharp" or "smooth". Returns the canvas.
-function Convert.compose(src, W, H, mode)
+--- Source rows (0-based, of the 480x800 picture) "fill" must not trim, by built-in name. Measured on the pack:
+-- dragonflies uses rows 8 to 790 (the inscription and the upper dragonfly's head at the top, the legs and the
+-- ground line at the bottom), so it stays whole on its white paper; Adam and Eve need rows 100 to 795 (heads to
+-- feet); sunburst's rings end at row 752 (the rays above them are pattern); bauhaus's ring starts at row 65 and
+-- its square ends at row 755. Every other built-in is pattern, trimmed evenly.
+Convert.KEEP = {
+    bauhaus = { 65, 755 },
+    dragonflies = { 8, 790 },
+    ["durer-eden"] = { 100, 795 },
+    sunburst = { 600, 752 },
+}
+
+--- Where "fill" puts a sw x sh picture on a W x H canvas: scale s, scaled size dw x dh, and the paste
+-- offsets ox, oy (negative: that much is trimmed). keep = { first, last } source rows (inclusive) that must stay.
+function Convert.fillLayout(sw, sh, W, H, keep)
+    local s = math.max(W / sw, H / sh)
+    local vertical = W / sw >= H / sh -- the picture is relatively taller: rows are trimmed
+    local span = keep and (keep[2] + 1 - keep[1]) -- keep is inclusive
+    if vertical and span and span * s > H then s = H / span end
+    local dw, dh = math.max(1, math.floor(sw * s + 0.5)), math.max(1, math.floor(sh * s + 0.5))
+    local ox, oy = math.floor((W - dw) / 2), math.floor((H - dh) / 2)
+    if vertical then
+        local n = H / s -- source rows on the screen
+        local top = (sh - n) / 2
+        if keep then
+            if keep[1] < top then top = keep[1] end
+            if keep[2] + 1 > top + n then top = keep[2] + 1 - n end
+        end
+        top = math.max(0, math.min(sh - n, top))
+        oy = math.max(H - dh, math.min(0, -math.floor(top * s + 0.5)))
+    end
+    return s, dw, dh, ox, oy
+end
+
+--- Lays a picture out on a W x H white canvas. mode "fill", "sharp" or "smooth"; stem names a built-in (for
+-- Convert.KEEP). Returns the canvas.
+function Convert.compose(src, W, H, mode, stem)
     local scaled
-    if mode == "smooth" then
+    if mode == "fill" then
+        local _s, dw, dh, ox, oy = Convert.fillLayout(src.w, src.h, W, H, stem and Convert.KEEP[stem])
+        local k = math.max(1, math.ceil(math.max(dw / src.w, dh / src.h)))
+        local big = k == 1 and src or Convert.scaleInt(src, k)
+        scaled = (big.w == dw and big.h == dh) and big or Convert.area(big, dw, dh)
+        local canvas = Convert.new(W, H, 255)
+        Convert.paste(canvas, scaled, ox, oy)
+        return canvas
+    elseif mode == "smooth" then
         local dw, dh = Convert.smoothSize(src.w, src.h, W, H)
         scaled = (dw == src.w and dh == src.h) and src or Convert.bilinear(src, dw, dh)
     else

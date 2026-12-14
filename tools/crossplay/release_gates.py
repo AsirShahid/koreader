@@ -44,7 +44,7 @@ def jobs():
         extra = {"KO_EXTRA_PLUGINS": "%s %s" % (TP / "kinda.koplugin", TP / "bookshelf.koplugin")} if s == "hooks_health_test" else {}
         out.append(("headless " + s, [str(RUN), str(T / "headless" / (s + ".lua")), str(W / s), "150"], extra))
     # Shelf UI: the folders (pinning, hiding) and the items that talk to the sleep screen or the lock.
-    for s in ["shelf_layout_ui_test", "sign_ui_test", "pomodoro_ui_test", "traintracks_ui_test"]:
+    for s in ["shelf_layout_ui_test", "sign_ui_test", "pomodoro_ui_test", "traintracks_ui_test", "wallpapers_fill_ui_test"]:
         out.append(("shelf " + s, [str(RUN), str(T / "shelf/tests" / (s + ".lua")), str(W / s), "240"], {}))
     out.append(("headless shelf_tweaks_test", [str(RUN), str(T / "headless/shelf_tweaks_test.lua"), str(W / "shelf_tweaks"), "90"],
                 {"KO_EXTRA_PLUGINS": str(TP / "bookshelf.koplugin")}))
