@@ -338,6 +338,11 @@ UIManager:scheduleIn(1.5, function()
         { id = "bookshelf.library_corners", label = "(widget renamed)", mods = { ["lib/bookshelf_widget"] = (function()
                 local w = without("lib/bookshelf_widget", {}) w.name = "bookshelf_home" return w end)() },
             run = function() Hooks.probe("bookshelf.library_corners", { load = true }) end, want = "bookshelf_widget.name=bookshelf missing" },
+        -- Bookshelf renames its row of tabs: the corners could no longer leave it alone (Corner.onShelfTabs).
+        { id = "bookshelf.library_corners", label = "(tab row renamed)", mods = {},
+            pre = function() Hooks.SPECS["bookshelf.library_corners"].text[1] = "self._tab_row = " end,
+            post = function() Hooks.SPECS["bookshelf.library_corners"].text[1] = "self._chip_bar = " end,
+            run = function() Hooks.probe("bookshelf.library_corners", { load = true }) end, want = '"self._tab_row = " not in bookshelf_widget' },
         { id = "bookshelf.start_menu_paging", mods = { ["lib/bookshelf_start_menu"] = without("lib/bookshelf_start_menu", { "_reload" }) },
             run = function() Hooks.probe("bookshelf.start_menu_paging", { load = true }) end, want = "bookshelf_start_menu._reload missing" },
         { id = "amboss.tab_model", mods = { ["lib/bookshelf_tab_model"] = without("lib/bookshelf_tab_model", { "save" }) },

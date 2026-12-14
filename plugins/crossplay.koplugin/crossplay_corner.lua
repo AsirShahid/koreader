@@ -401,6 +401,19 @@ local function libraryOnTop()
 end
 Corner.libraryOnTop = libraryOnTop
 
+--- True when a tap lands on Bookshelf's row of tabs (the book icon, HOME, RECENT, ..., search). With the shelf
+-- full screen (a swipe up), that row moves up into both top corners, and the corners took its first and last
+-- tab: the book icon that brings the home back toggled the light, and search opened the rotation menu
+-- (Asir, Dec 14: "I somehow did this and idk how to get the old home screen back"). The row's own rectangle,
+-- as Bookshelf last drew it; the corners keep the strip above it (the clock line) in both layouts.
+function Corner.onShelfTabs(w, pos)
+    if type(w) ~= "table" or w.name ~= "bookshelf" then return false end
+    local bar = rawget(w, "_chip_bar")
+    local d = type(bar) == "table" and bar.dimen
+    if not (d and d.x and d.y and d.w and d.h and pos.x and pos.y) then return false end
+    return pos.x >= d.x and pos.x < d.x + d.w and pos.y >= d.y and pos.y < d.y + d.h
+end
+
 --- Takes the two library corner taps before the widget stack can (once): the "corners" stage of CrossPlay's input
 -- router (crossplay_input.lua), which runs after the lock and the power key and before button shortcuts.
 function Corner.installTapHook()
@@ -411,7 +424,8 @@ function Corner.installTapHook()
         local zones = Corner.lib_zones
         if zones and event and handler == "onGesture" then
             local ges = event.args and event.args[1]
-            if type(ges) == "table" and ges.ges == "tap" and ges.pos and libraryOnTop() then
+            local lib = type(ges) == "table" and ges.ges == "tap" and ges.pos and libraryOnTop()
+            if lib and not Corner.onShelfTabs(lib, ges.pos) then
                 if zones.light and zones.light.gs_range:match(ges) then
                     Corner.onLightTap()
                     return true

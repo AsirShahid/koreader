@@ -62,9 +62,10 @@ Hooks.SPECS = {
     ["bookshelf.start_menu_shortcuts_2"] = { plugin = "bookshelf", module = "lib/bookshelf_start_menu_model", needs = { "load", "save" } },
     ["bookshelf.start_menu_shortcuts_3"] = { plugin = "bookshelf", module = "lib/bookshelf_start_menu_model", needs = { "load", "save" } },
     -- The library corners (crossplay_corner.lua libraryOnTop) know Bookshelf's home by its widget's name and its
-    -- rotation handler; probed at their first use after Bookshelf has made its widget.
+    -- rotation handler, and leave its row of tabs alone by the row's rectangle (`_chip_bar`, Corner.onShelfTabs);
+    -- probed at their first use after Bookshelf has made its widget.
     ["bookshelf.library_corners"] = { plugin = "bookshelf", module = "lib/bookshelf_widget", lazy = true,
-        needs = { "onSetRotationMode", "name=bookshelf" } },
+        needs = { "onSetRotationMode", "name=bookshelf" }, text = { "self._chip_bar = " } },
     ["bookshelf.start_menu_paging"] = { plugin = "bookshelf", module = "lib/bookshelf_start_menu", needs = { "_reload" }, lazy = true,
         text = { "_root_pager", "_fly_page", "_flyout_for", "has_next", "has_prev", "on_next", "on_prev" } },
     ["amboss.tab_model"] = { plugin = "bookshelf", module = "lib/bookshelf_tab_model", needs = { "load", "save" } },

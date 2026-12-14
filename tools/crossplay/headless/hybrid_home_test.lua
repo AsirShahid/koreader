@@ -176,6 +176,70 @@ elseif phase == "b" then
         check("shelf left tap dispatches light once, not Settings", lights == 1 and top() == shelf, stack())
         if topName() == "kinda_settings" then tapKey("Home") end
     end)
+    -- Full screen shelves (a swipe up): Bookshelf's row of tabs moves up into both top corners. Its first tab (the
+    -- book icon that brings the home back) and its last (search) are Bookshelf's, not the light and the rotation
+    -- menu; the clock line above the row keeps the light (Asir, Dec 14: "I somehow did this and idk how to get the
+    -- old home screen back").
+    local lights_before, rot_taps, real_rot, bar_d = nil, 0, nil, nil
+    local Corner = require("crossplay_corner")
+    local function expand()
+        shelf:_setExpanded(true)
+        shelf:_rebuild()
+        UIManager:setDirty(shelf, "ui")
+        UIManager:forceRePaint()
+    end
+    step(0.3, function()
+        lights_before, lights = lights, 0
+        real_rot = Corner.onLibraryTap
+        Corner.onLibraryTap = function(...) rot_taps = rot_taps + 1; return real_rot(...) end
+        expand()
+    end)
+    step(0.5, function()
+        local w, h = screen:getWidth(), screen:getHeight()
+        local bar = shelf._chip_bar
+        bar_d = bar and bar.dimen
+        check("full screen shelves: Bookshelf's row of tabs reaches into both top corners",
+            shelf._expanded == true and bar_d ~= nil and bar_d.y < 0.12 * h and bar_d.x < 0.16 * w and bar_d.x + bar_d.w > 0.84 * w,
+            bar_d and string.format("tabs %d,%d %dx%d on %dx%d", bar_d.x, bar_d.y, bar_d.w, bar_d.h, w, h) or "no tab row")
+        shot("shelf-full-screen")
+        if bar_d then tapAt(bar_d.x + math.floor(bar_d.h / 2), bar_d.y + math.floor(bar_d.h / 2)) end
+    end)
+    step(0.6, function()
+        clearNotices()
+        check("... its book icon brings the home back (not the light)", lights == 0 and shelf._expanded == false and top() == shelf,
+            string.format("lights %d, expanded %s, %s", lights, tostring(shelf._expanded), stack()))
+        shot("shelf-home-back")
+        expand()
+    end)
+    step(0.5, function()
+        bar_d = shelf._chip_bar and shelf._chip_bar.dimen or bar_d
+        tapAt(bar_d.x + bar_d.w - math.floor(bar_d.h / 2), bar_d.y + math.floor(bar_d.h / 2))
+    end)
+    step(0.8, function() -- past the rotation corner's 0.4 s wait for a second tap
+        check("... its last tab (search) is Bookshelf's, not the rotation menu", rot_taps == 0, rot_taps .. " rotation tap(s), " .. stack())
+        -- Bookshelf's search is an InputDialog with its keyboard as a window above it; close both, as its Close does.
+        local above = {}
+        for i = #UIManager._window_stack, 1, -1 do
+            local w = UIManager._window_stack[i].widget
+            if w == shelf then break end
+            above[#above + 1] = w
+        end
+        for _i, w in ipairs(above) do UIManager:close(w) end
+        UIManager:forceRePaint()
+        check("... search closed again, the shelf on top", top() == shelf, stack())
+        if not shelf._expanded then expand() end
+        tapAt(40, math.max(2, math.floor(bar_d.y / 2)))
+    end)
+    step(0.5, function()
+        clearNotices()
+        check("... the clock line's left corner still toggles the light", lights == 1 and shelf._expanded == true,
+            string.format("lights %d, expanded %s", lights, tostring(shelf._expanded)))
+        Corner.onLibraryTap = real_rot
+        shelf:_setExpanded(false)
+        shelf:_rebuild()
+        UIManager:setDirty(shelf, "ui")
+        lights = lights_before
+    end)
     for _, turn in ipairs({ { 3, 1, "portrait" }, { 1, 0, "landscape" } }) do
         step(0.4, function() tapAt(screen:getWidth() - 40, 30) end)
         step(0.7, function()
