@@ -4,7 +4,8 @@
 #   X4_LIVE=1 X4_BOOKS="a.epub|b.epub" X4_SERVER=... X4_USER=... X4_KEY=<md5> tools/crossplay/x4stats/run_e2e.sh
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
-SHOTS=${1:-$(mktemp -d)}
+# Absolute: the book path goes to KOReader, which runs from its own folder.
+SHOTS=$(realpath -m "${1:-$(mktemp -d)}")
 mkdir -p "$SHOTS"
 # A rebuilt fixture has a new MD5; an old sidecar would keep the old one (KOReader caches it there).
 rm -rf "$SHOTS"/*.sdr

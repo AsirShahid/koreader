@@ -8,7 +8,8 @@ that must fail (controlcentre) are judged by their own "... E2E PASS" line.
 import os, re, subprocess as sp, concurrent.futures as cf, pathlib, sys, time
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-W = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "release-gates")
+# Absolute: suites hand paths under W to KOReader, which runs from its own folder (run.sh cd's there).
+W = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "release-gates").resolve()
 W.mkdir(parents=True, exist_ok=True)
 T = ROOT / "tools/crossplay"
 RUN = T / "headless/run.sh"

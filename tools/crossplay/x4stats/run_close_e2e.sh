@@ -3,7 +3,7 @@
 # Run: tools/crossplay/x4stats/run_close_e2e.sh SHOTS      (X4_OLD_CROSSPLAY=<dir>: that crossplay.koplugin instead)
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
-SHOTS=${1:?shots dir}
+SHOTS=$(realpath -m "${1:?shots dir}")
 CACHE=${CROSSPLAY_CACHE:-$HOME/.cache/crossplay-headless}
 mkdir -p "$SHOTS"
 H=$(mktemp -d "$CACHE/x4close.XXXXXX")
