@@ -525,7 +525,7 @@ function Core.shelfMenuPage(w, dir)
     return true
 end
 
---- The one way this reader really goes to sleep: ask the firmware to lock (Device:suspend, REQ_KEYLOCK). The power
+--- With the stock desktop, ask the firmware to lock. Direct boot instead locks inside KOReader. The power
 -- button and the Sleep action both end here. KOReader's own Sleep action (RequestSuspend -> UIManager:suspend) is
 -- not a sleep on a PocketBook: its Suspend handler only runs powerd:beforeSuspend, which blocks input and
 -- broadcasts Suspend while the screen stays on.
@@ -535,6 +535,7 @@ function Core.sleepNow(label)
     Core.last_sleep_ms = now
     local NW = nativeWifi()
     if NW then NW.sleepPressed() end
+    if Core.verta_lock then return Core.verta_lock:enter(label) end
     logger.info("ButtonShortcuts " .. label .. ": sleep")
     Core.traceStart(label)
     UIManager:nextTick(function()
@@ -603,6 +604,9 @@ end
 -- so a Sleep button sleeps whatever is on screen.
 function Core.installSleepAction(Device)
     if not (Device and Device.model == "PB635") or Core.sleep_action then return false end
+    if os.getenv("CROSSPLAY_BOOT") == "1" then
+        Core.verta_lock = require("verta_lock").install(Core, Device)
+    end
     Core.sleep_action = true
     -- Offer the action even where KOReader decided the device cannot suspend (canSuspend is set only when the raw
     -- input opened): the power button sleeps through Device:suspend either way, and so does this.
@@ -915,6 +919,7 @@ function Core.install()
     Core.orig_sendEvent = UIManager.sendEvent
     UIManager.sendEvent = function(self, event)
         local handler = event and event.handler
+        if Core.verta_lock and Core.verta_lock:consume(handler, event) then return end
         if Core.trace and not Core.trace.done then pcall(Core.traceEvent, event) end
         if handler == "onRequestSuspend" and Core.sleep_action then
             local ok, err = pcall(Core.onSleepAction)
@@ -966,7 +971,8 @@ function ButtonShortcuts:init()
     self.conf = getConf()
     pcall(Core.fixPageRotation, require("device"))
     pcall(Core.watchSensor, require("device"))
-    pcall(Core.installSleepAction, require("device"))
+    local ok, err = pcall(Core.installSleepAction, require("device"))
+    if not ok then logger.err("ButtonShortcuts sleep setup failed:", err) end
     self.ui.menu:registerToMainMenu(self)
 end
 

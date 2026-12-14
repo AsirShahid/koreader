@@ -1,0 +1,117 @@
+-- Real KOReader event dispatcher, simulated PB635 clock, input wait and front light.
+local Device = require('device')
+local UI = require('ui/uimanager')
+local time = require('ui/time')
+local Key = require('device/key')
+local Event = require('ui/event')
+local plugin = require('apps/filemanager/filemanager').instance.buttonshortcuts
+local Core = plugin.Core
+local failed = 0
+local function check(name, ok)
+    io.stderr:write('CHECK ' .. name .. (ok and ' PASS\n' or ' FAIL\n'))
+    if not ok then failed = failed + 1 end
+end
+local function finish()
+    io.stderr:write(failed == 0 and 'VERTA LOCK PASS\n' or 'VERTA LOCK FAIL\n')
+    UI:quit()
+end
+local function key(k, what) return Event:new(what, Key:new(k, {})) end
+local function tap(k)
+    UI:handleInputEvent(key(k, 'KeyPress'))
+    UI:handleInputEvent(key(k, 'KeyRelease'))
+end
+UI:scheduleIn(1.5, function()
+    local boot = time.s(100)
+    local real_clock = time.boottime_or_realtime
+    time.boottime_or_realtime = function() return boot end
+    local light, requests, starts, ends = 26, 0, 0, 0
+    local fake = {frontlightIntensity = function() return light end,
+                  setIntensityHW = function(_, v) light = v end}
+    Device.model = 'PB635'
+    Device.getPowerDevice = function() return fake end
+    Device.suspend = function() requests = requests + 1 end
+    local broadcast = UI.broadcastEvent
+    UI.broadcastEvent = function(self, ev)
+        if ev.handler == 'onSuspend' then starts = starts + 1 end
+        if ev.handler == 'onResume' then ends = ends + 1 end
+        return broadcast(self, ev)
+    end
+    local orig_wait = Device.input.waitEvent
+    local simulate
+    Device.input.waitEvent = function(self, now, deadline)
+        if simulate then return simulate(now, deadline) end
+        return orig_wait(self, now, deadline)
+    end
+    plugin.conf.power_sleeps = true
+    local getenv = os.getenv
+    os.getenv = function(k) if k == 'CROSSPLAY_BOOT' then return '1' end; return getenv(k) end
+    Core.installSleepAction(Device)
+    os.getenv = getenv
+    local prior = UI:getTopmostVisibleWidget()
+    tap('Menu')
+    UI:scheduleIn(0.15, function()
+        check('direct boot avoids the global keylock request', requests == 0)
+        check('power turns off the light and suspends plugins', light == 0 and starts == 1)
+        local lock = Core.verta_lock
+        if not lock then return finish() end
+        check('lock covers an existing window', lock.widget and UI:getTopmostVisibleWidget() == lock.widget)
+        check('locked screen hides underlying dialogs', lock.widget.covers_fullscreen == true)
+        UI:forceRePaint(); Device.screen:shot(os.getenv('KO_SHOTS') .. '/locked.png')
+        local sent, orig = 0, Core.orig_sendEvent
+        Core.orig_sendEvent = function(...) sent = sent + 1; return orig(...) end
+        tap('LPgFwd'); tap('Home')
+        UI:handleInputEvent(Event:new('Gesture', {ges='tap'}))
+        UI:handleInputEvent(Event:new('SetRotationMode', 1))
+        UI:sendEvent(Event:new('RequestSuspend'))
+        Core.orig_sendEvent = orig
+        check('locked input cannot reach UI or nest sleep', sent == 0 and light == 0 and starts == 1)
+        boot = boot + time.s(90)
+        UI:handleInputEvent(key('Menu', 'KeyRelease'))
+        check('stray release cannot wake', light == 0)
+        tap('Menu')
+        check('second tap wakes after standby without waiting for monotonic time', light == 26 and ends == 1 and not lock.widget)
+        check('the same window returns', UI:getTopmostVisibleWidget() == prior)
+        check('stock timer choices', lock.interval(0) == 0 and lock.interval(1) == 300 and lock.interval(2) == 600)
+        check('ten minutes when setting is missing', lock.idle_s == 600)
+        lock.idle_s = 0
+        boot = boot + time.s(800)
+        check('disabled idle timer has no deadline', not lock:remaining())
+        lock.idle_s, lock.last = 600, boot
+        local function wait(seconds, event)
+            simulate = function(now, deadline)
+                check('input deadline does not slip past idle timeout', deadline and deadline <= now + time.s(600))
+                boot = boot + time.s(seconds)
+                return event and {event} or nil
+            end
+            local events = Device.input:waitEvent(time.now(), nil)
+            simulate = nil
+            if events then for _, ev in ipairs(events) do UI:handleInputEvent(ev) end end
+        end
+        wait(599, key('LPgFwd','KeyRelease'))
+        wait(599)
+        check('activity resets the full ten minutes', not lock.widget and light == 26)
+        wait(1)
+        check('ten minutes across standby locks with no input', lock.widget and light == 0 and starts == 2)
+        boot = boot + time.s(10); tap('Menu')
+        check('auto lock wakes with a single tap', not lock.widget and ends == 2 and light == 26)
+        light = 0
+        wait(610, key('Home','KeyPress'))
+        check('first input after overdue timer cannot enter library', lock.widget and UI:getTopmostVisibleWidget() == lock.widget)
+        boot = boot + time.s(10); tap('Menu')
+        check('wake preserves a light that was off', not lock.widget and light == 0)
+        Core.sleep_guard_until = 0
+        UI:sendEvent(Event:new('RequestSuspend'))
+        check('Sleep action shares direct lock', lock.widget and starts == 4 and requests == 0)
+        boot = boot + time.s(3); tap('Menu')
+        check('no extra wake or suspend', starts == 4 and ends == 4)
+        -- Also run the actual input loop and SDL wait rather than calling the timeout by hand.
+        time.boottime_or_realtime = real_clock
+        lock.idle_s, lock.last = 0.5, real_clock()
+        UI:scheduleIn(1.1, function()
+            check('real input loop auto-locks without a key', lock.widget and starts == 5)
+            tap('Menu')
+            check('power wakes after real input wait', not lock.widget and ends == 5)
+            finish()
+        end)
+    end)
+end)
