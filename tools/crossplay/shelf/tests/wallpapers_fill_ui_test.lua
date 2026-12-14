@@ -13,7 +13,8 @@ local Store = require("shelf/lib/store")
 local UIManager = require("ui/uimanager")
 local lfs = require("libs/libkoreader-lfs")
 
-local ROOT = (os.getenv("TMPDIR") or "/tmp") .. "/wp-fill-" .. os.time()
+-- Inside this run's own KOReader home: runs side by side never share a folder.
+local ROOT = require("datastorage"):getDataDir() .. "/wp-fill-" .. os.time()
 os.execute("mkdir -p '" .. ROOT .. "'")
 local Wallpapers = require("shelf/items/wallpapers/screen")
 Wallpapers.TEST_ROOT = ROOT
@@ -80,6 +81,7 @@ prev.unset = unset
 Store.clear("wallpapers")
 Store.save("wallpapers", { size_mode = "sharp", prev = prev })
 
+local real_compose = Convert.compose
 local S
 local started_fetch = false
 local function reopen()
@@ -105,8 +107,12 @@ H.run({
         H.check("the built-ins are made again by themselves", started_fetch or S.fetch ~= nil,
             logged("making them again"))
     end },
+    -- The harness waits 60 x 0.5 s per step; making 21 full-size pictures can take longer on a loaded machine,
+    -- so the wait spans three steps (90 s).
+    { 0.5, function() if S.fetch then started_fetch = true return "wait" end end },
+    { 0.5, function() if S.fetch then return "wait" end end },
     { 0.5, function()
-        if S.fetch then started_fetch = true return "wait" end
+        if S.fetch then return "wait" end
         H.check("... and it finished", S.fetch == nil and S.view == "grid", S.view)
         H.check("log names the change", logged("built-ins were made sharp, set to fill") ~= nil)
         local v0, img = px("checker.png", 0, 700)
@@ -139,6 +145,9 @@ H.run({
     end },
     { 1.2, function()
         H.check("opened again: nothing is made again", S.fetch == nil and not logged("making them again"), S.view)
+        -- The flows below (Redo them, Later) check what is made and when, not the pixels (checked above and in
+        -- wallpapers_core_test): a stand-in compose makes each picture in no time, white for smooth, black for fill.
+        Convert.compose = function(_src, W, H, mode) return Convert.new(W, H, mode == "fill" and 0 or 255) end
         -- Picked by hand: Smooth, answered "Redo them".
         S:setSizeMode("smooth")
         H.check("Smooth asks to make the built-ins again", H.press("Redo them") ~= false)
@@ -179,6 +188,7 @@ H.run({
         H.check("a Smooth picked by hand is kept", S.size_mode == "smooth" and S.made_mode == "smooth", S.size_mode)
         H.check("... and nothing is made again", S.fetch == nil and not logged("making them again"))
         UIManager:close(S)
+        Convert.compose = real_compose
         logger.info = orig_info
         os.execute("rm -rf '" .. ROOT .. "'")
     end },
