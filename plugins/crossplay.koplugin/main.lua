@@ -1320,7 +1320,7 @@ function CrossPlay:addToMainMenu(menu_items)
             {
                 text = _("Start straight into KOReader"),
                 help_text = _("Try direct startup for one boot. It stays enabled only if you confirm inside KOReader. For USB file transfer, turn this off and restart the device."),
-                checked_func = function() return self:devhomeAvailable() and self:devhome().enabled() end,
+                checked_func = function() return self:devhomeAvailable() and self:devhome().wanted() end,
                 enabled_func = function() return self:devhomeAvailable() end,
                 callback = function()
                     if self:devhomeAvailable() then self:devhome().prompt() end

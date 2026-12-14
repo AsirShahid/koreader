@@ -56,9 +56,27 @@ local function kind(path)
     return "unknown"
 end
 
+--- The guarded shortcut's body, so a test can put the real thing in place.
+function Home.body() return script() end
+
 function Home.enabled()
     local state = kind(Home.file())
     return state == "ours" or state == "legacy"
+end
+
+--- Will KOReader start on the next boot? That is what the menu row shows.
+-- Not `enabled()`: this guarded shortcut takes itself out of service before it execs KOReader
+-- (`mv "$hook" "$off"` in the script above), so during a session that started from it the file is
+-- parked and enabled() reads false. A reader who tapped Try once, or Keep, then opened CrossPlay
+-- inside that same session saw an empty box (Asir, Dec 13). The parked hook plus a trial or keep
+-- preference is the same promise, so both count.
+function Home.wanted()
+    local state = kind(Home.file())
+    if state == "ours" or state == "legacy" then return true end
+    if state ~= "missing" then return false end
+    local mode = G_reader_settings and G_reader_settings:readSetting(preference)
+    if mode ~= "trial" and mode ~= "keep" then return false end
+    return kind(parked()) == "ours"
 end
 
 local function executable(path)
@@ -108,7 +126,16 @@ function Home.set(on)
         remember("trial")
         return move(parked(), path)
     end
-    if state == "missing" then return true end
+    if state == "missing" then
+        -- Mid-session the guarded shortcut is parked under its own name; turning it off must move
+        -- that aside too, or the next boot would still come back to KOReader.
+        if kind(parked()) == "ours" then
+            local ok, err = os.rename(parked(), parked() .. ".off")
+            if not ok then return false, err end
+        end
+        remember("off")
+        return true
+    end
     -- The old 56-byte stub also matches a hand-installed KOReader shortcut. Keep the original.
     local ok, err = move(path, state == "legacy" and path .. ".crossplay-0.3.21" or parked())
     if ok then remember("off") end
@@ -126,7 +153,7 @@ end
 function Home.prompt()
     local state = kind(Home.file())
     if state == "unknown" then return failed(_("Another desktop shortcut is present. Nothing was changed.")) end
-    local on = state == "missing"
+    local on = not Home.wanted()
     local text = _("Try KOReader on the next boot?\n\nUSB file transfer may not work in this mode. After KOReader opens, choose whether to keep it. If startup fails, restart the device to return to PocketBook.")
     if state == "legacy" then
         text = _("The old shortcut has no startup recovery. Save it and restore PocketBook on the next boot? You can then try the new shortcut.")
