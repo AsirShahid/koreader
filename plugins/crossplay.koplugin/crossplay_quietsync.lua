@@ -29,6 +29,7 @@ line to the log.
 ]]
 
 local logger = require("logger")
+local Caps = require("crossplay_device")
 
 local Quiet = {
     NETAGENT = "/usr/bin/netagent",
@@ -72,7 +73,7 @@ end
 local function deps()
     return {
         NetworkMgr = require("ui/network/manager"),
-        manual_only = require("device").model == "PB635",
+        manual_only = Caps.has("manual_wifi_only"),
         UIManager = require("ui/uimanager"),
         lfs = require("libs/libkoreader-lfs"),
         run = os.execute,
@@ -197,8 +198,8 @@ end
 --- Wraps one Progress sync instance. Returns true when installed.
 function Quiet.install(kosync, Device)
     if not kosync or kosync._crossplay_quiet then return false end
-    if not (Quiet.force or (Device and Device.isPocketBook and Device:isPocketBook())) then return false end
-    local manual_only = Device and Device.model == "PB635"
+    if not (Quiet.force or (Device ~= nil and Caps.has("quiet_sync", Device))) then return false end
+    local manual_only = Device ~= nil and Caps.has("manual_wifi_only", Device)
     kosync._crossplay_quiet = true
     local orig_get, orig_update = kosync.getProgress, kosync.updateProgress
     kosync.getProgress = function(self, ensure_networking, interactive, ...)

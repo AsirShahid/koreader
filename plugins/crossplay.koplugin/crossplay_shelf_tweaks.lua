@@ -31,6 +31,7 @@ running value and the file together, and runs again where revision 1 was recorde
 ]]
 
 local logger = require("logger")
+local Caps = require("crossplay_device")
 
 local ShelfTweaks = {}
 
@@ -54,7 +55,7 @@ function ShelfTweaks.store()
 end
 
 function ShelfTweaks.applies(Device)
-    return Device ~= nil and Device.model == "PB635"
+    return Device ~= nil and Caps.has("disable_wipe_anim", Device)
 end
 
 --- Writes each default in DEFAULTS that has never been set, once per revision. Returns true when it wrote one.
@@ -105,7 +106,7 @@ end
 -- the book instead of closing it. Wraps Park.park once; returns true when it installed the wrapper.
 -- `Park` is for tests.
 function ShelfTweaks.installPark(Device, Park)
-    if not ShelfTweaks.applies(Device) then return false end
+    if not (Device ~= nil and Caps.has("shelf_follows_rotation", Device)) then return false end
     Park = Park or ShelfTweaks.parkModule()
     if not Park or Park._crossplay_follows_orientation then return false end
     local orig = Park.park

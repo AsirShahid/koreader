@@ -14,32 +14,32 @@ wins; an existing value is never overwritten.
 ]]--
 
 local logger = require("logger")
+local Caps = require("crossplay_device")
 
 local Touch = {}
 
-Touch.HOLD_MS = 900
-
 function Touch.applies(Device)
-    return Device ~= nil and Device.model == "PB635"
+    return Device ~= nil and Caps.value("touch_hold_ms", Device) ~= nil
 end
 
 --- Sets the long-press interval on the Verta when it has never been set. Returns true when it wrote.
 function Touch.install(Device)
     if not Touch.applies(Device) then return false end
     if type(G_reader_settings) ~= "table" then return false end
+    local hold_ms = Caps.value("touch_hold_ms", Device)
     local cur = G_reader_settings:readSetting("ges_hold_interval_ms")
     if cur ~= nil then
         logger.info("CrossPlay TOUCH long-press interval " .. tostring(cur) .. " ms (yours, kept)")
         return false
     end
-    G_reader_settings:saveSetting("ges_hold_interval_ms", Touch.HOLD_MS)
+    G_reader_settings:saveSetting("ges_hold_interval_ms", hold_ms)
     G_reader_settings:flush()
     local ok, GD = pcall(require, "device/gesturedetector")
     if ok and type(GD) == "table" then
         local ok_t, time = pcall(require, "ui/time")
-        if ok_t and time and time.ms then GD.ges_hold_interval = time.ms(Touch.HOLD_MS) end
+        if ok_t and time and time.ms then GD.ges_hold_interval = time.ms(hold_ms) end
     end
-    logger.info("CrossPlay TOUCH long-press interval " .. Touch.HOLD_MS
+    logger.info("CrossPlay TOUCH long-press interval " .. hold_ms
         .. " ms (was KOReader's 500; a steady tap no longer counts as a hold)")
     return true
 end

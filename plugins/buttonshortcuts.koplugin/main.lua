@@ -103,6 +103,25 @@ local function monoMs()
     return time.to_ms(time.monotonic())
 end
 
+-- What this reader needs comes from CrossPlay's device table (crossplay_device.lua). It is looked up on first
+-- use, not at load: this plugin loads before CrossPlay's folder is on package.path. Without it every
+-- capability is off, which is stock KOReader behaviour.
+local device_caps, caps_missing_logged
+local function hasCap(name, Device)
+    if device_caps == nil then
+        local ok, caps = pcall(require, "crossplay_device")
+        if ok and type(caps) == "table" then device_caps = caps end
+    end
+    if device_caps == nil then
+        if not caps_missing_logged then
+            caps_missing_logged = true
+            logger.info("ButtonShortcuts: CrossPlay's device table is missing, Verta-specific behaviour off")
+        end
+        return false
+    end
+    return device_caps.has(name, Device)
+end
+
 ----------------------------------------------------------------------------------------------------
 -- Settings
 ----------------------------------------------------------------------------------------------------
@@ -127,10 +146,11 @@ local function getConf()
     if conf.undo_first_turn == nil then conf.undo_first_turn = true end
     if conf.wake_rotation_sync == nil then conf.wake_rotation_sync = true end
     if conf.power_sleeps == nil then
-        -- On the Verta (PB635) the power button reaches KOReader as the Menu key: a short press opened
-        -- KOReader's menu instead of sleeping. Default the fix on there; other readers keep Menu as Menu.
+        -- On the Verta the power button reaches KOReader as the Menu key (capability power_is_menu): a short
+        -- press opened KOReader's menu instead of sleeping. Default the fix on there; other readers keep Menu
+        -- as Menu.
         local ok, Device = pcall(require, "device")
-        conf.power_sleeps = ok and Device.model == "PB635" or false
+        conf.power_sleeps = ok and hasCap("power_is_menu", Device) or false
     end
     return conf
 end
@@ -603,8 +623,8 @@ end
 -- any dialog open KOReader's own handler (DeviceListener) never sees it. It is taken here, in the sendEvent wrapper,
 -- so a Sleep button sleeps whatever is on screen.
 function Core.installSleepAction(Device)
-    if not (Device and Device.model == "PB635") or Core.sleep_action then return false end
-    if os.getenv("CROSSPLAY_BOOT") == "1" then
+    if not (Device and hasCap("sleep_action_fix", Device)) or Core.sleep_action then return false end
+    if os.getenv("CROSSPLAY_BOOT") == "1" and hasCap("direct_boot_lock", Device) then
         Core.verta_lock = require("verta_lock").install(Core, Device)
     end
     Core.sleep_action = true
@@ -777,7 +797,7 @@ Core.VERTA_PAGE_SWAP = { [0] = false, [1] = true, [2] = true, [3] = false }
 
 function Core.fixPageRotation(Device)
     if Core.page_rotation_fixed then return false end
-    if not (Device and Device.model == "PB635") or Device.inkview_translates_buttons then return false end
+    if not (Device and hasCap("page_button_rotation_fix", Device)) or Device.inkview_translates_buttons then return false end
     local map = Device.input and Device.input.rotation_map
     if type(map) ~= "table" then return false end
     for rota, swap in pairs(Core.VERTA_PAGE_SWAP) do
@@ -829,7 +849,7 @@ end
 
 --- Sets KOReader's rotation from the G-sensor's reading, as a turn of the reader would. Returns what it did.
 function Core.syncOrientation(Device, inkview, why)
-    if not (Device and Device.model == "PB635") then return "not a Verta" end
+    if not (Device and hasCap("gsensor_sync", Device)) then return "not a Verta" end
     if Device.needs_orientation_sync_after_resume then return "KOReader does it" end
     if not (Device.hasGSensor and Device:hasGSensor()) then return "no G-sensor" end
     if G_reader_settings:isTrue("input_ignore_gsensor") then return "auto-rotate is off" end
@@ -855,7 +875,7 @@ end
 
 --- Every rotation the G-sensor causes goes to the log, with how long after a sleep press or a wake it came.
 function Core.watchSensor(Device)
-    if Core.sensor_watched or not (Device and Device.model == "PB635") then return false end
+    if Core.sensor_watched or not (Device and hasCap("gsensor_log", Device)) then return false end
     local input = Device.input
     if not (input and input.handleMiscGyroEv) then return false end
     local orig = input.handleMiscGyroEv
@@ -1094,7 +1114,7 @@ function ButtonShortcuts:genMenu()
         end,
     })
     local okd, Device = pcall(require, "device")
-    if okd and Device.model == "PB635" then
+    if okd and hasCap("gsensor_sync", Device) then
         table.insert(items, {
             text = _("Fix rotation after wake"),
             help_text = _("PocketBook's sleep screen resets the firmware's idea of which way up the reader is, so after a wake turning the reader may not rotate the screen, or the screen may flip by itself. With this on, each wake reads the G-sensor and sets the screen to match, as KOReader does on the PocketBook Era. Has no effect when auto-rotate (the accelerometer) is off."),

@@ -17,6 +17,17 @@ local sleeps = 0
 Device.suspend = function() sleeps = sleeps + 1 end
 local conf = G_reader_settings:readSetting("buttonshortcuts")
 check("emulator is not a Verta, so the default is off", conf.power_sleeps == false)
+-- On a Verta (the power_is_menu capability) the default is on; a reader with a Menu key of its own keeps it off.
+do
+    local keep_model, keep_value = Device.model, conf.power_sleeps
+    Device.model = "PB635"
+    conf.power_sleeps = nil
+    check("a Verta's default is on", Core.getConf().power_sleeps == true)
+    Device.model = "PB999"
+    conf.power_sleeps = nil
+    check("another model's default is off", Core.getConf().power_sleeps == false)
+    Device.model, conf.power_sleeps = keep_model, keep_value
+end
 
 local items = plugin:genMenu()
 local entry

@@ -31,6 +31,7 @@ it may belong to a book that is already closed when a real connection comes up.
 ]]
 
 local logger = require("logger")
+local Caps = require("crossplay_device")
 local _ = require("gettext")
 local UIManager = require("ui/uimanager")
 local time = require("ui/time")
@@ -53,7 +54,7 @@ NativeWifi.fresh = fresh
 NativeWifi.sync = nil
 
 function NativeWifi.applies(Device)
-    return Device ~= nil and Device.model == "PB635"
+    return Device ~= nil and Caps.has("native_wifi_menu", Device)
 end
 
 --- True from the start of a Wi-Fi turn-on until AFTER_S seconds after it returned, unless the power key asked
