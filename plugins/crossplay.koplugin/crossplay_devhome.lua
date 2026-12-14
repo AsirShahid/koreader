@@ -1,82 +1,172 @@
--- Starts the reader straight into KOReader, in place of the PocketBook desktop.
---
--- PocketBook's home screen is not part of the firmware image: `bookshelf.app` is looked up in
--- system/bin before the read-only /ebrmain/cramfs/bin, so a user file of that name replaces the
--- desktop. This is the PocketBook equivalent of what a Kindle does with its framework, and it is the
--- one known way to keep KOReader in front: KOReader itself runs on InkView (it cannot run without the
--- firmware behind it), but with this in place nothing brings the PocketBook desktop back up at boot or
--- on Home.
---
--- Costs, from koreader/koreader#11742 (the trick's origin) and the firmware layout:
---   * USB file transfer stops working while it is on (the desktop is what answers the cable), so the
---     way back is this switch, not a cable.
---   * The rest of the firmware keeps running: taskmgr draws the lock screen, netagent owns Wi-Fi.
--- Reversible: the file is deleted, the desktop is back at the next start.
+-- PocketBook Verta: optional, one-boot-at-a-time replacement for the desktop shortcut.
+-- See koreader/koreader#11742. This is NOT a firmware replacement. Stock USB transfer can be
+-- unavailable without the desktop. Never require KOReader to start in order to undo a bad boot.
 local lfs = require("libs/libkoreader-lfs")
 local logger = require("logger")
+local UIManager = require("ui/uimanager")
+local ConfirmBox = require("ui/widget/confirmbox")
+local InfoMessage = require("ui/widget/infomessage")
+local _ = require("gettext")
 
-local DeviceHome = {}
+local Home = {
+    base = "/mnt/ext1",
+    stock = "/ebrmain/bin/bookshelf.app",
+    LEGACY = '#!/bin/sh\nexec /mnt/ext1/applications/koreader.app "$@"\n',
+    READY_SECONDS = 12,
+}
+local preference = "crossplay_boot_mode"
 
-DeviceHome.STUB = "#!/bin/sh\nexec /mnt/ext1/applications/koreader.app \"$@\"\n"
+function Home.file() return Home.base .. "/system/bin/bookshelf.app" end
+local function parked() return Home.file() .. ".crossplay-off" end
+local function launcher() return Home.base .. "/applications/koreader.app" end
+local function reader() return Home.base .. "/applications/koreader/reader.lua" end
 
--- The user-visible partition; a test points this elsewhere.
-DeviceHome.base = "/mnt/ext1"
-
-function DeviceHome.dir()
-    return DeviceHome.base .. "/system/bin"
+-- The firmware sees the override only while the file is named bookshelf.app. Take it out of
+-- service BEFORE exec, not in an exit handler: an early hang or power cycle never reaches one.
+-- All paths are fixed by this module, not taken from arguments or user settings.
+local function script()
+    return string.format([=[#!/bin/sh
+# CrossPlay Verta, guarded startup v1
+hook='%s'
+off='%s'
+stock='%s'
+ko='%s'
+reader='%s'
+if [ ! -e "$off" ] && [ ! -L "$off" ] && mv "$hook" "$off"; then
+    sync
+    if [ -x "$ko" ] && [ -x "$reader" ]; then
+        export CROSSPLAY_BOOT=1
+        exec "$ko" "$@"
+    fi
+fi
+exec "$stock" "$@"
+]=], Home.file(), parked(), Home.stock, launcher(), reader())
 end
 
-function DeviceHome.file()
-    return DeviceHome.dir() .. "/bookshelf.app"
+local function kind(path)
+    local attr, _, errno = lfs.symlinkattributes(path)
+    if not attr then return errno == 2 and "missing" or "unknown" end
+    if attr.mode ~= "file" or attr.size > 4096 then return "unknown" end
+    local f = io.open(path, "rb")
+    if not f then return "unknown" end
+    local body = f:read("*a")
+    f:close()
+    if body == script() then return "ours" end
+    if body == Home.LEGACY then return "legacy" end
+    return "unknown"
 end
 
---- Is KOReader in the desktop's place right now?
-function DeviceHome.enabled()
-    return lfs.attributes(DeviceHome.file(), "mode") == "file"
+function Home.enabled()
+    local state = kind(Home.file())
+    return state == "ours" or state == "legacy"
 end
 
---- Turn it on (write the stub) or off (delete it). Returns ok, why.
-function DeviceHome.set(on)
-    local f = DeviceHome.file()
-    if not on then
-        if not DeviceHome.enabled() then return true end
-        local ok, err = os.remove(f)
-        if not ok then return false, err or "could not delete" end
-        logger.info("CrossPlay DEVHOME: desktop restored (" .. f .. " removed)")
-        return true
-    end
-    -- The folder is made by the firmware; create it only if it is missing (some units do not have it),
-    -- one level at a time, since lfs.mkdir does not make parents.
-    local d = DeviceHome.dir()
-    if lfs.attributes(d, "mode") ~= "directory" then
-        local path = DeviceHome.base
-        for part in d:sub(#DeviceHome.base + 1):gmatch("[^/]+") do
-            path = path .. "/" .. part
-            if lfs.attributes(path, "mode") ~= "directory" then
-                local made, err = lfs.mkdir(path)
-                if not made then return false, "cannot make " .. path .. ": " .. tostring(err) end
-            end
-        end
-    end
-    local tmp = f .. ".new"
-    local fh, err = io.open(tmp, "w")
-    if not fh then
-        return false, "cannot write in " .. d .. ": " .. tostring(err)
-            .. " (needs root; copy the file over USB instead)"
-    end
-    fh:write(DeviceHome.STUB)
-    fh:close()
-    if os.execute("chmod 755 '" .. tmp .. "'") ~= 0 then
-        os.remove(tmp)
-        return false, "cannot make " .. tmp .. " executable"
-    end
-    local ok, rerr = os.rename(tmp, f)
-    if not ok then
-        os.remove(tmp)
-        return false, "cannot move into place: " .. tostring(rerr)
-    end
-    logger.info("CrossPlay DEVHOME: KOReader is the desktop (" .. f .. ")")
+local function executable(path)
+    return lfs.attributes(path, "mode") == "file" and os.execute("test -x '" .. path .. "'") == 0
+end
+
+local function move(from, to)
+    if kind(to) ~= "missing" then return false, _("File already exists or is inaccessible: ") .. to end
+    local ok, err = os.rename(from, to)
+    if not ok then return false, err end
     return true
 end
 
-return DeviceHome
+local function prepare()
+    for _i, path in ipairs({ Home.stock, launcher(), reader() }) do
+        if not executable(path) then return false, _("Missing or not executable: ") .. path end
+    end
+    local off = parked()
+    local state = kind(off)
+    if state == "ours" and executable(off) then return true end
+    if state ~= "missing" then return false, _("Cannot safely reuse ") .. off end
+    -- Write to the inactive path, close and read back before making it visible to the firmware.
+    local f, err = io.open(off, "wb")
+    if not f then return false, err end
+    local wrote, write_err = f:write(script())
+    local closed, close_err = f:close()
+    if not wrote or not closed then return false, write_err or close_err end
+    if not executable(off) then os.execute("chmod 755 '" .. off .. "'") end
+    if kind(off) ~= "ours" or not executable(off) then return false, _("Could not verify ") .. off end
+    return true
+end
+
+local function remember(mode)
+    G_reader_settings:saveSetting(preference, mode)
+    G_reader_settings:flush()
+end
+
+function Home.set(on)
+    local path = Home.file()
+    local state = kind(path)
+    if state == "unknown" then return false, _("Unrecognized desktop shortcut. Left unchanged: ") .. path end
+    if on then
+        if state == "ours" then return true end
+        if state == "legacy" then return false, _("Turn off the old shortcut first.") end
+        local ok, err = prepare()
+        if not ok then return false, err end
+        remember("trial")
+        return move(parked(), path)
+    end
+    if state == "missing" then return true end
+    -- The old 56-byte stub also matches a hand-installed KOReader shortcut. Keep the original.
+    local ok, err = move(path, state == "legacy" and path .. ".crossplay-0.3.21" or parked())
+    if ok then remember("off") end
+    return ok, err
+end
+
+local function notice(text)
+    UIManager:show(InfoMessage:new{ text = text, timeout = 6 })
+end
+local function failed(err)
+    logger.warn("CrossPlay DEVHOME:", err)
+    notice(_("Could not change startup:\n") .. tostring(err))
+end
+
+function Home.prompt()
+    local state = kind(Home.file())
+    if state == "unknown" then return failed(_("Another desktop shortcut is present. Nothing was changed.")) end
+    local on = state == "missing"
+    local text = _("Try KOReader on the next boot?\n\nUSB file transfer may not work in this mode. After KOReader opens, choose whether to keep it. If startup fails, restart the device to return to PocketBook.")
+    if state == "legacy" then
+        text = _("The old shortcut has no startup recovery. Save it and restore PocketBook on the next boot? You can then try the new shortcut.")
+    elseif not on then
+        text = _("Return to PocketBook on the next boot? Use this for USB file transfer. You can turn direct startup back on later.")
+    end
+    UIManager:show(ConfirmBox:new{
+        text = text, ok_text = on and _("Try once") or _("Restore PocketBook"),
+        ok_callback = function()
+            local ok, err = Home.set(on)
+            if not ok then return failed(err) end
+            notice(on and _("Restart the device to try KOReader once.") or _("Restart the device to use PocketBook."))
+        end,
+    })
+end
+
+-- A normal app launch (including one after a failed boot) never silently reinstates the override.
+function Home.onReady(from_hook)
+    if not from_hook or kind(Home.file()) ~= "missing" or kind(parked()) ~= "ours" then return end
+    local mode = G_reader_settings:readSetting(preference)
+    local function keep()
+        local ok, err = prepare()
+        if ok then ok, err = move(parked(), Home.file()) end
+        if not ok then return failed(err) end
+        if mode ~= "keep" then remember("keep") end
+        logger.info("CrossPlay DEVHOME: KOReader ready, next boot enabled")
+    end
+    if mode == "keep" then return keep() end
+    if mode ~= "trial" then return end
+    UIManager:show(ConfirmBox:new{
+        text = _("Keep starting in KOReader?\n\nFor USB file transfer, turn off “Start straight into KOReader” in CrossPlay and restart the device."),
+        ok_text = _("Keep"), cancel_text = _("Use PocketBook"),
+        ok_callback = keep, cancel_callback = function() remember("off") end,
+    })
+end
+
+function Home.startup()
+    if os.getenv("CROSSPLAY_BOOT") == "1" then
+        UIManager:scheduleIn(Home.READY_SECONDS, function() Home.onReady(true) end)
+    end
+end
+
+return Home

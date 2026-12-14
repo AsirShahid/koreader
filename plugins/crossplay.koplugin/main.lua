@@ -124,6 +124,7 @@ function CrossPlay:init()
     -- One line per start, as the X4's BOOT line: which build this log came from, and the memory it had.
     if not CrossPlay.start_logged then
         CrossPlay.start_logged = true
+        if self:devhomeAvailable() then self:devhome().startup() end
         CrossPlay.started_at = os.time()
         local Device = require("device")
         local mem = ""
@@ -1226,7 +1227,8 @@ end
 
 --- The PocketBook desktop swap is only meaningful on a PocketBook.
 function CrossPlay:devhomeAvailable()
-    return Device:isPocketBook() and true or false
+    local Device = require("device")
+    return Device.model == "PB635" and Device:isPocketBook()
 end
 
 function CrossPlay:devhome()
@@ -1303,29 +1305,12 @@ function CrossPlay:addToMainMenu(menu_items)
             },
             {
                 text = _("Start straight into KOReader"),
-                help_text = _("Puts KOReader where the PocketBook desktop lives (system/bin/bookshelf.app), the same trick a Kindle uses to stay in KOReader. After a restart the reader opens KOReader instead of the PocketBook desktop, and Home no longer leaves KOReader. While it is on, USB file transfer does not work: turn it off here to get the desktop and the cable back. The rest of the firmware, including the lock screen, still runs behind KOReader."),
-                checked_func = function()
-                    return self:devhomeAvailable() and self:devhome().enabled()
-                end,
+                help_text = _("Try direct startup for one boot. It stays enabled only if you confirm inside KOReader. For USB file transfer, turn this off and restart the device."),
+                checked_func = function() return self:devhomeAvailable() and self:devhome().enabled() end,
                 enabled_func = function() return self:devhomeAvailable() end,
                 callback = function()
-                    local DeviceHome = self:devhome()
-                    local on = not DeviceHome.enabled()
-                    local ok, why = DeviceHome.set(on)
-                    if ok then
-                        UIManager:show(InfoMessage:new{
-                            text = on and _("KOReader will start in place of the PocketBook desktop after a restart. USB file transfer will not work until this is turned off.")
-                                or _("The PocketBook desktop is back. Restart to see it."),
-                            timeout = 6,
-                        })
-                    else
-                        UIManager:show(InfoMessage:new{
-                            text = T(_("Could not change it: %1"), tostring(why)),
-                            timeout = 8,
-                        })
-                    end
+                    if self:devhomeAvailable() then self:devhome().prompt() end
                 end,
-                keep_menu_open = true,
                 separator = true,
             },
             {
