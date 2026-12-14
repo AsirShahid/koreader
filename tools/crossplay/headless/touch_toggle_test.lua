@@ -274,6 +274,26 @@ step(0.6, function()
     conf().actions.hold_combo = saved
 end)
 
+-- B2b: no quick both-press action at all (set to None): holding both still toggles; a quick press does nothing.
+step(0.6, function()
+    clear()
+    conf().actions.combo = nil
+    p0, fulls, touch_calls = page(), 0, {}
+    down(FWD); down(BACK); up(BACK); up(FWD)
+    check("both buttons set to None: a quick both-press does nothing at all", fulls == 0 and page() == p0 and #touch_calls == 0, "fulls " .. fulls)
+end)
+step(0.3, function()
+    down(FWD); down(BACK)
+end)
+step(1.4, function()
+    check("both buttons set to None: holding both still toggles touch", touch_on == false and #touch_calls == 1 and fulls == 0, tostring(touch_on))
+    up(BACK); up(FWD)
+    Core.toggleTouch() -- back on
+    check("... and back on for the next part", touch_on == true and Core.touch_user_off == false)
+    conf().actions.combo = { full_refresh = true }
+    clear()
+end)
+
 -- B3: holding both toggles touch off.
 local log_from
 step(0.6, function()
