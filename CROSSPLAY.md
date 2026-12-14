@@ -4,10 +4,19 @@ Asir's fork of [KOReader](https://github.com/koreader/koreader) for the **Pocket
 server and reader features of his CrossPlay firmware for the XTEINK X4 Pro (a CrossPoint fork that merged
 [ma-r-s/crossplay](https://github.com/ma-r-s/crossplay)).
 
-Upstream KOReader is untouched. Everything this fork adds is a plugin in `plugins/` plus
-`tools/crossplay/` and the release workflow, so the branch rebases onto upstream without conflicts. The
-Verta's device support itself is upstream's ([#16438](https://github.com/koreader/koreader/pull/16438),
-2026-11-24) and ships only in nightlies so far, in the 32-bit `pocketbookhf` build.
+What goes where (three tiers, since 2026-12-14; before that the rule was "plugins only, upstream untouched"):
+
+| Kind of change | Where it lives |
+| --- | --- |
+| Features (sync, weather, games and apps, AMBOSS, the home screen glue) | Plugins in `plugins/`, as before. |
+| Changes to third-party plugins (Kinda, Bookshelf) | Wrapped from a fork plugin. They update themselves, and a fork of them would have to follow. |
+| Bugs in KOReader's own files, first of all the Verta's device driver | Fixed in the file itself, in git, at its own path (`frontend/...`), as a small commit that can go upstream unchanged. See "Core fixes" below. |
+
+A plugin can only guess around a driver bug: wrap a function, open a time window, undo the effect afterwards.
+The third tier exists so that such a bug is fixed where it is. Everything else is still a plugin, plus
+`tools/crossplay/` and the release workflow. The Verta's device support itself is upstream's
+([#16438](https://github.com/koreader/koreader/pull/16438), 2026-11-24) and ships only in nightlies so far, in
+the 32-bit `pocketbookhf` build.
 
 ## Install on the Verta
 
@@ -23,8 +32,8 @@ Verta's device support itself is upstream's ([#16438](https://github.com/koreade
 
 | What | From | How |
 | --- | --- | --- |
-| KOReader itself (including Verta fixes) | upstream nightlies | Tools > Update, nightly channel |
-| These plugins | this fork's releases | Tools > CrossPlay > Check for CrossPlay updates (or offline from `crossplay-plugins.zip` copied over USB to the device root) |
+| KOReader itself (including upstream's Verta fixes) | upstream nightlies | Tools > Update, nightly channel |
+| These plugins, and this fork's core fixes (they ride inside the crossplay plugin) | this fork's releases | Tools > CrossPlay > Check for CrossPlay updates (or offline from `crossplay-plugins.zip` copied over USB to the device root) |
 
 The plugins are not listed in KOReader's `ota/package.index`, so an upstream update never removes them.
 Third-party plugins marked `ota` in `tools/crossplay/thirdparty.txt` (Kinda, Bookshelf, Glimpse) also come with the CrossPlay
@@ -45,7 +54,7 @@ update, installed only when missing or older than the pinned version (`crossplay
 | Kinda's control centre no longer turns the front light on when opened | `crossplay_kinda.lua` (`installControlCentre`, wraps Kinda's `control_centre.show`): Kinda opens the panel on the first downward pan of a swipe from the top, so the rest of that swipe's pans reached its brightness slider (`Panel:onPan` -> `set_brightness` -> `setIntensity`), which on PocketBook also switches the light on. A new panel now ignores pans until its opening swipe has ended (swipe, pan release or tap; 3 s limit); taps on the slider, - and + and drags started afterwards work as before. Test: `tools/crossplay/controlcentre/run_e2e.sh` (runs the unfixed panel too and requires it to fail). |
 | What is used often is two taps away (Settings > CrossPlay > Send device log now) | Menu rule: the things used often come first and are never behind a page break. (1) `crossplay_home.lua` `menuOrder` puts Games, Apps, CrossPlay, Home screen and Button shortcuts first in Settings > Tools in the Library's menu **and the reader's** (inside a book CrossPlay was row 16 of 21, behind the page break). (2) CrossPlay's menu is nine rows on one page: Send device log now, Sync books now, Refresh news, Bring in reading time from the X4, Check for CrossPlay updates, Home screen, then three groups (Books and news, Wi-Fi and battery, Log and diagnostics) holding the settings; it was 15 flat rows with the log 14th. (3) `crossplay_kinda.lua` `installSettingsRow` makes CrossPlay the first row of Kinda's Settings list (a row of Kinda's own shape, with `refs` = `crossplay/*`, added after Kinda builds the page; Kinda's files are untouched). (4) Dispatcher actions `crossplay_send_log` and `crossplay_check_updates` (next to the existing sync and news ones) can go on any gesture, and Bookshelf's ☰ gets Send log and Sync books after its CrossPlay row (`Home.addBookshelfShortcuts2`, once, setting `crossplay_bookshelf_shortcuts_rev` 2; removing them later is respected). Kinda's Settings also has a search (the magnifier in its header) that finds any entry by name. Test: `tools/crossplay/reach/run_e2e.sh` (taps the real rows, in the Library and in a book). |
 | Wi-Fi off when not in use | `crossplay_wifisaver.lua`: on PocketBook, Wi-Fi goes off on sleep (the firmware does not) and after about a minute without real traffic, which is two 30 s checks. A check compares bytes received (>= 64 KiB) and sent (>= 4 KiB) summed over every non-loopback interface in `/proc/net/dev`, so a download is seen even when the kernel reports no transmit bytes on the interface `/proc/net/wireless` names. A running job holds Wi-Fi open for as long as it lasts: Sync Books, news, updates, AMBOSS bulk downloads and the device log upload (`WifiSaver.hold`), any `MeterUI.run` subprocess or kept meter dialog (`MeterUI.isBusy`), and any in-process HTTP request (`Meter.last_http_at`). The idle line carries the byte delta of the last check and of the session. Switch: Tools > CrossPlay > Wi-Fi and battery. Test: `tools/crossplay/wifisaver/run_test.sh`, `tools/crossplay/wifisaver/run_e2e.sh`. |
-| PocketBook's own Wi-Fi menu is not a sleep and not a turn of the reader | `crossplay_nativewifi.lua` (wraps `NetworkMgr:turnOnWifi` on the Verta; hooks in `main.lua` `onSuspend`/`onResume` and in buttonshortcuts `watchSensor`/`onResume`): when KOReader's NetConnect cannot reach a known network the firmware runs `net_configurator.app` over KOReader. KOReader is blocked meanwhile; afterwards its queue holds EVT_HIDE/EVT_BACKGROUND and EVT_FOREGROUND/EVT_SHOW (which `pocketbook/device.lua` turns into Suspend and Resume, with no power key) and the firmware's orientation event. That switched Wi-Fi off the moment the menu closed (Wi-Fi saver: "off: sleep (on 0 min)"), logged a false sleep and wake, and could turn the screen by itself (`ROTATION sensor: 0 -> 1 ... 0.9 s after a wake`, device log Dec 12 16:33 ET). For 6 s after every Wi-Fi turn-on (unless the power key asked for a sleep) a Suspend is the menu: Wi-Fi stays on, sensor rotations and the wake sync wait; afterwards the G-sensor is read again (a real turn still happens) and, when the menu was seen, the screen is refreshed in full. Test: `tools/crossplay/nativewifi/run_e2e.sh` (24 checks, including the unguarded run reproducing the log). |
+| PocketBook's own Wi-Fi menu is not a sleep and not a turn of the reader | `crossplay_nativewifi.lua` (wraps `NetworkMgr:turnOnWifi` on the Verta; hooks in `main.lua` `onSuspend`/`onResume` and in buttonshortcuts `watchSensor`/`onResume`; since 2026-12-14 the false sleep is also fixed in the driver itself, see "Core fixes", and this module's window is the net behind it): when KOReader's NetConnect cannot reach a known network the firmware runs `net_configurator.app` over KOReader. KOReader is blocked meanwhile; afterwards its queue holds EVT_HIDE/EVT_BACKGROUND and EVT_FOREGROUND/EVT_SHOW (which `pocketbook/device.lua` turns into Suspend and Resume, with no power key) and the firmware's orientation event. That switched Wi-Fi off the moment the menu closed (Wi-Fi saver: "off: sleep (on 0 min)"), logged a false sleep and wake, and could turn the screen by itself (`ROTATION sensor: 0 -> 1 ... 0.9 s after a wake`, device log Dec 12 16:33 ET). For 6 s after every Wi-Fi turn-on (unless the power key asked for a sleep) a Suspend is the menu: Wi-Fi stays on, sensor rotations and the wake sync wait; afterwards the G-sensor is read again (a real turn still happens) and, when the menu was seen, the screen is refreshed in full. Test: `tools/crossplay/nativewifi/run_e2e.sh` (24 checks, including the unguarded run reproducing the log). |
 | X4 Pro reading time in KOReader's statistics | `crossplay_x4stats.lua`: on a Wi-Fi connect in the library (at most every 30 min), by hand (Tools > CrossPlay > Bring in reading time from the X4), and on closing a book when some X4 books wait and the statistics know a book more than at the last import (`onCloseDocument`; test: `tools/crossplay/x4stats/run_close_e2e.sh`). |
 | Lighting and rotation from the corner (the X4's double-click habit) | `crossplay_corner.lua`: in a book, one tap on the bottom-right corner, or on the right third of the status bar, opens the rotation menu (90° CCW, Invert, 90° CW) at the finger; two taps turn night mode on or off. The rest of the bar still cycles. Switch: Tools > CrossPlay > Corner shortcuts in a book (on). |
 | Temporary files | `crossplay_tmp.lua`: everything temporary goes in `<data>/cache/crossplay/`, never `<data>/cache/` itself, whose files KOReader's document cache snapshots and sorts on every book close (a file deleted in between made closing a book fail). |
@@ -125,11 +134,76 @@ Tests: `tools/crossplay/devlog/run_test.sh` (pure logic, mutation-checked) and
 `tools/crossplay/devlog/devlog_e2e_test.lua` (headless, against a live reader-inbox: needs `DEVLOG_SERVER`,
 `DEVLOG_USER`, `DEVLOG_KEY`, `DEVLOG_FILE`).
 
+## Core fixes
+
+`plugins/crossplay.koplugin/core/fixes.txt` lists the KOReader core files this fork has fixed, one line each:
+module, path, and the sha256 of upstream's file the fix was made from. The fix itself is an ordinary commit to
+the file at its own path.
+
+| Fix | File | What it replaces |
+| --- | --- | --- |
+| The firmware's Wi-Fi menu is not a sleep (2026-12-14) | `frontend/device/pocketbook/device.lua` | `NetConnect()` blocks while the firmware runs its network UI over KOReader, and the hide/show events of that UI arrive afterwards. Upstream's driver turns them into Suspend and Resume. The driver now expects them around its own `NetConnect()` call (from the call until 2 s after the event loop runs again) and, when KOReader is in front again by then (`IsTaskActive`), does not suspend; the screen gets one flashing refresh. One log line per such event: `PocketBook: hide event after NetConnect, ...`. The sleep half of `crossplay_nativewifi.lua` (its 6 s window) stays as a net until this has run on a Verta; its rotation half is not replaced. |
+
+How a fix reaches a reader, without a compiler and without touching KOReader's folders:
+
+1. A package is built: `tools/crossplay/core/stage.sh` copies each listed file into the crossplay plugin
+   (`core/frontend/...`). Given an unpacked upstream KOReader, it also checks that upstream's file still is the
+   one the fix was made from, and stops the build (exit 3) when it is not. The release workflow and the
+   headless test runner both go through it.
+2. KOReader runs its user patches before it loads the device driver. `patches/1-crossplay-core.lua` (in the
+   full package; on an updated reader the plugin puts it there, and KOReader restarts once, a single time) runs
+   `core/loader.lua`.
+3. The loader hashes KOReader's own file. Only when it is byte for byte the base of the fix does it register
+   the fixed copy (`package.preload`), so `require` hands out the fork's file. Otherwise KOReader's file is
+   used and the log says why. Each start logs one `CrossPlay CORE <module>: ...` line per fix.
+
+So an upstream update (Tools > Update) cannot revert a fix, and a fix never shadows a file upstream has since
+changed: it switches itself off until a CrossPlay release redoes it on the new file. To switch all of it off
+by hand: KOReader's Patch management, or delete `patches/1-crossplay-core.lua`.
+
+Rules for this tier:
+
+- Only bugs, and only where the bug is. No features, no fork-only switches: each fix should be a pull request
+  upstream would take as it is. When upstream has it, remove the line from `fixes.txt` and delete the plugin
+  workaround it replaced.
+- One fix, one commit that touches only upstream's file. After a rebase onto a newer upstream, or a new line:
+  `tools/crossplay/core/update_fixes.sh`.
+- Every fix has a test that runs the real file, and that upstream's file fails.
+- The loader covers modules `require` finds (`frontend/`). Upstream's plugins (`plugins/kosync.koplugin`, ...)
+  are loaded by path and are not covered.
+
+Tests: `tools/crossplay/core/run_test.sh` (loader and plugin rules; staging; the driver fix run on the real
+`device.lua` with InkView stubbed, where upstream's file and four broken variants of the fix must fail),
+`tools/crossplay/core/run_e2e.sh SHOTS` (headless, three starts: patch file installed and one restart, the fixed
+driver handed out by `require`, no second restart) and `tools/crossplay/core/run_update_e2e.sh SHOTS [TAG]` (the
+previous release's plugins and its own updater install a bundle built from this tree).
+
+Next in this tier (each is worked around in a plugin today; none is done):
+
+| In KOReader | Worked around in |
+| --- | --- |
+| `PocketBook:suspend()` sends `REQ_KEYLOCK`, which goes unanswered without the PocketBook desktop | `buttonshortcuts.koplugin/verta_lock.lua` |
+| The firmware's orientation event after its Wi-Fi menu and at wake turns the page | `buttonshortcuts` (`Core.watchSensor`), the rotation half of `crossplay_nativewifi.lua` |
+| `NetConnect()` blocks the reader for seconds on every automatic Wi-Fi turn-on | `crossplay_quietsync.lua` |
+| The driver has no `getNetworkInterfaceName`, and pings `NetMgrPing` every 30 s while Wi-Fi is on | `crossplay_wifisaver.lua` |
+| Setting the front-light level does not move it on firmware 6.12 | `crossplay_light.lua` (logs only) |
+
+Not covered by this tier as built, and still done from plugins: Progress sync only exists inside a book
+(`is_doc_only`), Dispatcher keeps its action table local (`buttonshortcuts` reads it through `debug.getupvalue`),
+and the dictionary list is cached in a local (`amboss_store.lua` clears it the same way). Those want a small
+hook upstream rather than a fix.
+
+Open: one button for everything. KOReader's own files still come through Tools > Update, so a reader can take
+a nightly this fork was never tested with. The plan is for Check for CrossPlay updates to bring a pinned,
+tested upstream nightly as well, once this tier has run on the Verta.
+
 ## Working on it
 
 - Edit and test plugins headless: `tools/crossplay/headless/run.sh TEST.lua [SHOTS]` downloads the newest
   upstream linux nightly (same Lua frontend as the device build), loads the plugins in
-  `tools/crossplay/plugins.txt`, runs KOReader at 1072x1448 under `Xvfb`, and runs TEST.lua inside it.
+  `tools/crossplay/plugins.txt` and the core fixes as a reader would, runs KOReader at 1072x1448 under `Xvfb`,
+  and runs TEST.lua inside it. It never links a plugin over a real folder already in the test home: the
+  updater's cleanup follows links, and a link inside an older release's folder once emptied the source tree.
   `tools/crossplay/headless/smoke.lua` is the check the release workflow runs before publishing.
 - Release: bump `plugins/crossplay.koplugin/crossplay_version.lua`, add `tools/crossplay/notes/<version>.md`,
   then tag `crossplay-v<version>` and push the tag. `.github/workflows/crossplay-release.yml` builds
