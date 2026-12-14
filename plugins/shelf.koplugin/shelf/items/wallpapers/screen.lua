@@ -22,6 +22,7 @@ local Geom = require("ui/geometry")
 local GestureRange = require("ui/gesturerange")
 local InputContainer = require("ui/widget/container/inputcontainer")
 local Sleep = require("shelf/items/wallpapers/sleep")
+local Ship = require("shelf/items/wallpapers/ship")
 local Store = require("shelf/lib/store")
 local TextViewer = require("ui/widget/textviewer")
 local UIManager = require("ui/uimanager")
@@ -106,6 +107,8 @@ Your own pictures: put PNG, JPG, BMP or GIF files in the wallpapers folder, or t
 
 The built-in set is 21 pictures. They download once (about 1 MB over Wi-Fi) and are kept, so a deleted one comes back with Get missing, without Wi-Fi.
 
+Four Pokémon pictures come with CrossPlay and are copied into the folder the first time the app opens. REFRESH, at the bottom left of the grid, looks at the folder again.
+
 Choosing a picture sets the sleep screen to "random image from a folder" and turns the sleep message off. Stop using wallpapers (in the menu) puts your old settings back.
 
 The chosen pictures are copies in the folder .sleep inside wallpapers, so deleting a picture from the library leaves it on the sleep screen until you pick another.
@@ -160,6 +163,7 @@ function Wallpapers:setup()
     self.view = "grid"
     Sleep.mkdirs(self.env, self.paths.library)
     Sleep.sweepPartFiles(self.env, self.paths)
+    self.shipped = Ship.install(self.env, self.paths)
     self:computeWarning()
     self:scan()
     self.view = #self.names == 0 and "offer" or "grid"
@@ -263,6 +267,20 @@ function Wallpapers:getButtons()
     return nil
 end
 
+--- Re-reads the library and copies in any shipped picture that is missing. What the REFRESH control runs.
+function Wallpapers:rescanAll()
+    local added = Ship.install(self.env, self.paths)
+    self:scan()
+    self:rebuild()
+    if added > 0 then
+        self.flash = string.format(_("%d new pictures added."), added)
+    else
+        self.flash = _("List refreshed.")
+    end
+    self:refreshStatus()
+    self:refresh()
+end
+
 function Wallpapers:toggleChoosing()
     self.flash = nil
     self.choosing = not self.choosing
@@ -298,8 +316,11 @@ function Wallpapers:gridLayout(w, h)
     local row_h = thumb_h + caption_h + Draw.S(4)
     local block = ROWS * row_h + (ROWS - 1) * gap
     local top = margin + math.max(0, math.floor((h - 2 * margin - dots_h - block) / 2))
+    -- The refresh control lives on the dots row, at the left edge, so the list can be re-read without
+    -- leaving the grid (pictures copied over USB appear; a shipped set is copied in again).
+    local refresh = { x = margin, y = h - margin - dots_h, w = Draw.S(150), h = dots_h }
     return { margin = margin, gap = gap, cell_w = cell_w, row_h = row_h, thumb_w = thumb_w, thumb_h = thumb_h,
-             caption_h = caption_h, dots_y = h - margin - dots_h, dots_h = dots_h, top = top }
+             caption_h = caption_h, dots_y = h - margin - dots_h, dots_h = dots_h, top = top, refresh = refresh }
 end
 
 --- Rectangles of the six cells on the page: { cell = {x,y,w,h}, thumb = {x,y,w,h}, caption = {x,y,w,h} }.
@@ -501,6 +522,11 @@ function Wallpapers:paintGrid(bb, x, y, w, h)
             Draw.text(bb, label, cx, cy, { size = cap_size, align = "center", maxw = r.caption.w })
         end
     end
+    -- refresh control, left of the page dots
+    if L.refresh then
+        Draw.text(bb, _("REFRESH"), x + L.refresh.x, y + L.refresh.y + (L.refresh.h - Draw.px2size(L.refresh.h * 0.72)) / 2,
+            { size = Draw.px2size(L.refresh.h * 0.72), maxw = L.refresh.w })
+    end
     -- page dots
     local pages = self:pageCount()
     if pages > 1 then
@@ -563,7 +589,7 @@ function Wallpapers:viewButtons(w, h)
         local c = bottomButton(1, 2)
         c.id, c.label, c.filled = "choose", _("CHOOSE A PICTURE"), true
         local r = bottomButton(2, 2)
-        r.id, r.label, r.filled = "rescan", _("LOOK IN THE FOLDER AGAIN"), false
+        r.id, r.label, r.filled = "rescan", _("REFRESH THE LIST"), false
         out = { c, r }
     end
     return out
@@ -673,6 +699,11 @@ end
 
 function Wallpapers:onBodyTap(lx, ly, w, h)
     if self.view == "grid" then
+        local r = self:gridLayout(w, h).refresh
+        if r and lx >= r.x and lx < r.x + r.w and ly >= r.y and ly < r.y + r.h then
+            self:rescanAll()
+            return true
+        end
         local _slot, content = self:cellAt(lx, ly, w, h)
         if not content then return false end
         return self:activateCell(content, false)
@@ -902,8 +933,10 @@ function Wallpapers:press(id)
     elseif id == "choose" then
         self:choosePicture()
     elseif id == "rescan" then
+        local added = Ship.install(self.env, self.paths)
         self:scan()
         self:setView(#self.names == 0 and "add" or "grid")
+        if added > 0 then self.flash = string.format(_("%d new pictures added."), added) end
     end
 end
 
