@@ -1,0 +1,136 @@
+--[[--
+One input router for CrossPlay (0.4): the only wrapper on UIManager.sendEvent.
+
+Before this, ButtonShortcuts (the lock, the power key as sleep, button shortcuts) and CrossPlay (the library
+corners) each wrapped UIManager.sendEvent, so who saw an event first depended on which plugin loaded last. The
+corner wrapper was the outer one, so a tap in the library's top left corner reached the front light toggle even
+while the in-KOReader lock was engaged (the lock draws its sleep screen without pushing a widget, so the library
+still counted as on top), and never reached the lock's idle timer.
+
+Now every part registers a stage under a fixed name, and a tap, a key or any other event meets the stages in the
+same order whatever the load order was:
+
+  1. lock     the in-KOReader lock of direct boot (buttonshortcuts verta_lock.lua): eats input while locked,
+              resets the idle timer otherwise
+  2. power    the power key as sleep (ButtonShortcuts' sleep action)
+  3. window   input while the firmware's own window covers KOReader (crossplay_nativeapp.lua)
+  4. corners  the library's top corners (crossplay_corner.lua)
+  5. keys     button shortcuts (buttonshortcuts Core.onKey)
+
+A stage is fn(event, handler) and returns true to consume the event. Observers (Input.observe) see every event
+after the lock stage has let it through and before the other stages; they never consume. A stage that raises an
+error is logged and counts as "not consumed", except the lock, which fails closed in its own function.
+]]
+
+local logger = require("logger")
+
+local Input = {
+    ORDER = { "lock", "power", "window", "corners", "keys" },
+    stages = {},        -- name -> fn
+    observers = {},     -- list of { name, fn }, in the order they were added
+    errors_logged = {}, -- stage or observer name -> true once its error was logged
+    orig = nil,         -- UIManager.sendEvent before the router
+    wrapper = nil,
+    installed = false,
+    chain_pending = false,
+}
+
+local known = {}
+for _i, name in ipairs(Input.ORDER) do known[name] = true end
+
+local function uimanager() return Input.uimanager or require("ui/uimanager") end
+
+local function logError(name, err)
+    if Input.errors_logged[name] then return end
+    Input.errors_logged[name] = true
+    logger.err("CrossPlay INPUT stage " .. tostring(name) .. " failed (treated as not consumed): " .. tostring(err))
+end
+
+--- "lock > power > window > corners > keys (registered: lock, power, corners, keys)"
+function Input.describe()
+    local reg = {}
+    for _i, name in ipairs(Input.ORDER) do
+        if Input.stages[name] then reg[#reg + 1] = name end
+    end
+    return table.concat(Input.ORDER, " > ") .. " (registered: " .. (#reg > 0 and table.concat(reg, ", ") or "none") .. ")"
+end
+
+local function runObservers(event, handler)
+    for _i, o in ipairs(Input.observers) do
+        local ok, err = pcall(o.fn, event, handler)
+        if not ok then logError("observer " .. o.name, err) end
+    end
+end
+
+--- Walks the stages in ORDER. Returns true when one consumed the event, otherwise calls the original once.
+function Input.dispatch(self, event)
+    if Input.chain_pending then
+        Input.chain_pending = false
+        logger.info("CrossPlay INPUT chain: " .. Input.describe())
+    end
+    local handler = event and event.handler
+    for _i, name in ipairs(Input.ORDER) do
+        local fn = Input.stages[name]
+        if fn then
+            local ok, consumed = pcall(fn, event, handler)
+            if not ok then
+                logError(name, consumed)
+            elseif consumed then
+                return true
+            end
+        end
+        if name == "lock" then runObservers(event, handler) end
+    end
+    return Input.orig(self, event)
+end
+
+local function install()
+    if Input.installed then return end
+    local UIManager = uimanager()
+    Input.orig = UIManager.sendEvent
+    Input.wrapper = function(self, event) return Input.dispatch(self, event) end
+    UIManager.sendEvent = Input.wrapper
+    Input.installed = true
+end
+
+--- Registers the stage `name` (one of ORDER). Registering a name again replaces its function. The chain is
+-- logged once, at the first event after the registrations (again if a stage registers later).
+function Input.register(name, fn)
+    if not known[name] then
+        error("crossplay_input: unknown stage " .. tostring(name) .. " (known: " .. table.concat(Input.ORDER, ", ") .. ")", 2)
+    end
+    if type(fn) ~= "function" then error("crossplay_input: stage " .. name .. " needs a function", 2) end
+    install()
+    Input.stages[name] = fn
+    Input.chain_pending = true
+    return true
+end
+
+--- Registers an observer: fn(event, handler), called after the lock stage and before the others, never consuming.
+function Input.observe(name, fn)
+    if type(fn) ~= "function" then error("crossplay_input: observer " .. tostring(name) .. " needs a function", 2) end
+    install()
+    for _i, o in ipairs(Input.observers) do
+        if o.name == name then o.fn = fn return true end
+    end
+    Input.observers[#Input.observers + 1] = { name = name, fn = fn }
+    return true
+end
+
+--- The sendEvent the router wraps (what runs when no stage consumes), for code that must bypass the stages.
+function Input.original(...)
+    return Input.orig(...)
+end
+
+--- For tests: puts UIManager.sendEvent back (when the router's wrapper is still the one in place) and forgets
+-- every stage, observer and logged error.
+function Input.reset()
+    if Input.installed then
+        local UIManager = uimanager()
+        if UIManager.sendEvent == Input.wrapper then UIManager.sendEvent = Input.orig end
+    end
+    Input.stages, Input.observers, Input.errors_logged = {}, {}, {}
+    Input.orig, Input.wrapper, Input.installed, Input.chain_pending = nil, nil, false, false
+end
+
+return Input

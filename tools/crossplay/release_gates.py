@@ -17,7 +17,7 @@ TP = pathlib.Path.home() / ".cache/crossplay-headless/thirdparty"
 
 def jobs():
     out = []
-    for s in ["battery", "booksync", "core", "devlog", "light", "meter", "news", "quietsync", "wifisaver", "x4stats"]:
+    for s in ["battery", "booksync", "core", "devlog", "input", "light", "meter", "news", "quietsync", "wifisaver", "x4stats"]:
         out.append(("logic " + s, [str(T / s / "run_test.sh")], {}))
     out.append(("logic news feed parse", [str(T / "news/run_feed_parse.sh")], {}))
     out.append(("logic shelf core", ["sh", "-c", "for t in tools/crossplay/shelf/tests/*_core_test.lua; do "
@@ -35,7 +35,7 @@ def jobs():
               "sleep_trace_test", "start_menu_keys_test", "touch_test", "updater_flow_test", "updater_thirdparty_test",
               "verta_lock_test", "verta_lock_screen_test", "verta_lock_touch_test", "verta_lock_seethrough_test",
               "verta_lock_longsleep_test", "verta_lock_status_test", "dispatcher_quickmenu_test",
-              "devhome_desktop_test", "nativeapp_test",
+              "devhome_desktop_test", "nativeapp_test", "input_router_test",
               "wallpapers_ship_test", "smoke"]:
         out.append(("headless " + s, [str(RUN), str(T / "headless" / (s + ".lua")), str(W / s), "150"], {}))
     # Shelf UI: the folders (pinning, hiding) and the items that talk to the sleep screen or the lock.

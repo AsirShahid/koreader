@@ -175,6 +175,24 @@ function NativeApp.miscEvent(orig, this, ev)
     return orig(this, ev)
 end
 
+-- The events of a person using the reader. While the firmware's window covers KOReader they are meant for that
+-- window, not for the page or the library below it.
+local COVERED_INPUT = {
+    onGesture = true, onKeyPress = true, onKeyRepeat = true, onKeyRelease = true, onGenericInput = true,
+}
+
+--- The "window" stage of CrossPlay's input router (crossplay_input.lua): from the firmware's hide event until its
+-- show, KOReader is covered by the firmware's window, so touches and keys that still reach it are dropped.
+function NativeApp.inputStage(_event, handler)
+    local s = S
+    if not (s and s.hidden and COVERED_INPUT[handler]) then return false end
+    if not s.input_logged then
+        s.input_logged = true
+        logger.info("CrossPlay NATIVE input while covered by the firmware's window: dropped " .. tostring(handler))
+    end
+    return true
+end
+
 function NativeApp.install(Device)
     if NativeApp.installed then return true end
     if not NativeWifi.applies(Device) then return false end
@@ -183,6 +201,8 @@ function NativeApp.install(Device)
     local orig = input.handleMiscEv
     input.handleMiscEv = function(this, ev) return NativeApp.miscEvent(orig, this, ev) end
     NativeApp.installed = true
+    local okr, Input = pcall(require, "crossplay_input")
+    if okr then Input.register("window", NativeApp.inputStage) end
     pcall(NativeApp.inventory)
     return true
 end
