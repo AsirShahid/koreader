@@ -106,6 +106,47 @@ check("and no automatic-light advice then", type(shown) == "string" and not show
 check("level 80 seen", grep("after level 80: level=80") == 1)
 check("restored to the starting level", fw.level == 12)
 check("restored warmth", fw.warmth == 40)
+-- 0.4: the firmware holding the level is told once per start, when the burst has ended (never mid-drag).
+local told = {}
+Light.onHeld = function(kind, info) told[#told + 1] = { kind = kind, info = info } end
+local function fresh() Light.held = { level = 0, warmth = 0 }; Light.held_told = {}; told = {}; log = {} end
+fresh(); fw.honour = false; fw.level = 12; fw.on = 1
+powerd:setIntensityHW(30); powerd:setIntensityHW(31)
+check("held: two kept changes are not enough", #told == 0)
+powerd:setIntensityHW(32)
+check("held: never told mid-burst", #told == 0)
+settle()
+check("held: told when the burst ends, with the level it kept", #told == 1 and told[1].kind == "level" and told[1].info.at == 12
+    and told[1].info.steps == 3)
+check("held: and logged", grep("CrossPlay LIGHT held: the firmware kept the level at 12 through 3 changes in a row") == 1)
+powerd:setIntensityHW(33); settle(); powerd:setIntensityHW(34); settle(); powerd:setIntensityHW(35); settle()
+check("held: once per start", #told == 1)
+fresh()
+powerd:setIntensityHW(30); settle(); powerd:setIntensityHW(31); settle()
+fw.honour = true; powerd:setIntensityHW(40); settle(); fw.honour = false
+powerd:setIntensityHW(41); settle(); powerd:setIntensityHW(42); settle()
+check("held: a change that took starts the count again", #told == 0)
+powerd:setIntensityHW(43); settle()
+check("held: ... and three kept presses in a row after it tell", #told == 1)
+fresh()
+for _i = 1, 4 do powerd:setIntensityHW(0); settle() end
+check("held: switching off is not a kept change", #told == 0)
+fresh()
+powerd:setWarmthHW(10); powerd:setWarmthHW(20); powerd:setWarmthHW(30); settle()
+check("held: warmth held is told as warmth", #told == 1 and told[1].kind == "warmth" and told[1].info.at == fw.warmth)
+-- hw_is_frontlight_auto (PocketBook's automatic brightness), where the firmware has it.
+local fake_iv = package.loaded["ffi/inkview"]
+Light.auto_fn = nil
+check("auto: no such call in the firmware -> nil", Light.auto() == nil)
+Light.auto_fn = nil; fake_iv.hw_is_frontlight_auto = function() return 1 end
+check("auto: on", Light.auto() == 1)
+fresh(); fw.level = 12
+powerd:setIntensityHW(50); powerd:setIntensityHW(51); powerd:setIntensityHW(52); settle()
+check("held: says the automatic light is on when the firmware says so", #told == 1 and told[1].info.auto == 1
+    and grep("(automatic brightness: on)") == 1)
+log = {}; Light.logInventory(true)
+check("auto: in the inventory", grep("CrossPlay LIGHT automatic brightness (hw_is_frontlight_auto): on") == 1)
+fake_iv.hw_is_frontlight_auto = nil; Light.auto_fn = nil; Light.onHeld = nil
 os.execute("rm -rf " .. root)
 print(string.format("%d checks, %d failed", total, failed))
 os.exit(failed == 0 and 0 or 1)

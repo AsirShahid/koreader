@@ -141,6 +141,12 @@ function CrossPlay:init()
     pcall(KindaFix.installLockScreenDefault, require("device"))
     -- PocketBook's own Wi-Fi menu is not a sleep and not a turn of the reader (crossplay_nativewifi.lua).
     NativeWifi.install(require("device"), NetworkMgr)
+    -- PocketBook's own control panel, light settings and Bluetooth from CrossPlay, under the same rules
+    -- (crossplay_nativeapp.lua); and the light probe tells the reader when the firmware holds the level.
+    pcall(function() require("crossplay_nativeapp").install(require("device")) end)
+    if Light.onHeld == nil then
+        Light.onHeld = function(kind, info) CrossPlay.lightHeld(kind, info) end
+    end
     -- Bookshelf on the Verta: start menu in one refresh, no "Closing book..." box (crossplay_shelf_tweaks.lua).
     pcall(ShelfTweaks.install, require("device"))
     -- Leaving a book read in another orientation: the shelf takes that orientation so the book parks
@@ -212,6 +218,10 @@ function CrossPlay:onDispatcherRegisterActions()
     })
     Dispatcher:registerAction("crossplay_check_updates", {
         category = "none", event = "CrossPlayCheckUpdates", title = _("CrossPlay: check for updates"), general = true,
+    })
+    -- PocketBook's desktop without a restart (crossplay_devhome.lua), for a gesture or a button.
+    Dispatcher:registerAction("crossplay_pocketbook_desktop", {
+        category = "none", event = "CrossPlayPocketBookDesktop", title = _("CrossPlay: PocketBook desktop (USB, Bluetooth)"), general = true,
     })
     Dispatcher:registerAction("crossplay_news_refresh_all", {
         category = "none", event = "CrossPlayNewsRefreshAll", title = _("CrossPlay: refresh all news"), general = true,
@@ -867,6 +877,11 @@ end
 
 -- News ---------------------------------------------------------------------
 
+function CrossPlay:onCrossPlayPocketBookDesktop()
+    if self:devhomeAvailable() then self:devhome().openDesktop() end
+    return true
+end
+
 function CrossPlay:onCrossPlaySendLog()
     self:sendLogNow()
     return true
@@ -1254,12 +1269,107 @@ function CrossPlay:showAbout()
     })
 end
 
+--- Where PocketBook's automatic light is switched off, from here: its light settings or control panel (InkView),
+--- else its desktop (direct startup, no restart), else the steps by hand. Returns the button text and action.
+function CrossPlay.lightSettingsAction()
+    local NativeApp = require("crossplay_nativeapp")
+    if NativeApp.available("light") then
+        return _("Open light settings"), function() NativeApp.open("light", "front light settings (held level)") end
+    elseif NativeApp.available("panel") then
+        return _("Open control panel"), function() NativeApp.open("panel", "control panel (held level)") end
+    end
+    local okh, Home = pcall(require, "crossplay_devhome")
+    if okh and Home.session() == "hook" then
+        return _("PocketBook desktop"), function() Home.openDesktop() end
+    end
+    return nil
+end
+
+--- The firmware kept the brightness (or warmth) through several changes in a row (crossplay_light.lua): say why,
+--- once per start, with the way to the switch.
+function CrossPlay.lightHeld(kind, info)
+    info = info or {}
+    local what = kind == "warmth" and _("warmth") or _("brightness")
+    local cause
+    if info.auto == 1 then
+        cause = _("PocketBook's automatic light is on, and it sets the light itself.")
+    elseif kind == "warmth" then
+        cause = _("PocketBook's SMARTlight (automatic warmth) is probably on, and it sets the warmth itself.")
+    else
+        cause = _("PocketBook's automatic light is probably on, and it sets the light itself.")
+    end
+    local text = T(_("The %1 stayed at %2 through your last changes.\n\n%3 Turn it off in PocketBook's light settings, and the %1 here works again."),
+        what, tostring(info.at or "?"), cause)
+    local ok_text, action = CrossPlay.lightSettingsAction()
+    if not action then
+        UIManager:show(InfoMessage:new{ text = text .. "\n\n" .. _("Leave KOReader, swipe down from the top of the screen, and in the light panel turn the automatic switch off.") })
+        return
+    end
+    UIManager:show(ConfirmBox:new{ text = text, ok_text = ok_text, cancel_text = _("Not now"), ok_callback = action })
+end
+
+--- Tools > CrossPlay > Direct startup, USB, Bluetooth: the startup switch, PocketBook's desktop without a restart,
+--- and PocketBook's own windows over KOReader.
+function CrossPlay:pocketbookMenu()
+    local NativeApp = require("crossplay_nativeapp")
+    local labels = {
+        panel = _("Control panel (light, Bluetooth, Wi-Fi)"),
+        light = _("Front light settings (automatic light)"),
+        bt = _("Bluetooth"),
+        a2dp = _("Bluetooth headphones"),
+    }
+    local rows = {
+        {
+            text = _("Start straight into KOReader"),
+            help_text = _("Try direct startup for one boot. It stays enabled only if you confirm inside KOReader. For USB file transfer or Bluetooth, the next row opens PocketBook's desktop without a restart."),
+            checked_func = function() return self:devhomeAvailable() and self:devhome().wanted() end,
+            enabled_func = function() return self:devhomeAvailable() end,
+            callback = function()
+                if self:devhomeAvailable() then self:devhome().prompt() end
+            end,
+        },
+        {
+            text = _("PocketBook desktop (USB, Bluetooth; no restart)"),
+            help_text = _("Closes KOReader and opens PocketBook's own home screen: USB file transfer to a computer, Bluetooth pairing, PocketBook's settings. With direct startup kept, the next start is KOReader again; to come back sooner, open KOReader from PocketBook's applications."),
+            enabled_func = function() return self:devhomeAvailable() end,
+            callback = function() self:devhome().openDesktop() end,
+            separator = true,
+        },
+    }
+    for _i, key in ipairs(NativeApp.ORDER) do
+        rows[#rows + 1] = {
+            text_func = function()
+                return NativeApp.available(key) and labels[key] or T(_("%1 (not in this firmware)"), labels[key])
+            end,
+            help_text = T(_("Opens PocketBook's own window over KOReader (InkView %1). New in CrossPlay 0.4: if it does not close, use its own back or close button."), NativeApp.CALLS[key].fn),
+            enabled_func = function() return NativeApp.available(key) end,
+            callback = function()
+                -- After the menu has closed and repainted, so the firmware's window opens over the book or library.
+                UIManager:scheduleIn(0.3, function()
+                    local ok, why = NativeApp.open(key, labels[key])
+                    if not ok and why ~= "open" then
+                        UIManager:show(InfoMessage:new{ text = _("PocketBook did not open it. The log has the details."), timeout = 4 })
+                    end
+                end)
+            end,
+        }
+    end
+    return rows
+end
+
 function CrossPlay:testLight()
     UIManager:show(InfoMessage:new{ text = _("Testing the front light: it will dim, brighten and change warmth for about 10 seconds."), timeout = 3 })
     Light.test(require("device"), function(seconds, fn) UIManager:scheduleIn(seconds, fn) end, function(verdict, shown)
         -- No timeout when the level never moved: the fix is in the text, so it stays until tapped.
         local stuck = verdict:find("same level", 1, true) ~= nil
-        UIManager:show(InfoMessage:new{ text = T(_("Light test done: %1\n\nSending the log to your server."), shown or verdict), timeout = (not stuck) and 4 or nil })
+        local ok_text, action
+        if stuck then ok_text, action = CrossPlay.lightSettingsAction() end
+        if action then
+            UIManager:show(ConfirmBox:new{ text = T(_("Light test done: %1\n\nSending the log to your server."), shown or verdict),
+                ok_text = ok_text, cancel_text = _("Close"), ok_callback = action })
+        else
+            UIManager:show(InfoMessage:new{ text = T(_("Light test done: %1\n\nSending the log to your server."), shown or verdict), timeout = (not stuck) and 4 or nil })
+        end
         UIManager:scheduleIn(1, function() self:sendLogNow() end)
     end)
 end
@@ -1434,13 +1544,11 @@ function CrossPlay:addToMainMenu(menu_items)
                 keep_menu_open = true,
             },
             {
-                text = _("Start straight into KOReader"),
-                help_text = _("Try direct startup for one boot. It stays enabled only if you confirm inside KOReader. For USB file transfer, turn this off and restart the device."),
-                checked_func = function() return self:devhomeAvailable() and self:devhome().wanted() end,
-                enabled_func = function() return self:devhomeAvailable() end,
-                callback = function()
-                    if self:devhomeAvailable() then self:devhome().prompt() end
-                end,
+                -- One row for both, so CrossPlay's list stays one page (11 rows; tools/crossplay/headless/reach_test.lua).
+                text = _("Direct startup, USB, Bluetooth"),
+                help_text = _("Start straight into KOReader; PocketBook's desktop for USB file transfer and Bluetooth, without a restart; PocketBook's control panel, light settings and Bluetooth over KOReader."),
+                enabled_func = function() return require("device"):isPocketBook() end,
+                sub_item_table_func = function() return self:pocketbookMenu() end,
                 separator = true,
             },
             {

@@ -16,6 +16,7 @@ UIManager:scheduleIn(1.5, function()
     os.execute("rm -rf '" .. root .. "'")
     os.execute("mkdir -p '" .. root .. "/system/bin'")
     Home.base = root
+    Home.handoff = root .. "/crossplay-desktop" -- never the real /tmp marker of the machine running the test
     local file = root .. "/system/bin/bookshelf.app"
     local parked = file .. ".crossplay-off"
     local function write(path, body) local f = io.open(path, "wb"); f:write(body); f:close(); os.execute("chmod 755 '" .. path .. "'") end

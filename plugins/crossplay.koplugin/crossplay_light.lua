@@ -15,6 +15,13 @@ or answers with a fixed value, both look like this. This module writes what the 
     pause after each step because firmware can apply light changes late.
 
 Nothing here changes how the light is set; it only reads and logs. It is installed for PocketBook devices only.
+
+CrossPlay 0.4: the probe also tells the reader. When the firmware keeps its level through HELD_STEPS changes in a
+row (a drag, or button presses, every one ignored), Light.onHeld runs once per start, when the burst has ended (main.lua shows why and offers
+PocketBook's light settings: crossplay_nativeapp.lua). Light.auto() asks libinkview directly whether PocketBook's
+automatic brightness is on (hw_is_frontlight_auto, SDK inkview.h), where the firmware has the call; it is logged
+with the inventory. The Verta's own log of Dec 11 to 14 shows neither problem: 183 level changes, none kept, and
+no automatic-light key in global.cfg.
 ]]
 
 local lfs = require("libs/libkoreader-lfs")
@@ -27,6 +34,10 @@ local Light = {
     lines = 0,
     installed = false,
     inventory_logged = false,
+    HELD_STEPS = 3,
+    held = { level = 0, warmth = 0 }, -- changes in a row the firmware kept, by kind
+    held_told = {},
+    onHeld = nil, -- function(kind, info) set by main.lua
 }
 
 local function inkview()
@@ -43,6 +54,27 @@ function Light.state()
         return ok and tonumber(v) or "err"
     end
     return { level = get("GetFrontlightState"), on = get("GetFrontlightEnabled"), warmth = get("GetFrontlightColor") }
+end
+
+--- PocketBook's automatic brightness as libinkview reports it (hw_is_frontlight_auto: 1 on, 0 off), or nil where
+--- the firmware has no such call.
+function Light.auto()
+    if Light.auto_fn == nil then
+        local iv = inkview()
+        local fn = false
+        if type(iv) == "table" then
+            fn = type(iv.hw_is_frontlight_auto) == "function" and iv.hw_is_frontlight_auto or false
+        elseif iv then
+            local ok_ffi, ffi = pcall(require, "ffi")
+            if ok_ffi then pcall(ffi.cdef, "int hw_is_frontlight_auto(void);") end
+            local ok, f = pcall(function() return iv.hw_is_frontlight_auto end)
+            fn = ok and f or false
+        end
+        Light.auto_fn = fn
+    end
+    if not Light.auto_fn then return nil end
+    local ok, v = pcall(Light.auto_fn)
+    return ok and tonumber(v) or nil
 end
 
 function Light.fmt(s)
@@ -114,6 +146,9 @@ function Light.logInventory(force)
     Light.inventory_logged = true
     for _, l in ipairs(Light.sysfs()) do logger.info("CrossPlay LIGHT node " .. l) end
     for _, l in ipairs(Light.configLines()) do logger.info("CrossPlay LIGHT cfg " .. l) end
+    local auto = Light.auto()
+    logger.info("CrossPlay LIGHT automatic brightness (hw_is_frontlight_auto): "
+        .. (auto == nil and "no such call in this firmware" or auto ~= 0 and "on" or "off"))
 end
 
 function Light.note(text)
@@ -159,6 +194,7 @@ function Light.flush()
     end
     if b.ignored > 0 then text = text .. string.format(" (firmware kept its value on %d of %d)", b.ignored, b.steps) end
     Light.note(text)
+    Light.checkHeld(b.kind, b.after)
 end
 
 --- One change KOReader made (kind "level" or "warmth"), with the firmware's state before and after.
@@ -172,8 +208,25 @@ function Light.record(kind, v, before, after)
     b.steps = b.steps + 1
     b.last = v
     b.after = after
-    if ignored(kind, v, after) then b.ignored = b.ignored + 1 end
+    local kept = ignored(kind, v, after)
+    if kept then b.ignored = b.ignored + 1 end
+    Light.held[kind] = kept and (Light.held[kind] or 0) + 1 or 0
     Light.schedule(Light.BURST_S, Light.flush)
+end
+
+--- At the end of a burst (never mid-drag): the firmware kept its value through HELD_STEPS changes in a row.
+function Light.checkHeld(kind, after)
+    if (Light.held[kind] or 0) < Light.HELD_STEPS or Light.held_told[kind] then return end
+    Light.held_told[kind] = true
+    local at = type(after) == "table" and tonumber(kind == "level" and after.level or after.warmth) or nil
+    local auto = Light.auto()
+    logger.info(string.format("CrossPlay LIGHT held: the firmware kept the %s at %s through %d changes in a row "
+        .. "(automatic brightness: %s); telling the reader once", kind, tostring(at), Light.held[kind],
+        auto == nil and "unknown" or auto ~= 0 and "on" or "off"))
+    if Light.onHeld then
+        local ok, err = pcall(Light.onHeld, kind, { at = at, steps = Light.held[kind], auto = auto })
+        if not ok then logger.warn("CrossPlay LIGHT held notice failed:", err) end
+    end
 end
 
 --- Wraps the power device's level and warmth setters with before/after logging. PocketBook only.

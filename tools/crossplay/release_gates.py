@@ -35,6 +35,7 @@ def jobs():
               "sleep_trace_test", "start_menu_keys_test", "touch_test", "updater_flow_test", "updater_thirdparty_test",
               "verta_lock_test", "verta_lock_screen_test", "verta_lock_touch_test", "verta_lock_seethrough_test",
               "verta_lock_longsleep_test", "verta_lock_status_test", "dispatcher_quickmenu_test",
+              "devhome_desktop_test", "nativeapp_test",
               "wallpapers_ship_test", "smoke"]:
         out.append(("headless " + s, [str(RUN), str(T / "headless" / (s + ".lua")), str(W / s), "150"], {}))
     # Shelf UI: the folders (pinning, hiding) and the items that talk to the sleep screen or the lock.

@@ -127,10 +127,11 @@ local function listChecks(where, tag)
     local ok = true
     for k, w in ipairs(want) do if not (names[k + 1] or ""):find(w, 1, true) then ok = false end end
     check(where .. ": then what it includes, the log, Sync just one, updates and Home screen", ok, table.concat(names, " | "))
-    -- 0.3.21 put "Start straight into KOReader" (item 47) after the corner switch.
+    -- 0.3.21 put "Start straight into KOReader" (item 47) after the corner switch; 0.4 (item 73) made it the group
+    -- "Direct startup, USB, Bluetooth" with PocketBook's desktop and windows, so the list stays one page.
     local groups = (names[7] or "") .. "|" .. (names[8] or "") .. "|" .. (names[9] or "") .. "|" .. (names[10] or "") .. "|" .. (names[11] or "")
     check(where .. ": then the corner switch, direct startup and three named groups",
-        groups == "Corner shortcuts in a book|Start straight into KOReader|Books and news|Wi-Fi and battery|Log and diagnostics", groups)
+        groups == "Corner shortcuts in a book|Direct startup, USB, Bluetooth|Books and news|Wi-Fi and battery|Log and diagnostics", groups)
     shot("reach-" .. tag .. "-crossplay")
     return true
 end

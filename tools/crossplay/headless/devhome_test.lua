@@ -13,12 +13,19 @@ UIManager:scheduleIn(1.0, function()
     local base = os.getenv("KO_HOME") .. "/devhome-test"
     assert(lfs.mkdir(base))
     DeviceHome.base = base
+    DeviceHome.handoff = base .. "/crossplay-desktop" -- never the real /tmp marker of the machine running the test
     local Device = require("device")
     local cp = require("apps/filemanager/filemanager").instance.crossplay
     local items = {}
     cp:addToMainMenu(items)
     local function find(key)
-        for _, row in ipairs(items.crossplay.sub_item_table) do if row.text == key then return row end end
+        for _, row in ipairs(items.crossplay.sub_item_table) do
+            if row.text == key then return row end
+            -- 0.4: the startup switch is in the group "Direct startup, USB, Bluetooth".
+            if row.sub_item_table_func and row.text == "Direct startup, USB, Bluetooth" then
+                for _i, sub in ipairs(row.sub_item_table_func()) do if sub.text == key then return sub end end
+            end
+        end
     end
     local row = find("Start straight into KOReader")
     local ok, enabled = pcall(row.enabled_func)
@@ -68,8 +75,10 @@ UIManager:scheduleIn(1.0, function()
         box.movable[1][1][3].buttons[1][col].callback()
     end
     local function boot()
+        os.remove(DeviceHome.handoff) -- every boot here is a new start: /tmp is empty
         local pipe = assert(io.popen("'" .. f .. "' 'two words'"))
-        local out = pipe:read("*l"); pipe:close(); return out
+        -- All of it: the v2 shortcut runs the desktop after KOReader, and a closed pipe would make it fail to write.
+        local out = pipe:read("*a"); pipe:close(); return out:match("^[^\n]*")
     end
     row.callback()
     local confirm = top()
