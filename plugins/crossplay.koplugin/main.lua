@@ -53,6 +53,7 @@ local NativeWifi = require("crossplay_nativewifi")
 local Corner = require("crossplay_corner")
 local ShelfTweaks = require("crossplay_shelf_tweaks")
 local Touch = require("crossplay_touch")
+local Caps = require("crossplay_device")
 local SyncAll = require("crossplay_syncall")
 
 -- Home-screen defaults (crossplay_home.lua) at load time, before any plugin's init runs: Kinda reads its
@@ -130,6 +131,11 @@ function CrossPlay:init()
             end)
         end)
         if not okc then logger.warn("CrossPlay CORE check failed:", errc) end
+    end
+    -- What this reader needs, once per start (crossplay_device.lua).
+    if not CrossPlay.device_logged then
+        CrossPlay.device_logged = true
+        logger.info(Caps.describe(require("device")))
     end
     -- Kinda's Before you go: the X goes home once the book is marked finished (crossplay_books.lua).
     pcall(Books.installBeforeYouGo)
@@ -1413,7 +1419,7 @@ end
 --- The PocketBook desktop swap is only meaningful on a PocketBook.
 function CrossPlay:devhomeAvailable()
     local Device = require("device")
-    return Device.model == "PB635" and Device:isPocketBook()
+    return Caps.has("supports_guarded_boot", Device) and Caps.has("pocketbook", Device)
 end
 
 function CrossPlay:devhome()
@@ -1547,7 +1553,7 @@ function CrossPlay:addToMainMenu(menu_items)
                 -- One row for both, so CrossPlay's list stays one page (11 rows; tools/crossplay/headless/reach_test.lua).
                 text = _("Direct startup, USB, Bluetooth"),
                 help_text = _("Start straight into KOReader; PocketBook's desktop for USB file transfer and Bluetooth, without a restart; PocketBook's control panel, light settings and Bluetooth over KOReader."),
-                enabled_func = function() return require("device"):isPocketBook() end,
+                enabled_func = function() return Caps.has("pocketbook_menu") end,
                 sub_item_table_func = function() return self:pocketbookMenu() end,
                 separator = true,
             },
@@ -1679,7 +1685,7 @@ function CrossPlay:addToMainMenu(menu_items)
                     {
                         text = _("Test front light (writes to the log)"),
                         help_text = _("Sets the light low, high, warm and cool, a few seconds apart, notes what the reader reports after each step, puts your setting back, and sends the log to your server."),
-                        enabled_func = function() return require("device"):isPocketBook() end,
+                        enabled_func = function() return Caps.has("light_probe") end,
                         callback = function() self:testLight() end,
                     },
                     {

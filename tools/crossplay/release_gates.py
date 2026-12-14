@@ -17,7 +17,7 @@ TP = pathlib.Path.home() / ".cache/crossplay-headless/thirdparty"
 
 def jobs():
     out = []
-    for s in ["battery", "booksync", "core", "devlog", "input", "light", "meter", "news", "quietsync", "wifisaver", "x4stats"]:
+    for s in ["battery", "booksync", "core", "devlog", "device", "input", "light", "meter", "news", "quietsync", "wifisaver", "x4stats"]:
         out.append(("logic " + s, [str(T / s / "run_test.sh")], {}))
     out.append(("logic news feed parse", [str(T / "news/run_feed_parse.sh")], {}))
     out.append(("logic shelf core", ["sh", "-c", "for t in tools/crossplay/shelf/tests/*_core_test.lua; do "

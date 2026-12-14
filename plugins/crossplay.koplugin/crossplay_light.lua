@@ -26,6 +26,7 @@ no automatic-light key in global.cfg.
 
 local lfs = require("libs/libkoreader-lfs")
 local logger = require("logger")
+local Caps = require("crossplay_device")
 local has_gettext, gettext = pcall(require, "gettext")
 local _ = has_gettext and gettext or function(text) return text end
 
@@ -232,7 +233,7 @@ end
 --- Wraps the power device's level and warmth setters with before/after logging. PocketBook only.
 function Light.install(Device)
     if Light.installed then return false end
-    if not (Device and Device.isPocketBook and Device:isPocketBook() and Device:hasFrontlight()) then return false end
+    if not (Device and Caps.has("light_probe", Device) and Device:hasFrontlight()) then return false end
     local powerd = Device:getPowerDevice()
     if not powerd then return false end
     Light.installed = true
@@ -274,7 +275,7 @@ end
 function Light.installNotices(ui)
     if not ui or ui._crossplay_light_notices then return false end
     local Device = require("device")
-    if not (Device:isPocketBook() and Device:hasFrontlight()) then return false end
+    if not (Caps.has("light_probe", Device) and Device:hasFrontlight()) then return false end
     local UIManager = require("ui/uimanager")
     local Notification = require("ui/widget/notification")
     ui._crossplay_light_notices = true

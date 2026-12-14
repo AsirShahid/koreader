@@ -20,6 +20,7 @@ before. Library swipes, which open the panel after the swipe has ended, are not 
 
 local UIManager = require("ui/uimanager")
 local logger = require("logger")
+local Caps = require("crossplay_device")
 local has_gettext, gettext = pcall(require, "gettext")
 local _ = has_gettext and gettext or function(text) return text end
 
@@ -132,7 +133,7 @@ end
 -- wallpaper"). Off on the PB635 while never set; Tools > Kinda > "Lock screen: time, date and quote" turns it
 -- back on, and that choice is kept. Returns true when it wrote the setting.
 function Kinda.installLockScreenDefault(Device)
-    if not (Device and Device.model == "PB635") then return false end
+    if not (Device and Caps.has("kinda_lock_overlay_off", Device)) then return false end
     local t = G_reader_settings:readSetting("kinda")
     if type(t) ~= "table" then t = {} end
     if t.lock_screen ~= nil then return false end

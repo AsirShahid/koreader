@@ -20,6 +20,7 @@ radio's power (inkview WiFiPower(0), the counterpart of the WiFiPower(1) KOReade
 ]]
 
 local logger = require("logger")
+local Caps = require("crossplay_device")
 
 local WifiSaver = {
     CHECK_S = 30,
@@ -166,7 +167,7 @@ function WifiSaver.deps()
 end
 
 function WifiSaver.applies(Device)
-    return WifiSaver.force or (Device and Device.isPocketBook and Device:isPocketBook()) or false
+    return WifiSaver.force or (Device ~= nil and Caps.has("wifi_saver", Device)) or false
 end
 
 local function iface(d)
