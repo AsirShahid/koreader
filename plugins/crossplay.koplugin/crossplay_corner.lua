@@ -21,7 +21,6 @@ it enabled globally, is left off, and the rest of the status bar still cycles.
 Switch: Tools > CrossPlay > Corner shortcuts in a book.
 ]]
 
-local Dispatcher = require("dispatcher")
 local Event = require("ui/event")
 local Geom = require("ui/geometry")
 local UIManager = require("ui/uimanager")
@@ -84,7 +83,7 @@ local function rotationMenu(apply)
     local text_w = dialog_w - icon_size - pad * 3
 
     local rows = VerticalGroup:new{}
-    local dialog
+    local holder
     for _i, e in ipairs(TURNS) do
         local row = HorizontalGroup:new{
             align = "center",
@@ -106,13 +105,14 @@ local function rotationMenu(apply)
             TapRow = { GestureRange:new{ ges = "tap", range = function() return item.dimen end } },
         }
         function item:onTapRow()
-            UIManager:close(dialog)
+            UIManager:close(holder)
             apply(e.step)
             return true
         end
         rows[#rows + 1] = item
     end
-    dialog = FrameContainer:new{
+    local dialog = FrameContainer:new{
+        background = require("ffi/blitbuffer").COLOR_WHITE,
         padding = pad,
         margin = 0,
         bordersize = Size.border.window,
@@ -120,7 +120,7 @@ local function rotationMenu(apply)
         width = dialog_w,
         rows,
     }
-    local holder = CenterContainer:new{
+    holder = CenterContainer:new{
         dimen = Geom:new{ w = Screen:getWidth(), h = Screen:getHeight() },
         dialog,
     }
@@ -151,11 +151,17 @@ end
 local function showLibraryRotation(ges)
     local Screen = require("device").screen
     return rotationMenu(function(step)
-        local FM = require("apps/filemanager/filemanager").instance
-        if not FM or G_reader_settings:isTrue("lock_rotation") then return end
+        local visible = Corner.libraryOnTop()
+        if not visible then return end
+        local fm = require("apps/filemanager/filemanager").instance
         local mode = bit.band(Screen:getRotationMode() + step, 3)
-        FM:onSetRotationMode(mode)
-        G_reader_settings:saveSetting("fm_rotation_mode", mode)
+        -- Bookshelf rebuilds its own layout. Keep the browser and its touch zones
+        -- underneath it sized correctly as well, including the next corner tap.
+        visible:onSetRotationMode(mode)
+        if visible ~= fm then fm:rotate() end
+        if not G_reader_settings:isTrue("lock_rotation") then
+            G_reader_settings:saveSetting("fm_rotation_mode", mode)
+        end
         logger.info("CrossPlay CORNER library: rotation " .. mode)
     end)
 end
@@ -178,7 +184,13 @@ local function tapWith(ges, show)
         if time.to_ms(now - pending.at) <= Corner.DOUBLE_TAP_MS then
             Corner.cancel()
             local on = not G_reader_settings:isTrue("night_mode")
-            UIManager:sendEvent(Event:new("ToggleNightMode"))
+            -- Bookshelf observes the change but the device listener lives in
+            -- FileManager underneath it. sendEvent alone stops at the shelf.
+            if show == showLibraryRotation then
+                UIManager:broadcastEvent(Event:new("ToggleNightMode"))
+            else
+                UIManager:sendEvent(Event:new("ToggleNightMode"))
+            end
             logger.info("CrossPlay CORNER two taps: night mode " .. (on and "on" or "off"))
             return true
         end
@@ -273,8 +285,10 @@ local LIB_ROTATE = {
 
 --- One tap in the library's top-left corner: the front light, as the bottom-left does in a book.
 function Corner.onLightTap()
-    Dispatcher:init()
-    local ok, err = pcall(Dispatcher.execute, Dispatcher, { toggle_frontlight = true })
+    -- Send directly to the host when the shelf is covering FileManager.
+    local fm = require("apps/filemanager/filemanager").instance
+    if not fm then return false end
+    local ok, err = pcall(fm.handleEvent, fm, Event:new("ToggleFrontlight"))
     if not ok then logger.warn("CrossPlay CORNER front light failed:", err) end
     logger.info("CrossPlay CORNER library top left: front light toggled")
     return true
@@ -319,16 +333,19 @@ function Corner.installLibrary(ui)
     return true
 end
 
---- The FileManager instance when it is the topmost non-toast window, else nil.
+--- The visible library surface only. Bookshelf is a separate full-screen
+-- widget above FileManager. Never intercept touches through a menu or reader.
 local function libraryOnTop()
     local FM = package.loaded["apps/filemanager/filemanager"]
     local inst = FM and FM.instance
-    if not inst then return nil end
-    local UIManager = require("ui/uimanager")
+    if not inst or not inst._crossplay_lib_installed then return nil end
     local stack = UIManager._window_stack
     for i = #stack, 1, -1 do
         local w = stack[i].widget
-        if not w.toast then return (w == inst) and inst or nil end
+        if not w.toast then
+            if w == inst or (w.name == "bookshelf" and w.onSetRotationMode) then return w end
+            return nil
+        end
     end
     return nil
 end

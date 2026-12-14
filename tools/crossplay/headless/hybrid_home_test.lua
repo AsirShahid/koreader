@@ -158,6 +158,69 @@ elseif phase == "b" then
         check("Home screen menu: four rows", rows == "Kindle-style (Kinda) | Bookshelf + Kinda's reading menus | Bookshelf | KOReader's file browser", rows)
         check("Tools row title names the hybrid", title == "Home screen: Bookshelf + Kinda's reading menus", title)
         shot("hybrid-bookshelf")
+    end)
+    -- The shelf is a full-screen window ABOVE FileManager. Both taps previously
+    -- escaped to the shelf's Settings shortcut despite passing the bare FM test.
+    local listener, oldLight, lights, shelf
+    local screen = require("device").screen
+    step(0.2, function()
+        shelf = top()
+        -- Count actual delivery to KOReader’s device listener, not just a gesture match.
+        listener = FM.instance.devicelistener
+        oldLight, lights = listener.onToggleFrontlight, 0
+        listener.onToggleFrontlight = function() lights = lights + 1; return true end
+        tapAt(40, 30)
+    end)
+    step(0.5, function()
+        clearNotices()
+        check("shelf left tap dispatches light once, not Settings", lights == 1 and top() == shelf, stack())
+        if topName() == "kinda_settings" then tapKey("Home") end
+    end)
+    for _, turn in ipairs({ { 3, 1, "portrait" }, { 1, 0, "landscape" } }) do
+        step(0.4, function() tapAt(screen:getWidth() - 40, 30) end)
+        step(0.7, function()
+            local dialog = top()
+            local rows = dialog and dialog[1] and dialog[1][1]
+            local row = rows and rows[turn[1]]
+            check(turn[3] .. ": right tap opens rotation on Bookshelf", row and row.onTapRow ~= nil, stack())
+            if not row or not row.onTapRow then
+                if topName() == "kinda_settings" then tapKey("Home") end
+                return
+            end
+            check("rotation labels have an opaque background over book covers",
+                dialog[1].background and dialog[1].background == require("ffi/blitbuffer").COLOR_WHITE)
+            shot("shelf-turn-" .. turn[3])
+            local d = row.dimen
+            tapAt(d.x + math.floor(d.w / 2), d.y + math.floor(d.h / 2))
+        end)
+        step(0.5, function()
+            check(turn[3] .. ": menu closes and shelf redraws in new orientation", top() == shelf
+                and screen:getRotationMode() == turn[2] and shelf._last_geom_w == screen:getWidth()
+                and shelf._last_geom_h == screen:getHeight(), stack())
+            shot("shelf-after-" .. turn[3])
+        end)
+    end
+    local night = G_reader_settings:isTrue("night_mode")
+    for _, expected in ipairs({ not night, night }) do
+        step(0.2, function() tapAt(screen:getWidth() - 40, 30) end)
+        step(0.12, function() tapAt(screen:getWidth() - 40, 30) end)
+        step(0.5, function()
+            check("shelf double tap toggles night without a menu", top() == shelf
+                and G_reader_settings:isTrue("night_mode") == expected, stack())
+            if topName() == "kinda_settings" then tapKey("Home") end
+        end)
+    end
+    step(0.2, function()
+        tapAt(math.floor(screen:getWidth() / 2), 30)
+    end)
+    step(0.5, function()
+        check("top centre still opens Settings", topName() == "kinda_settings", stack())
+        tapAt(40, 30)
+        check("Settings above the shelf owns its taps", lights == 1 and topName() == "kinda_settings", stack())
+        listener.onToggleFrontlight = oldLight
+        if topName() == "kinda_settings" then tapKey("Home") end
+    end)
+    step(0.5, function()
         local bw = top()
         local card = bw and bw._hero_card
         local repo = require("lib/bookshelf_book_repository")
@@ -199,7 +262,28 @@ elseif phase == "b" then
         local SP = require("kinda/settings_page")
         check("toolbar menu button opens Kinda's Settings list", SP.is_shown(), stack())
         shot("hybrid-settings")
-        SP.close_all()
+        local page = top()
+        check("Wi-Fi and Sync is directly below CrossPlay, not inside it", page.rows[1].title == "CrossPlay"
+            and page.rows[2].title == "Wi-Fi and Sync")
+        tapAt(300, page.header_h + math.floor(page.row_h * 1.5))
+    end)
+    step(0.5, function()
+        local list = top()
+        local progress
+        for i, entry in ipairs(list.items or {}) do
+            if entry.text == "Progress sync" then progress = i end
+        end
+        check("in-book Wi-Fi and Sync includes Progress sync", list.title == "Wi-Fi and Sync" and progress, stack())
+        if progress then tapAt(300, list.header_h + math.floor(list.row_h * (progress - 0.5))) end
+    end)
+    step(0.5, function()
+        local list = top()
+        local automatic
+        for _, entry in ipairs(list.items or {}) do
+            if entry.text == "Automatically keep documents in sync" then automatic = true end
+        end
+        check("in-book Progress sync exposes automatic tracking", list.title == "Progress sync" and automatic, stack())
+        require("kinda/settings_page").close_all()
     end)
     step(1.5, function()
         check("Settings list closed, book on top", topName() == "reader", stack())

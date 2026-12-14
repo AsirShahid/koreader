@@ -139,8 +139,10 @@ step(0.9, function() -- the first tap waits 0.4 s for a second one
     end
     check("the menu offers the three turns", target ~= nil)
     if target then
-        target:onTapRow()
+        local d = target.dimen
+        tapAt(d.x + math.floor(d.w / 2), d.y + math.floor(d.h / 2))
         UIManager:_checkTasks()
+        check("tapping a turn dismisses the entire overlay", top() == require("apps/filemanager/filemanager").instance)
         check("a turn changes the library's rotation", Device.screen:getRotationMode() ~= rot,
             rot .. " -> " .. Device.screen:getRotationMode())
         check("and it is kept for the next start",
