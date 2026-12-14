@@ -21,6 +21,12 @@ How it works
     If the first key had a hold action, its press was still pending, so it is simply cancelled
     and no page turn happens at all.
   Page keys with no hold action are never delayed: a short press turns the page instantly.
+  Hold both page buttons (about 1 s, the "hold_combo" trigger; default Toggle touch screen on the Verta):
+    nothing about a single press changes: the first button acts exactly as above. Only once the second button
+    comes down does the pair become a combo. When a hold_combo action is set, the quick both-press refresh runs
+    when the first of the two is released, so holding both for the full time does not flash the screen first;
+    holding the full time runs the hold_combo action instead. With no hold_combo action the quick both-press
+    refresh runs the moment the second button comes down, as before.
   A hold whose actions cannot run where you are (Next chapter in the library) is not intercepted either.
 
 Button navigation (nav_keys, on by default), for readers whose only keys are Home and the page buttons:
@@ -34,9 +40,16 @@ Button navigation (nav_keys, on by default), for readers whose only keys are Hom
 Settings are stored in G_reader_settings under "buttonshortcuts":
   { hold_time = 0.7, undo_first_turn = true, nav_keys = true, defaults_rev = 2,
     actions = { hold_home = <dispatcher table>, hold_menu = ..., hold_page_back = ...,
-                hold_page_fwd = ..., combo = ... } }
+                hold_page_fwd = ..., combo = ..., hold_combo = ... } }
 The dispatcher tables are the same format gestures and profiles use.
-Defaults: both page buttons = full refresh; hold forward = next chapter, hold back = previous chapter.
+Defaults: both page buttons = full refresh; hold forward = next chapter, hold back = previous chapter;
+hold both page buttons = Toggle touch screen where the reader has a touch switch (capability touch_toggle).
+
+Toggle touch screen (action "crossplay_toggle_touch"): switches the touch panel off or on through InkView's
+TouchScreenEnable. The choice is the user's and outlives the lock and a wake (Core.touch_user_off). It is kept in
+memory only, so a restart of KOReader always starts with touch on, and it is turned on again whenever KOReader
+exits or goes to the background (the firmware's own screens need it). The buttons are never affected. Turning
+touch off is refused while no button trigger holds the action, so it can always be turned back on.
 ]]
 
 local Dispatcher = require("dispatcher")
@@ -95,6 +108,7 @@ local Core = {
     sleep_guard_until = nil,
 }
 
+Core.COMBO_HOLD_S = 1.0     -- both page buttons held this long run the hold_combo action
 local POWER_HOLD_MS = 1500   -- a longer hold belongs to the firmware (its power-off screen)
 local AFTER_SLEEP_MS = 3000  -- presses this soon after asking for sleep are the wake press, not a new one
 local AFTER_RESUME_MS = 1500
@@ -664,6 +678,161 @@ function Core.onResumed()
     Core.sleep_guard_until = math.max(Core.sleep_guard_until or 0, monoMs() + AFTER_RESUME_MS)
 end
 
+--- The second page button came down while the first was held. Without a usable hold_combo action this is the
+--- quick both-press as always: its action runs now. With one, the pair waits: released early it runs the quick
+--- action (see comboReleased), held for COMBO_HOLD_S it runs the hold_combo action instead.
+function Core.startCombo(st, other)
+    if not (hasAction("hold_combo") and usableHere("hold_combo")) then
+        Core.execute("combo")
+        return
+    end
+    local cs = { pending = true, st = st, other = other }
+    st.cs, other.cs = cs, cs
+    st.timer = function()
+        st.timer = nil
+        if not cs.pending then return end
+        cs.pending = false
+        Core.execute("hold_combo")
+    end
+    UIManager:scheduleIn(Core.COMBO_HOLD_S, st.timer)
+end
+
+--- One of the two buttons of a waiting pair came up before the hold time: the quick both-press action.
+function Core.comboReleased(cs)
+    if not cs.pending then return end
+    cs.pending = false
+    cancelTimer(cs.st)
+    Core.execute("combo")
+end
+
+----------------------------------------------------------------------------------------------------
+-- Toggle touch screen
+----------------------------------------------------------------------------------------------------
+
+Core.touch_user_off = false -- the user turned the touch panel off (kept in memory: a restart starts with touch on)
+
+--- The touch panel switch, or nil: needs the touch_toggle capability (the Verta) and InkView's switch.
+function Core.touchSwitch()
+    local okd, Device = pcall(require, "device")
+    if not (okd and hasCap("touch_toggle", Device)) then return nil end
+    local okl, Lock = pcall(require, "verta_lock")
+    if not okl or type(Lock) ~= "table" then return nil end
+    local ok, api = pcall(Lock.touchSwitch, Lock)
+    return ok and api or nil
+end
+
+local function touchState(api)
+    local ok, on = pcall(api.get)
+    if ok and type(on) == "boolean" then return on end
+end
+
+--- A short notice that goes away by itself (a toast: any key closes it, nothing to tap).
+function Core.touchNotice(text, timeout)
+    local ok, err = pcall(function()
+        local Notification = require("ui/widget/notification")
+        UIManager:show(Notification:new{ text = text, timeout = timeout or 3 })
+    end)
+    if not ok then logger.warn("ButtonShortcuts TOUCH notice failed:", err) end
+end
+
+--- Is the action on a key trigger? Touch is only turned off while it is, so it can be turned back on.
+function Core.touchKeyBound()
+    local actions = getConf().actions
+    for _i, trig in ipairs({ "hold_combo", "hold_home", "hold_menu", "hold_page_back", "hold_page_fwd", "combo" }) do
+        local t = actions[trig]
+        if type(t) == "table" and t.crossplay_toggle_touch then return true end
+    end
+    return false
+end
+
+--- The Toggle touch screen action. Returns true when the panel was switched.
+function Core.toggleTouch()
+    local api = Core.touchSwitch()
+    if not api then
+        logger.info("ButtonShortcuts TOUCH toggle: this reader has no touch switch, nothing done")
+        Core.touchNotice(_("Touch screen switch is not available on this device."))
+        return false
+    end
+    -- What the panel really is decides; the remembered choice only stands in when it cannot be read.
+    local on = touchState(api)
+    local turn_on
+    if on ~= nil then turn_on = not on else turn_on = Core.touch_user_off end
+    if not turn_on and not Core.touchKeyBound() then
+        logger.info("ButtonShortcuts TOUCH off refused: no button holds Toggle touch screen to turn it back on")
+        Core.touchNotice(_("Assign Toggle touch screen to a button first, or touch could not be turned back on."), 4)
+        return false
+    end
+    local ok, err = pcall(api.set, turn_on)
+    if not ok then
+        logger.warn("ButtonShortcuts TOUCH switch failed:", err)
+        Core.touchNotice(_("The touch screen could not be switched."))
+        return false
+    end
+    Core.touch_user_off = not turn_on
+    logger.info(turn_on and "ButtonShortcuts TOUCH on: turned on with the buttons"
+        or "ButtonShortcuts TOUCH off: turned off with the buttons (stays off through lock and wake)")
+    if turn_on then
+        Core.touchNotice(_("Touch screen on."))
+    else
+        Core.touchNotice(_("Touch screen off. Hold both page buttons to turn it on."), 4)
+    end
+    return true
+end
+
+--- Touch on for whoever needs it (exit, the firmware's own screens); the user's choice is remembered.
+function Core.touchRestore(why)
+    if not Core.touch_user_off then return end
+    local api = Core.touchSwitch()
+    if api and touchState(api) ~= true and pcall(api.set, true) then
+        logger.info("ButtonShortcuts TOUCH on for " .. tostring(why) .. " (turned off by you; comes back off after a wake)")
+    end
+end
+
+--- After a wake: the firmware's unlock turns the panel on by itself, so the user's choice is put back.
+function Core.touchReapply()
+    if not Core.touch_user_off then return end
+    local api = Core.touchSwitch()
+    if api and touchState(api) ~= false and pcall(api.set, false) then
+        logger.info("ButtonShortcuts TOUCH kept off after the wake (you turned it off)")
+    end
+end
+
+--- Once per start, on a reader with the switch: a panel left off (a crash, a forced restart) is turned on, and
+--- touch is turned on when KOReader exits so PocketBook's own screens are never left without it. Returns true
+--- when installed.
+function Core.installTouchToggle(Device)
+    if Core.touch_installed or not (Device and hasCap("touch_toggle", Device)) then return false end
+    Core.touch_installed = true
+    Core.touch_user_off = false
+    local api = Core.touchSwitch()
+    if api and touchState(api) == false and pcall(api.set, true) then
+        logger.info("ButtonShortcuts TOUCH panel was off at start; turned on")
+    end
+    local orig_exit = Device.exit
+    if type(orig_exit) == "function" then
+        Device.exit = function(self, ...)
+            pcall(Core.touchRestore, "exit")
+            return orig_exit(self, ...)
+        end
+    end
+    return true
+end
+
+--- Hold both page buttons = Toggle touch screen, once, where the reader has the switch. A decision made once per
+--- settings file (touch_toggle_rev), so a user who clears it keeps it cleared.
+function Core.applyTouchDefault(Device)
+    local conf = getConf()
+    if conf.touch_toggle_rev ~= nil then return false end
+    conf.touch_toggle_rev = 1
+    local given = false
+    if hasCap("touch_toggle", Device) and conf.actions.hold_combo == nil then
+        conf.actions.hold_combo = { crossplay_toggle_touch = true }
+        given = true
+    end
+    G_reader_settings:saveSetting(SETTING, conf)
+    return given
+end
+
 -- Returns true when the event has been consumed.
 function Core.onKey(handler, event)
     if Core.tester_open or Core.bypass then
@@ -699,12 +868,17 @@ function Core.onKey(handler, event)
 
     if handler == "onKeyPress" then
         local old = Core.down[name]
-        if old then cancelTimer(old) end
+        if old then
+            cancelTimer(old)
+            if old.cs then old.cs.pending = false end
+        end
         local st = { t0 = now, last = now, repeats = 0, key = key }
         Core.down[name] = st
 
         local dir = PAGE_DIR[name]
-        if dir and hasAction("combo") then
+        -- Evaluated once; with the default combo set, the hold_combo lookup never runs on a single press.
+        local combo_on = dir and (hasAction("combo") or hasAction("hold_combo"))
+        if combo_on then
             for other_name, other in pairs(Core.down) do
                 if other_name ~= name and PAGE_DIR[other_name] and PAGE_DIR[other_name] ~= dir
                         and not other.combo and now - other.last <= STALE_MS then
@@ -717,7 +891,7 @@ function Core.onKey(handler, event)
                     elseif other.snap and other.repeats == 0 and getConf().undo_first_turn then
                         Core.undo(other.snap)
                     end
-                    Core.execute("combo")
+                    Core.startCombo(st, other)
                     return true
                 end
             end
@@ -750,7 +924,7 @@ function Core.onKey(handler, event)
             return true
         end
 
-        if dir and hasAction("combo") and getConf().undo_first_turn and topIsMain() then
+        if combo_on and getConf().undo_first_turn and topIsMain() then
             st.snap = Core.snapshot()
         end
         return false
@@ -770,6 +944,7 @@ function Core.onKey(handler, event)
         Core.down[name] = nil
         if not st then return false end
         cancelTimer(st)
+        if st.cs then Core.comboReleased(st.cs) end
         if st.swallowed then
             if st.nav and not st.discard and not st.combo then
                 local dir = st.nav
@@ -947,6 +1122,12 @@ end
 
 --- Stage 2: the power key as sleep.
 function Core.stagePower(_event, handler)
+    if handler == "onCrossPlayToggleTouch" then
+        -- Taken here like the Sleep action: it must work with any window on top.
+        local ok, err = pcall(Core.toggleTouch)
+        if not ok then logger.err("buttonshortcuts: toggle touch error", err) end
+        return true
+    end
     if handler == "onRequestSuspend" and Core.sleep_action then
         local ok, err = pcall(Core.onSleepAction)
         if not ok then logger.err("buttonshortcuts: sleep action error", err) end
@@ -972,6 +1153,9 @@ function Core.install()
     if Core.installed then return end
     Core.installed = true
     Dispatcher:init()
+    -- Offered wherever the other actions are; on a reader without the switch it says so and does nothing.
+    Dispatcher:registerAction("crossplay_toggle_touch", { category = "none", event = "CrossPlayToggleTouch",
+        title = _("Toggle touch screen"), general = true })
     -- When the firmware's Wi-Fi menu has closed (crossplay_nativewifi.lua), read the G-sensor again: the sensor
     -- turns held back meanwhile come out as a real turn of the reader only if the reader really was turned.
     local NW = nativeWifi()
@@ -1042,6 +1226,7 @@ local TRIGGERS = {
     { "hold_page_back", _("Hold Page back") },
     { "hold_page_fwd", _("Hold Page forward") },
     { "combo", _("Both page buttons") },
+    { "hold_combo", _("Hold both page buttons") },
 }
 
 function ButtonShortcuts:init()
@@ -1051,15 +1236,25 @@ function ButtonShortcuts:init()
     pcall(Core.watchSensor, require("device"))
     local ok, err = pcall(Core.installSleepAction, require("device"))
     if not ok then logger.err("ButtonShortcuts sleep setup failed:", err) end
+    local okt, errt = pcall(function()
+        local Device = require("device")
+        Core.applyTouchDefault(Device)
+        Core.installTouchToggle(Device)
+    end)
+    if not okt then logger.err("ButtonShortcuts touch setup failed:", errt) end
     self.ui.menu:registerToMainMenu(self)
 end
 
 function ButtonShortcuts:onSuspend()
     pcall(Core.traceLocked)
+    -- KOReader going to the background (the firmware's own screens) needs touch; our own lock keeps it off.
+    local lock = Core.verta_lock
+    if not (lock and lock.locked) then pcall(Core.touchRestore, "suspend") end
 end
 
 function ButtonShortcuts:onResume()
     Core.onResumed()
+    pcall(Core.touchReapply)
     -- Closing the firmware's Wi-Fi menu arrives as a wake: CrossPlay reads the G-sensor once the menu is over.
     local NW = nativeWifi()
     if NW and NW.active() then return end

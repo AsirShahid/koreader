@@ -464,10 +464,15 @@ function Lock:wake(key_name)
     self.locked, self.down, self.last = false, nil, now()
     local pd = device:getPowerDevice()
     if self.light and self.light > 0 then step(pd.setIntensityHW, pd, self.light) end
-    local touch_back = false
+    local touch_back, touch_kept = false, false
     if self.touch_off then
-        local touch = self:touchSwitch()
-        touch_back = touch ~= nil and step(touch.set, true) ~= nil
+        if self.core and self.core.touch_user_off then
+            -- The user turned touch off with the buttons before the lock: the wake does not undo that.
+            touch_kept = true
+        else
+            local touch = self:touchSwitch()
+            touch_back = touch ~= nil and step(touch.set, true) ~= nil
+        end
         self.touch_off = false
     end
     step(device.input.resetState, device.input)
@@ -491,7 +496,7 @@ function Lock:wake(key_name)
     end
     logger.info(string.format('ButtonShortcuts LOCAL WAKE: %s; %.1f s locked, about %.1f s CPU standby; light %s restored%s%s',
         key_name or 'power', time.to_s(elapsed), math.max(0, time.to_s(elapsed - (time.monotonic() - self.mono))),
-        tostring(self.light), touch_back and '; touch panel on' or '', sleeps))
+        tostring(self.light), touch_back and '; touch panel on' or (touch_kept and '; touch panel stays off (you turned it off)' or ''), sleeps))
 end
 
 function Lock:consume(handler, event)
