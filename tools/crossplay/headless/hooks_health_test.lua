@@ -177,9 +177,16 @@ UIManager:scheduleIn(1.5, function()
         "crossplay_bookshelf_shortcuts_rev", "amboss_bookshelf_setup_v1" }
     local saved = {}
     for _i, k in ipairs(flag_keys) do saved[k] = G_reader_settings:readSetting(k) end
-    local real_applies = ShelfTweaks.applies
+    -- The Verta's rules for the Bookshelf hooks, through the device table (crossplay_device.lua) the plugins ask:
+    -- only the capabilities those hooks hang on, so the rest of init stays on the emulator's rules.
+    local Caps = require("crossplay_device")
+    local real_has = Caps.has
+    local VERTA_HOOK_CAPS = { disable_wipe_anim = true, shelf_follows_rotation = true }
     local function asVerta(on)
-        ShelfTweaks.applies = on and function() return true end or real_applies
+        Caps.has = on and function(name, D)
+            if VERTA_HOOK_CAPS[name] then return true end
+            return real_has(name, D)
+        end or real_has
     end
     local function freshFlags()
         G_reader_settings:saveSetting("start_with", "bookshelf") -- so the current-book fallback applies
