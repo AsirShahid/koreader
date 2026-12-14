@@ -123,7 +123,16 @@ function Books.articleClosed(file, ui)
     if not removed and Books.isArticle(G_reader_settings:readSetting("lastfile"), ui) then
         ReadHistory:ensureLastFile()
     end
-    logger.info("CrossPlay BOOKS post closed, not kept in history: " .. (file:match("([^/]+)$") or file))
+    -- What the home screen's current-book card follows: "lastfile", and the order it is taken from. Logged because
+    -- on Dec 14 the card showed the MLB book instead of the one being read, and only this order can say why.
+    local top = {}
+    for _i, item in ipairs(ReadHistory.hist or {}) do
+        top[#top + 1] = item.file:match("([^/]+)$") or item.file
+        if #top == 3 then break end
+    end
+    logger.info(string.format("CrossPlay BOOKS post closed, not kept in history: %s; lastfile %s; history %s",
+        file:match("([^/]+)$") or file, tostring(G_reader_settings:readSetting("lastfile")),
+        #top > 0 and table.concat(top, " | ") or "empty"))
     return true
 end
 
