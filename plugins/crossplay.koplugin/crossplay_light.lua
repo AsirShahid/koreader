@@ -19,8 +19,6 @@ Nothing here changes how the light is set; it only reads and logs. It is install
 
 local lfs = require("libs/libkoreader-lfs")
 local logger = require("logger")
-local UIManager = require("ui/uimanager")
-local Notification = require("ui/widget/notification")
 local has_gettext, gettext = pcall(require, "gettext")
 local _ = has_gettext and gettext or function(text) return text end
 
@@ -224,6 +222,8 @@ function Light.installNotices(ui)
     if not ui or ui._crossplay_light_notices then return false end
     local Device = require("device")
     if not (Device:isPocketBook() and Device:hasFrontlight()) then return false end
+    local UIManager = require("ui/uimanager")
+    local Notification = require("ui/widget/notification")
     ui._crossplay_light_notices = true
 
     local dl = ui.devicelistener
