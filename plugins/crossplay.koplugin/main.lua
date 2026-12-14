@@ -1319,7 +1319,7 @@ function CrossPlay:addToMainMenu(menu_items)
             },
             {
                 text = _("Start straight into KOReader"),
-                help_text = _("Try automatic startup for one boot. PocketBook starts first for sleep and USB, then KOReader opens separately. Choose Keep only after testing sleep."),
+                help_text = _("Try direct startup for one boot. It stays enabled only if you confirm inside KOReader. For USB file transfer, turn this off and restart the device."),
                 checked_func = function() return self:devhomeAvailable() and self:devhome().wanted() end,
                 enabled_func = function() return self:devhomeAvailable() end,
                 callback = function()

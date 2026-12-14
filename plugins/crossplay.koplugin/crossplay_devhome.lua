@@ -1,5 +1,6 @@
--- PocketBook Verta: keep the PocketBook desktop and start KOReader separately.
--- Never require KOReader to start in order to undo a bad boot.
+-- PocketBook Verta: optional, one-boot-at-a-time replacement for the desktop shortcut.
+-- See koreader/koreader#11742. This is NOT a firmware replacement. Stock USB transfer can be
+-- unavailable without the desktop. Never require KOReader to start in order to undo a bad boot.
 local lfs = require("libs/libkoreader-lfs")
 local logger = require("logger")
 local UIManager = require("ui/uimanager")
@@ -23,7 +24,7 @@ local function reader() return Home.base .. "/applications/koreader/reader.lua" 
 -- The firmware sees the override only while the file is named bookshelf.app. Take it out of
 -- service BEFORE exec, not in an exit handler: an early hang or power cycle never reaches one.
 -- All paths are fixed by this module, not taken from arguments or user settings.
-local function oldScript()
+local function script()
     return string.format([=[#!/bin/sh
 # CrossPlay Verta, guarded startup v1
 hook='%s'
@@ -42,37 +43,6 @@ exec "$stock" "$@"
 ]=], Home.file(), parked(), Home.stock, launcher(), reader())
 end
 
--- v1 exec'd KOReader as bookshelf.app: the PB635 accepted Menu key presses but
--- REQ_KEYLOCK stopped producing a lock. Keep the firmware's desktop in its own
--- task. Give it a head start, then launch KOReader in a new process group; if
--- setsid is unavailable, fail back to stock rather than sharing that task.
-local function script()
-    return string.format([=[#!/bin/sh
-# CrossPlay Verta, guarded startup v2
-hook='%s'
-off='%s'
-stock='%s'
-ko='%s'
-reader='%s'
-if [ ! -e "$off" ] && [ ! -L "$off" ] && mv "$hook" "$off"; then
-    sync
-    if [ -x "$ko" ] && [ -x "$reader" ]; then
-        (
-            sleep 5 || exit 1
-            kill -0 "$$" 2>/dev/null || exit 1
-            export CROSSPLAY_BOOT=2
-            if command -v setsid >/dev/null 2>&1; then
-                exec setsid "$ko"
-            else
-                exec busybox setsid "$ko"
-            fi
-        ) </dev/null >/dev/null 2>&1 &
-    fi
-fi
-exec "$stock" "$@"
-]=], Home.file(), parked(), Home.stock, launcher(), reader())
-end
-
 local function kind(path)
     local attr, _, errno = lfs.symlinkattributes(path)
     if not attr then return errno == 2 and "missing" or "unknown" end
@@ -82,7 +52,6 @@ local function kind(path)
     local body = f:read("*a")
     f:close()
     if body == script() then return "ours" end
-    if body == oldScript() then return "v1" end
     if body == Home.LEGACY then return "legacy" end
     return "unknown"
 end
@@ -132,11 +101,6 @@ local function prepare()
     local off = parked()
     local state = kind(off)
     if state == "ours" and executable(off) then return true end
-    if state == "v1" then
-        local saved, err = move(off, off .. ".crossplay-v1")
-        if not saved then return false, err end
-        state = "missing"
-    end
     if state ~= "missing" then return false, _("Cannot safely reuse ") .. off end
     -- Write to the inactive path, close and read back before making it visible to the firmware.
     local f, err = io.open(off, "wb")
@@ -194,7 +158,7 @@ function Home.prompt()
     local state = kind(Home.file())
     if state == "unknown" then return failed(_("Another desktop shortcut is present. Nothing was changed.")) end
     local on = not Home.wanted()
-    local text = _("Start KOReader after PocketBook?\n\nThe desktop starts first for sleep and USB. KOReader follows after a few seconds. If it fails, restart to use PocketBook alone.")
+    local text = _("Try KOReader on the next boot?\n\nUSB file transfer may not work in this mode. After KOReader opens, choose whether to keep it. If startup fails, restart the device to return to PocketBook.")
     if state == "legacy" then
         text = _("The old shortcut has no startup recovery. Save it and restore PocketBook on the next boot? You can then try the new shortcut.")
     elseif not on then
@@ -224,32 +188,14 @@ function Home.onReady(from_hook)
     if mode == "keep" then return keep() end
     if mode ~= "trial" then return end
     UIManager:show(ConfirmBox:new{
-        text = _("Keep starting KOReader after PocketBook?\n\nTest the power button before choosing Keep. If sleep fails, choose Use PocketBook and restart."),
+        text = _("Keep starting in KOReader?\n\nFor USB file transfer, turn off “Start straight into KOReader” in CrossPlay and restart the device."),
         ok_text = _("Keep"), cancel_text = _("Use PocketBook"),
         ok_callback = keep, cancel_callback = function() remember("off") end,
     })
 end
 
 function Home.startup()
-    local boot = os.getenv("CROSSPLAY_BOOT")
-    local active, off = kind(Home.file()), kind(parked())
-    -- Only migrate our exact v1 bytes. Do not revive an old parked shortcut on
-    -- a normal launch (e.g. crash recovery or a previous Restore PocketBook).
-    if active == "v1" or (boot == "1" and active == "missing" and off == "v1") then
-        local mode = G_reader_settings:readSetting(preference)
-        if active == "v1" then
-            local saved, err = move(Home.file(), Home.file() .. ".crossplay-v1")
-            if not saved then return failed(err) end
-        end
-        if mode ~= "keep" and mode ~= "trial" then return end
-        local ok, err = Home.set(true)
-        if not ok then return failed(err) end
-        logger.info("CrossPlay DEVHOME: desktop-first trial armed for next boot")
-        notice(_("Restart the device to try KOReader with PocketBook running for sleep."))
-        return
-    end
-    if boot == "2" then
-        logger.info("CrossPlay DEVHOME: started separately after PocketBook")
+    if os.getenv("CROSSPLAY_BOOT") == "1" then
         Home.armed_this_boot = true
         UIManager:scheduleIn(Home.READY_SECONDS, function() Home.onReady(true) end)
     end
