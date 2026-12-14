@@ -13,6 +13,7 @@ TP="$CACHE/thirdparty"
 "$ROOT/tools/crossplay/thirdparty.sh" "$TP" "$TP/.dl" > "$SHOTS/thirdparty.log" 2>&1 || { cat "$SHOTS/thirdparty.log"; exit 1; }
 H=$(mktemp -d "$CACHE/nav.XXXXXX")
 mkdir -p "$H/books" "$H/plugins"
+printf 'return { home_dir = "%s/books" }\n' "$H" > "$H/settings.reader.lua" # Kinda 2.6+ asks "Where are your books?" 0.5 s after start unless a home folder is set; the test would race it
 python3 - "$H/books" <<'EOF'
 import sys, zipfile, os
 out = sys.argv[1]
