@@ -1,0 +1,74 @@
+# CrossPlay against the newest Kinda and Bookshelf releases, once a week.
+#
+# Kinda and Bookshelf update themselves on the reader, and CrossPlay wraps functions inside them (crossplay_hooks.lua
+# lists each hook). This job downloads their newest releases, makes the headless runs use them in place of the pinned
+# copies (CROSSPLAY_THIRDPARTY_OVERRIDE_DIR, tools/crossplay/thirdparty.sh), and runs smoke, the hook health test (a
+# skipped hook fails it) and every suite that loads Kinda or Bookshelf (tools/crossplay/upstream_check.sh). The job
+# summary names the tags tested and each suite's result; the job fails when anything did. Nothing is installed or
+# published. Only the repository's own GITHUB_TOKEN is used (read access to public releases).
+name: CrossPlay upstream plugins
+
+on:
+  schedule:
+    - cron: "0 9 * * 1" # Mondays, 09:00 UTC (scheduled runs use the default branch)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  upstream:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Packages (as in crossplay-check.yml)
+        run: sudo apt-get install -y -qq luajit xvfb libsdl2-2.0-0 > /dev/null
+
+      - name: Parse-check every plugin file
+        run: |
+          while read -r p; do
+            [ -n "$p" ] || continue
+            find "plugins/$p.koplugin" -name '*.lua' | while read -r f; do
+              luajit -e "assert(loadfile('$f'))" || exit 1
+            done
+          done < tools/crossplay/plugins.txt
+
+      - name: Fetch the newest upstream KOReader nightly (cached by the runner's first run.sh call)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # run.sh downloads the newest linux nightly into ~/.cache/crossplay-headless on its first call.
+          tools/crossplay/headless/run.sh tools/crossplay/headless/smoke.lua "$PWD/prefetch" 120 > prefetch.log 2>&1 || true
+          ls ~/.cache/crossplay-headless
+
+      - name: Resolve and download the newest Kinda and Bookshelf
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tools/crossplay/upstream_plugins.sh "$PWD/upstream-out/upstream" | tee upstream-tags.txt
+          {
+            echo "### Newest upstream releases"
+            while read -r folder repo tag asset pinned; do
+              echo "- $repo **$tag** (pinned in CrossPlay: $pinned)"
+            done < upstream-out/upstream/upstream.list
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Suites on the newest releases (smoke, hook health, Kinda and Bookshelf suites)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: tools/crossplay/upstream_check.sh "$PWD/upstream-out"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: upstream-plugins
+          path: |
+            upstream-out/*.log
+            upstream-out/summary.md
+            upstream-out/results.tsv
+            upstream-out/upstream/upstream.list
+            upstream-out/shots/
+            upstream-tags.txt
+          retention-days: 7

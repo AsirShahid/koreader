@@ -17,6 +17,7 @@ Settings the user already changed are kept.
 ]]
 local lfs = require("libs/libkoreader-lfs")
 local logger = require("logger")
+local Hooks = require("crossplay_hooks")
 
 local M = {}
 M.REV = 1
@@ -159,10 +160,18 @@ M.BOOKSHELF_SHORTCUTS = {
     { id = "cp_crossplay", type = "action", label = "CrossPlay", icon = "\xEF\x80\x93", -- U+F013 cog
       menu_path = { { id = "tools" }, { id = "crossplay" } }, menu_page = true },
 }
+-- A one-time batch that was applied at an earlier start has nothing left to hook: Bookshelf's start menu model is
+-- only looked at when it is loaded already (crossplay_hooks.lua).
+local DONE = { noload = true, idle = { "n/a", "already applied" } }
+
 function M.addBookshelfShortcuts()
-    if G_reader_settings:readSetting("crossplay_bookshelf_shortcuts") then return false end
-    local ok, Model = pcall(require, "lib/bookshelf_start_menu_model")
-    if not ok or type(Model) ~= "table" or not Model.load or not Model.save then return false end
+    if G_reader_settings:readSetting("crossplay_bookshelf_shortcuts") then
+        Hooks.probe("bookshelf.start_menu_shortcuts", DONE)
+        return false
+    end
+    local Model = Hooks.target("bookshelf.start_menu_shortcuts")
+    if not Model then return false end
+    Hooks.confirm("bookshelf.start_menu_shortcuts")
     local items = Model.load() -- seeds Bookshelf's defaults the first time
     local have = {}
     local function walk(list)
@@ -204,9 +213,13 @@ M.BOOKSHELF_SHORTCUTS_2 = {
       action = { crossplay_sync_books = true } },
 }
 function M.addBookshelfShortcuts2()
-    if (tonumber(G_reader_settings:readSetting("crossplay_bookshelf_shortcuts_rev")) or 1) >= 2 then return false end
-    local ok, Model = pcall(require, "lib/bookshelf_start_menu_model")
-    if not ok or type(Model) ~= "table" or not Model.load or not Model.save then return false end
+    if (tonumber(G_reader_settings:readSetting("crossplay_bookshelf_shortcuts_rev")) or 1) >= 2 then
+        Hooks.probe("bookshelf.start_menu_shortcuts_2", DONE)
+        return false
+    end
+    local Model = Hooks.target("bookshelf.start_menu_shortcuts_2")
+    if not Model then return false end
+    Hooks.confirm("bookshelf.start_menu_shortcuts_2")
     local items = Model.load()
     local have, pos = {}, nil
     for k, it in ipairs(items) do
@@ -241,9 +254,13 @@ end
 M.BOOKSHELF_SHORTCUT_SYNCALL = { id = "cp_syncall", type = "action", label = "Sync everything", icon = "\xEF\x83\x82", -- U+F0C2 cloud
     action = { crossplay_sync_all = true } }
 function M.addBookshelfShortcuts3()
-    if (tonumber(G_reader_settings:readSetting("crossplay_bookshelf_shortcuts_rev")) or 1) >= 3 then return false end
-    local ok, Model = pcall(require, "lib/bookshelf_start_menu_model")
-    if not ok or type(Model) ~= "table" or not Model.load or not Model.save then return false end
+    if (tonumber(G_reader_settings:readSetting("crossplay_bookshelf_shortcuts_rev")) or 1) >= 3 then
+        Hooks.probe("bookshelf.start_menu_shortcuts_3", DONE)
+        return false
+    end
+    local Model = Hooks.target("bookshelf.start_menu_shortcuts_3")
+    if not Model then return false end
+    Hooks.confirm("bookshelf.start_menu_shortcuts_3")
     local items = Model.load()
     local have = false
     local function walk(list)

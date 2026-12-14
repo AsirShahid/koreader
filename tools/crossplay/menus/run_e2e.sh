@@ -15,7 +15,7 @@ EXTRA="$TP/kinda.koplugin $TP/bookshelf.koplugin"
 [ -n "${MENUS_OLD_CROSSPLAY:-}" ] && EXTRA="$EXTRA $MENUS_OLD_CROSSPLAY"
 rc=0
 for ph in k b; do
-    KO_EXTRA_PLUGINS="$EXTRA" MENUS_PHASE=$ph KO_HOME_DIR="$H" KO_DISPLAY=":$(( 500 + $$ % 400 ))" \
+    KO_EXTRA_PLUGINS="$EXTRA" MENUS_PHASE=$ph KO_HOME_DIR="$H" KO_DISPLAY="${MENUS_DISPLAY:-:$(( 500 + $$ % 400 ))}" \
         "$ROOT/tools/crossplay/headless/run.sh" "$ROOT/tools/crossplay/headless/menus_test.lua" "$SHOTS" 120 > "$SHOTS/phase-$ph.log" 2>&1
     grep -E '^(CHECK|MENUS )' "$SHOTS/phase-$ph.log"
     grep -h "CrossPlay HOME" "$SHOTS/phase-$ph.log" | sed "s/^/phase $ph LOG: /" | cut -c1-200

@@ -25,7 +25,7 @@ for n in "ABC":
     epub(os.path.join(out, f"Layout {n}.epub"), f"Layout {n}", f"layout-{n}")
 EOF
 rc=0
-D0=$(( 500 + $$ % 400 ))
+D0=${LAYOUT_DISPLAY:-$(( 500 + $$ % 400 ))}
 for ph in 1 2; do
     EXTRA=""
     if [ "$ph" = 2 ]; then

@@ -32,6 +32,7 @@ local UIManager = require("ui/uimanager")
 local ffiutil = require("ffi/util")
 local lfs = require("libs/libkoreader-lfs")
 local logger = require("logger")
+local Hooks = require("crossplay_hooks")
 
 local Books = {}
 
@@ -130,10 +131,13 @@ end
 -- file browser. Let Bookshelf pick first, then look past images for the newest
 -- readable book. Never rewrite KOReader's lastfile, history or document settings.
 function Books.installBookshelfFallback()
-    if G_reader_settings:readSetting("start_with") ~= "bookshelf" then return end
-    local ok, repo = pcall(require, "lib/bookshelf_book_repository")
-    if not ok or type(repo) ~= "table" or repo.crossplay_image_fallback
-        or type(repo.currentFilepath) ~= "function" or type(repo.isBookFile) ~= "function" then return end
+    if G_reader_settings:readSetting("start_with") ~= "bookshelf" then
+        Hooks.note("bookshelf.image_fallback", "n/a", "Bookshelf is not the home screen")
+        return
+    end
+    local repo = Hooks.target("bookshelf.image_fallback")
+    if not repo then return end
+    if repo.crossplay_image_fallback then Hooks.confirm("bookshelf.image_fallback") return end
     local registry = require("document/documentregistry")
     local history = require("readhistory")
     local current = repo.currentFilepath
@@ -150,6 +154,7 @@ function Books.installBookshelfFallback()
         return nil
     end
     repo.crossplay_image_fallback = true
+    Hooks.confirm("bookshelf.image_fallback")
 end
 
 -- Before you go ----------------------------------------------------------------------------------------
@@ -190,11 +195,12 @@ function Books.finishedGoesHome(page, ui)
 end
 
 --- Wraps Kinda's `show` once, so every Before you go page gets `finishedGoesHome`. False when Kinda is not
--- the active home screen (its module is not loadable) or has changed beyond this hook.
+-- the active home screen (its module is not loadable) or has changed beyond this hook (crossplay_hooks.lua:
+-- kinda.before_you_go).
 function Books.installBeforeYouGo()
-    local ok, BYG = pcall(require, "kinda/before_you_go")
-    if not ok or type(BYG) ~= "table" or type(BYG.show) ~= "function" then return false end
-    if BYG.crossplay_wrapped then return true end
+    local BYG = Hooks.target("kinda.before_you_go")
+    if not BYG then return false end
+    if BYG.crossplay_wrapped then Hooks.confirm("kinda.before_you_go") return true end
     BYG.crossplay_wrapped = true
     local show = BYG.show
     BYG.crossplay_orig_show = show -- the tests' way back to Kinda's own, for a run without this hook
@@ -206,6 +212,7 @@ function Books.installBeforeYouGo()
         end
         return shown
     end
+    Hooks.confirm("kinda.before_you_go")
     return true
 end
 

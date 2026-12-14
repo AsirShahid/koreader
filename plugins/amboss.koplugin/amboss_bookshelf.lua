@@ -28,6 +28,24 @@ local T = require("ffi/util").template
 
 local Store = require("amboss_store")
 
+-- Bookshelf's modules this file reaches into, reported to CrossPlay's hook registry (crossplay_hooks.lua) so a
+-- Bookshelf release that renames one shows up in the start line and About instead of failing silently. Without
+-- that plugin it is the plain lookup. Returns the module (nil when it is not usable) and a function that reports
+-- the hook as working once the caller has used the module.
+local function hookModule(id, modname, needs)
+    local okh, Hooks = pcall(require, "crossplay_hooks")
+    if okh and type(Hooks) == "table" and Hooks.SPECS[id] then
+        return Hooks.target(id), function() Hooks.confirm(id) end
+    end
+    local noop = function() end
+    local ok, m = pcall(require, modname)
+    if not ok or type(m) ~= "table" then return nil, noop end
+    for _i, name in ipairs(needs) do
+        if not m[name] then return nil, noop end
+    end
+    return m, noop
+end
+
 local BS = {
     SOURCE_ID = "amboss",
     REMOTE_PREFIX = "amboss-remote://",
@@ -83,12 +101,20 @@ end
 --- One-time Bookshelf tab, folder-exclude, and start-menu setup.
 function BS.applyOneTimeSetup()
     if G_reader_settings:readSetting("amboss_bookshelf_setup_v1") then
+        -- Done at an earlier start: the hook registry only looks at what Bookshelf has loaded already.
+        local okh, Hooks = pcall(require, "crossplay_hooks")
+        if okh and type(Hooks) == "table" then
+            for _i, id in ipairs({ "amboss.tab_model", "amboss.start_menu" }) do
+                pcall(Hooks.probe, id, { noload = true, idle = { "n/a", "already applied" } })
+            end
+        end
         return false
     end
-    local ok_tm, TabModel = pcall(require, "lib/bookshelf_tab_model")
-    if not ok_tm or type(TabModel) ~= "table" or not TabModel.load or not TabModel.save then
+    local TabModel, tabOk = hookModule("amboss.tab_model", "lib/bookshelf_tab_model", { "load", "save" })
+    if not TabModel then
         return false
     end
+    tabOk()
 
     local amboss_dir = Store.ambossDir():gsub("/+$", "")
     local tabs = TabModel.load()
@@ -118,8 +144,9 @@ function BS.applyOneTimeSetup()
 
     -- Add AMBOSS right below Games, Apps, CrossPlay in Bookshelf's Start Menu once
     pcall(function() require("crossplay_home").addBookshelfShortcuts() end)
-    local ok_sm, StartModel = pcall(require, "lib/bookshelf_start_menu_model")
-    if ok_sm and type(StartModel) == "table" and StartModel.load and StartModel.save then
+    local StartModel, startOk = hookModule("amboss.start_menu", "lib/bookshelf_start_menu_model", { "load", "save" })
+    if StartModel then
+        startOk()
         local items = StartModel.load()
         local have_sm = false
         local function walk(list)
@@ -713,14 +740,29 @@ BS.Spec = {
 function BS.register(ui)
     BS.ui = ui or BS.ui
     local bs = ui and ui.bookshelf
+    local okh, Hooks = pcall(require, "crossplay_hooks")
+    local function report(state, detail)
+        if okh and type(Hooks) == "table" then Hooks.note("amboss.source_api", state, detail) end
+    end
     if not (bs and bs.registerSource and (bs.SOURCE_API or 0) >= 1) then
+        if not bs then
+            -- No Bookshelf object yet: not installed, or it starts after this (the caller tries again next tick).
+            local inUse = okh and type(Hooks) == "table" and Hooks.inUse("bookshelf")
+            report(inUse and "waiting" or "n/a", inUse and "Bookshelf has not started yet" or "Bookshelf is not loaded")
+        elseif not bs.registerSource then
+            report("skipped", "bookshelf.registerSource missing")
+        else
+            report("skipped", "bookshelf.SOURCE_API is " .. tostring(bs.SOURCE_API) .. ", needs 1 or more")
+        end
         return false
     end
     local ok, why = bs:registerSource(BS.SOURCE_ID, BS.Spec)
     if not ok then
         logger.warn("AMBOSS: Bookshelf registerSource refused:", why)
+        report("skipped", "bookshelf.registerSource refused: " .. tostring(why):sub(1, 80))
         return false
     end
+    report("ok")
     BS.applyOneTimeSetup()
     return true
 end

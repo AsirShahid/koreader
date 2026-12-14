@@ -18,7 +18,7 @@ sleep 0.5
 BOOKSYNC_SERVER="http://127.0.0.1:$PORT" \
 KO_EXTRA_PLUGINS="$TP/bookshelf.koplugin" \
 KO_HOME_DIR="$H" \
-KO_DISPLAY=":$(( 520 + $$ % 400 ))" \
+KO_DISPLAY="${BOOKSYNC_DISPLAY:-:$(( 520 + $$ % 400 ))}" \
   "$ROOT/tools/crossplay/headless/run.sh" "$ROOT/tools/crossplay/headless/booksync_test.lua" "$SHOTS" 180 > "$SHOTS/ko.log" 2>&1
 kill "$SPID" 2> /dev/null
 grep -E '^(CHECK|BOOKSYNC )' "$SHOTS/ko.log"

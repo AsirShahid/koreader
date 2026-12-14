@@ -21,6 +21,7 @@ before. Library swipes, which open the panel after the swipe has ended, are not 
 local UIManager = require("ui/uimanager")
 local logger = require("logger")
 local Caps = require("crossplay_device")
+local Hooks = require("crossplay_hooks")
 local has_gettext, gettext = pcall(require, "gettext")
 local _ = has_gettext and gettext or function(text) return text end
 
@@ -54,11 +55,11 @@ function Kinda.guardPanel(panel)
 end
 
 --- Wraps Kinda's control-centre `show` once. False when Kinda is not loaded (Bookshelf alone, or the file
--- browser) or has changed beyond this hook.
+-- browser) or has changed beyond this hook (crossplay_hooks.lua says which: kinda.control_centre).
 function Kinda.installControlCentre()
-    local ok, CC = pcall(require, "kinda/control_centre")
-    if not ok or type(CC) ~= "table" or type(CC.show) ~= "function" or type(CC.is_shown) ~= "function" then return false end
-    if CC.crossplay_wrapped then return true end
+    local CC = Hooks.target("kinda.control_centre")
+    if not CC then return false end
+    if CC.crossplay_wrapped then Hooks.confirm("kinda.control_centre") return true end
     CC.crossplay_wrapped = true
     local show = CC.show
     CC.crossplay_orig_show = show -- the tests' way back to Kinda's own, for a run without this hook
@@ -75,6 +76,7 @@ function Kinda.installControlCentre()
         end
         return shown
     end
+    Hooks.confirm("kinda.control_centre")
     return true
 end
 
@@ -103,11 +105,12 @@ function Kinda.addSettingsRow(page)
     return true
 end
 
---- Wraps Kinda's Settings page `show` once. False when Kinda is not loaded or has changed beyond this hook.
+--- Wraps Kinda's Settings page `show` once. False when Kinda is not loaded or has changed beyond this hook
+-- (crossplay_hooks.lua: kinda.settings_row).
 function Kinda.installSettingsRow()
-    local ok, SP = pcall(require, "kinda/settings_page")
-    if not ok or type(SP) ~= "table" or type(SP.show) ~= "function" or type(SP.is_shown) ~= "function" then return false end
-    if SP.crossplay_wrapped then return true end
+    local SP = Hooks.target("kinda.settings_row")
+    if not SP then return false end
+    if SP.crossplay_wrapped then Hooks.confirm("kinda.settings_row") return true end
     SP.crossplay_wrapped = true
     local show = SP.show
     SP.crossplay_orig_show = show -- the tests' way back to Kinda's own, for a run without this hook
@@ -124,6 +127,7 @@ function Kinda.installSettingsRow()
         end
         return shown
     end
+    Hooks.confirm("kinda.settings_row")
     return true
 end
 
@@ -141,6 +145,14 @@ function Kinda.installLockScreenDefault(Device)
     G_reader_settings:saveSetting("kinda", t)
     logger.info("CrossPlay KINDA lock screen overlay (time, date, quote) off: the Verta's sleep screen shows the picture alone")
     return true
+end
+
+--- The Kinda settings CrossPlay writes (the lock screen overlay above, the Home choices in crossplay_home.lua) must
+-- still be settings Kinda has. Reports kinda.lock_screen and kinda.settings_keys; a rename upstream would
+-- otherwise leave the values we write unread.
+function Kinda.probeSettings()
+    Hooks.probe("kinda.lock_screen")
+    Hooks.probe("kinda.settings_keys")
 end
 
 return Kinda

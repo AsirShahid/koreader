@@ -35,9 +35,11 @@ def jobs():
               "sleep_trace_test", "start_menu_keys_test", "touch_test", "updater_flow_test", "updater_thirdparty_test",
               "verta_lock_test", "verta_lock_screen_test", "verta_lock_touch_test", "verta_lock_seethrough_test",
               "verta_lock_longsleep_test", "verta_lock_status_test", "dispatcher_quickmenu_test",
-              "devhome_desktop_test", "nativeapp_test", "input_router_test",
+              "devhome_desktop_test", "nativeapp_test", "input_router_test", "hooks_health_test",
               "wallpapers_ship_test", "smoke"]:
-        out.append(("headless " + s, [str(RUN), str(T / "headless" / (s + ".lua")), str(W / s), "150"], {}))
+        # hooks_health_test loads the pinned Kinda and Bookshelf (thirdparty.sh unpacked them into TP above).
+        extra = {"KO_EXTRA_PLUGINS": "%s %s" % (TP / "kinda.koplugin", TP / "bookshelf.koplugin")} if s == "hooks_health_test" else {}
+        out.append(("headless " + s, [str(RUN), str(T / "headless" / (s + ".lua")), str(W / s), "150"], extra))
     # Shelf UI: the folders (pinning, hiding) and the items that talk to the sleep screen or the lock.
     for s in ["shelf_layout_ui_test", "sign_ui_test", "pomodoro_ui_test", "traintracks_ui_test"]:
         out.append(("shelf " + s, [str(RUN), str(T / "shelf/tests" / (s + ".lua")), str(W / s), "240"], {}))

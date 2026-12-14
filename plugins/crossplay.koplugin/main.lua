@@ -48,6 +48,7 @@ local Updater = require("crossplay_updater")
 local VERSION = require("crossplay_version")
 local Home = require("crossplay_home")
 local Books = require("crossplay_books")
+local Hooks = require("crossplay_hooks")
 local KindaFix = require("crossplay_kinda")
 local NativeWifi = require("crossplay_nativewifi")
 local Corner = require("crossplay_corner")
@@ -95,6 +96,8 @@ local CrossPlay = WidgetContainer:extend{
 }
 
 function CrossPlay:init()
+    local start_log -- the start line, written at the end of init once every hook has reported (below)
+    Hooks.plugins_dir = self:pluginsDir()
     self.settings = G_reader_settings:readSetting("crossplay") or {}
     for k, v in pairs(DEFAULTS) do
         if self.settings[k] == nil then self.settings[k] = v end
@@ -145,6 +148,10 @@ function CrossPlay:init()
     pcall(KindaFix.installSettingsRow)
     -- Kinda's time/date/quote over the sleep screen: off on the Verta while never set (crossplay_kinda.lua).
     pcall(KindaFix.installLockScreenDefault, require("device"))
+    -- The Kinda settings CrossPlay writes still exist (crossplay_kinda.lua), and the hooks whose target loads
+    -- later (Bookshelf's start menu, the caches the book sync drops) are waiting until it does (crossplay_hooks.lua).
+    pcall(KindaFix.probeSettings)
+    pcall(Hooks.probeLazy)
     -- PocketBook's own Wi-Fi menu is not a sleep and not a turn of the reader (crossplay_nativewifi.lua).
     NativeWifi.install(require("device"), NetworkMgr)
     -- PocketBook's own control panel, light settings and Bluetooth from CrossPlay, under the same rules
@@ -185,23 +192,41 @@ function CrossPlay:init()
         local kb = tostring(G_reader_settings:readSetting("keyboard_layout") or "default")
         local ok_vk, VK = pcall(require, "ui/widget/virtualkeyboard")
         local colemak = ok_vk and VK.lang_to_keyboard_layout and VK.lang_to_keyboard_layout.colemak and "registered" or "missing"
-        logger.info(string.format("CrossPlay: start plugins=%s koreader=%s model=%s %s keyboard=%s colemak=%s", VERSION,
-            require("version"):getCurrentRevision() or "?", tostring(Device.model), mem, kb, colemak))
-        self:noteBattery("start")
+        -- Written at the end of init, so "hooks=" says how every hook attempt of this start went.
+        start_log = function()
+            local okv, versions = pcall(Hooks.versions)
+            logger.info(string.format("CrossPlay: start plugins=%s koreader=%s model=%s %s keyboard=%s colemak=%s thirdparty=%s %s", VERSION,
+                require("version"):getCurrentRevision() or "?", tostring(Device.model), mem, kb, colemak,
+                okv and versions or "unknown", Hooks.summary()))
+            self:noteBattery("start")
+        end
     end
     -- The library opening (at start, or after closing a book with Wi-Fi still on) is a quiet moment.
     if not self.ui.document then
         self:scheduleLogUpload()
         local okf, errf = pcall(Books.installBookshelfFallback)
-        if not okf then logger.warn("CrossPlay BOOKS current book fallback failed:", errf) end
+        if not okf then
+            logger.warn("CrossPlay BOOKS current book fallback failed:", errf)
+            Hooks.note("bookshelf.image_fallback", "skipped", "raised: " .. tostring(errf):sub(1, 100))
+        end
         -- Bookshelf as home screen: Games, Apps and CrossPlay in its start menu (once; crossplay_home.lua).
         local okb, errb = pcall(Home.addBookshelfShortcuts)
-        if not okb then logger.warn("CrossPlay HOME Bookshelf shortcuts failed:", errb) end
+        if not okb then
+            logger.warn("CrossPlay HOME Bookshelf shortcuts failed:", errb)
+            Hooks.note("bookshelf.start_menu_shortcuts", "skipped", "raised: " .. tostring(errb):sub(1, 100))
+        end
         local okb2, errb2 = pcall(Home.addBookshelfShortcuts2)
-        if not okb2 then logger.warn("CrossPlay HOME Bookshelf shortcuts (2) failed:", errb2) end
+        if not okb2 then
+            logger.warn("CrossPlay HOME Bookshelf shortcuts (2) failed:", errb2)
+            Hooks.note("bookshelf.start_menu_shortcuts_2", "skipped", "raised: " .. tostring(errb2):sub(1, 100))
+        end
         local okb3, errb3 = pcall(Home.addBookshelfShortcuts3)
-        if not okb3 then logger.warn("CrossPlay HOME Bookshelf shortcuts (3) failed:", errb3) end
+        if not okb3 then
+            logger.warn("CrossPlay HOME Bookshelf shortcuts (3) failed:", errb3)
+            Hooks.note("bookshelf.start_menu_shortcuts_3", "skipped", "raised: " .. tostring(errb3):sub(1, 100))
+        end
     end
+    if start_log then start_log() end
 end
 
 function CrossPlay:save()
@@ -343,6 +368,8 @@ function CrossPlay:invalidateUpdatedBooks(replaced_paths, new_count)
     end
 
     local function dropBookshelfCaches(reason, drop_files)
+        -- Reports what the drops below can reach (crossplay_hooks.lua: bookshelf.cache_drop); nothing is loaded for it.
+        pcall(Hooks.probe, "bookshelf.cache_drop")
         local Repo = package.loaded["lib/bookshelf_book_repository"]
         if type(Repo) ~= "table" then return end
         if drop_files then
@@ -1260,8 +1287,9 @@ end
 
 function CrossPlay:showAbout()
     local creds = self:getCredentials()
+    local okv, versions = pcall(Hooks.versions, self:pluginsDir())
     UIManager:show(InfoMessage:new{
-        text = T(_("CrossPlay %1\n\nServer: %2\nBooks folder: %3\nBooks to sync: %4\nLast check: %5\nLast sync: %6\n%7\n\nLast news refresh: %9\n%10\n\nPlugins folder: %8"),
+        text = T(_("CrossPlay %1\n\nServer: %2\nBooks folder: %3\nBooks to sync: %4\nLast check: %5\nLast sync: %6\n%7\n\nLast news refresh: %9\n%10\n\nPlugins folder: %8\n\nThird-party plugins: %11\nHooks into them: %12"),
             VERSION,
             creds and (creds.server .. " (" .. creds.username .. ")") or _("not signed in"),
             self.settings.books_dir,
@@ -1271,7 +1299,9 @@ function CrossPlay:showAbout()
             self.settings.last_result or "",
             self:pluginsDir(),
             when(self.settings.news_last),
-            self.settings.news_result or ""),
+            self.settings.news_result or "",
+            okv and versions or _("unknown"),
+            Hooks.describe()),
     })
 end
 
