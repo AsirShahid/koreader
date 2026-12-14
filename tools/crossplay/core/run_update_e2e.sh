@@ -4,11 +4,18 @@
 #      built from this tree the way crossplay-release.yml builds it (plugins + tools/crossplay/core/stage.sh)
 #   B  first start of the new plugins: the patch file is installed, KOReader restarts once
 #   C  the fixed driver is the one require() hands out
-#   tools/crossplay/core/run_update_e2e.sh SHOTS_DIR [FROM_TAG]      (default: the newest crossplay-v* tag)
+#   tools/crossplay/core/run_update_e2e.sh SHOTS_DIR [FROM_TAG]      (default: the newest crossplay-v* tag without core fixes)
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 SHOTS=$(mkdir -p "${1:?shots dir}" && cd "$1" && pwd)
-FROM_TAG=${2:-$(git -C "$ROOT" tag -l 'crossplay-v*' --sort=-v:refname | head -1)}
+# Default: the newest release WITHOUT core fixes, because this suite is the first core install (a reader
+# coming from before 0.4.0). "The newest tag" stopped meaning that once 0.4.0 shipped with a core folder.
+newest_without_core() {
+    for t in $(git -C "$ROOT" tag -l 'crossplay-v*' --sort=-v:refname); do
+        git -C "$ROOT" cat-file -e "$t:plugins/crossplay.koplugin/core" 2>/dev/null || { echo "$t"; return; }
+    done
+}
+FROM_TAG=${2:-$(newest_without_core)}
 CACHE=${CROSSPLAY_CACHE:-$HOME/.cache/crossplay-headless}
 KO=$(ls -d "$CACHE"/koreader-linux-*.d 2>/dev/null | tail -1)/lib/koreader
 H=$(mktemp -d "$CACHE/coreupd.XXXXXX")
