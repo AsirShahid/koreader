@@ -141,6 +141,85 @@ local function step(fn, ...)
     return result
 end
 
+-- While locked, CrossPlay puts the reader to sleep itself for up to 30 minutes at a time. InkView's own
+-- loop (iv_process_event_loop_ex) caps a sleep at 5 minutes unless PocketBook's keylock is set (then 2 hours,
+-- "deep"), and only the firmware desktop sets that lock, so the locked Verta woke every 5 minutes: about 11 s
+-- awake in a 15.6-minute lock (device log, Dec 14; Asir: "it does bother me just a little bit"). GoSleep is
+-- InkView's public call, with the same shallow sleep (deep = 0) InkView uses here and KOReader uses on other
+-- PocketBooks; it refuses by itself while the network, audio or a fresh input is busy. A button wakes it as now.
+-- Cost: PocketBook's auto power-off can come up to 30 minutes late while locked.
+Lock.LONG_SLEEP_MS = 30 * 60 * 1000
+Lock.SLEEP_SETTLE = time.s(5)   -- after the lock or a refusal, let the sleep screen finish refreshing
+Lock.SLEEP_BACKOFF = time.s(10) -- after a refused sleep
+Lock.SLEEPS_PER_WAIT = 4        -- 2 hours, InkView's own cap under the keylock; then one normal wait
+
+--- The pause between two sleeps; KOReader's PocketBook input waits 100 ms after a real suspend too.
+function Lock.pause()
+    local ok, util = pcall(require, 'ffi/util')
+    if ok and util.usleep then util.usleep(100 * 1000) end
+end
+
+--- InkView's sleep calls, or nil (desktop, older firmware). `sleep_api` is for tests.
+function Lock:sleepApi()
+    if self.sleep_api == nil then
+        local ok, api = pcall(function()
+            local inkview = require('ffi/inkview')
+            local go, mode, keylock, active = inkview.GoSleep, inkview.GetSleepmode, inkview.hw_get_keylock, inkview.IsTaskActive
+            return {
+                go = function(ms, deep) return go(ms, deep) end,
+                mode = function() return mode() end,
+                keylock = function() return keylock() end,
+                active = function() return active() end,
+            }
+        end)
+        self.sleep_api = ok and api or false
+    end
+    return self.sleep_api or nil
+end
+
+function Lock:longSleep()
+    for n = 1, Lock.SLEEPS_PER_WAIT do
+        local outcome = self:sleepOnce()
+        -- Only a full sleep (the alarm) goes straight back to sleep. A button, the charger or anything else
+        -- that woke the reader early is read by the normal wait right after this.
+        if outcome ~= 'alarm' then return end
+        if n < Lock.SLEEPS_PER_WAIT then Lock.pause() end
+    end
+end
+
+function Lock:sleepOnce()
+    if not self.locked or self.background then return end
+    local api = self:sleepApi()
+    if not api then return end
+    if now() < (self.sleep_not_before or 0) then return end
+    local ok1, mode = pcall(api.mode)
+    local ok2, keylock = pcall(api.keylock)
+    local ok3, active = pcall(api.active)
+    local why = (not (ok1 and ok2 and ok3)) and 'InkView did not answer'
+        or (mode <= 0 and 'sleep mode off') or (keylock ~= 0 and "PocketBook's keylock is on")
+        or (active == 0 and 'KOReader is not the active task') or nil
+    if why then
+        if not self.sleep_skip_logged then
+            self.sleep_skip_logged = true
+            logger.info('ButtonShortcuts LOCAL SLEEP: not used while locked: ' .. why)
+        end
+        self.sleep_not_before = now() + Lock.SLEEP_BACKOFF
+        return
+    end
+    local wall0, mono0 = now(), time.monotonic()
+    local ok = pcall(api.go, Lock.LONG_SLEEP_MS, 0)
+    local slept = (now() - wall0) - (time.monotonic() - mono0)
+    if not ok or slept < time.ms(100) then
+        self.sleep_refused = self.sleep_refused + 1
+        self.sleep_not_before = now() + Lock.SLEEP_BACKOFF
+        return
+    end
+    self.sleep_count = self.sleep_count + 1
+    self.sleep_total = self.sleep_total + slept
+    if slept >= time.ms(Lock.LONG_SLEEP_MS) - time.s(5) then return 'alarm' end
+    return 'early'
+end
+
 --- The touch panel switch, or nil. PocketBook's own lock turns the panel off
 -- (hw_set_keylock calls hw_touch_enable); InkView exports the same switch as
 -- TouchScreenEnable / IsTouchScreenEnabled (inkview.h, SDK 6.12). Keys are not
@@ -219,6 +298,8 @@ function Lock:enter(label)
     local device = self.device
     local gap = now() - self.last
     self.locked, self.started, self.mono = true, now(), time.monotonic()
+    self.sleep_not_before, self.sleep_count, self.sleep_total, self.sleep_refused = now() + Lock.SLEEP_SETTLE, 0, 0, 0
+    self.sleep_skip_logged = nil
     self.core.reset()
     step(device.input.resetState, device.input)
     local pd = device:getPowerDevice()
@@ -264,9 +345,14 @@ function Lock:wake(key_name)
     step(device._afterResume, device, false)
     UI:setDirty('all', 'full')
     local elapsed = self.last - self.started
-    logger.info(string.format('ButtonShortcuts LOCAL WAKE: %s; %.1f s locked, about %.1f s CPU standby; light %s restored%s',
+    local sleeps = ''
+    if (self.sleep_count or 0) > 0 or (self.sleep_refused or 0) > 0 then
+        sleeps = string.format('; %d CrossPlay sleeps, %.0f s asleep in them, %d refused by InkView',
+            self.sleep_count or 0, time.to_s(self.sleep_total or 0), self.sleep_refused or 0)
+    end
+    logger.info(string.format('ButtonShortcuts LOCAL WAKE: %s; %.1f s locked, about %.1f s CPU standby; light %s restored%s%s',
         key_name or 'power', time.to_s(elapsed), math.max(0, time.to_s(elapsed - (time.monotonic() - self.mono))),
-        tostring(self.light), touch_back and '; touch panel on' or ''))
+        tostring(self.light), touch_back and '; touch panel on' or '', sleeps))
 end
 
 function Lock:consume(handler, event)
@@ -319,6 +405,7 @@ function Lock.install(core, device)
     local input = device.input
     local wait = input.waitEvent
     input.waitEvent = function(this, start, deadline)
+        if Lock.locked then Lock:longSleep() end
         local left = Lock:remaining()
         if left then
             local bound = math.max(0, left)
