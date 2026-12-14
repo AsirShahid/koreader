@@ -90,6 +90,25 @@ local function step(fn, ...)
     return result
 end
 
+--- The touch panel switch, or nil. PocketBook's own lock turns the panel off
+-- (hw_set_keylock calls hw_touch_enable); InkView exports the same switch as
+-- TouchScreenEnable / IsTouchScreenEnabled (inkview.h, SDK 6.12). Keys are not
+-- affected, so power always wakes. Missing library or symbol (desktop, older
+-- firmware): nil, and the lock keeps the panel as it is.
+function Lock:touchSwitch()
+    if self.touch_api == nil then
+        local ok, api = pcall(function()
+            local ffi = require('ffi')
+            local inkview = require('ffi/inkview')
+            pcall(ffi.cdef, 'int TouchScreenEnable(bool onOff); bool IsTouchScreenEnabled(void);')
+            local set, get = inkview.TouchScreenEnable, inkview.IsTouchScreenEnabled
+            return { set = function(on) return set(on) end, get = function() return get() end }
+        end)
+        self.touch_api = ok and api or false
+    end
+    return self.touch_api or nil
+end
+
 --- Draws the sleep screen. Returns its kind ('screensaver', 'firmware' or 'koreader') and a
 -- description for the log.
 function Lock:showScreen()
@@ -139,6 +158,8 @@ function Lock:enter(label)
     if self.light and self.light > 0 then step(pd.setIntensityHW, pd, 0) end
     -- Flush reading position and use the same sync and Wi-Fi policies as sleep.
     -- false keeps key delivery enabled, unlike PocketBookPowerD:beforeSuspend().
+    local touch = self:touchSwitch()
+    self.touch_off = touch ~= nil and step(touch.set, false) ~= nil
     local ok, kind, what = pcall(self.showScreen, self)
     if not ok then logger.warn('ButtonShortcuts LOCAL LOCK: sleep screen failed:', kind) end
     self.visual_kind = ok and kind or nil
@@ -146,9 +167,10 @@ function Lock:enter(label)
     -- One line a hardware check can read: what asked, how long the reader had been quiet,
     -- the light as it was, and the wall-minus-monotonic offset (near zero while awake,
     -- hours after a standby, so it shows whether the device was asleep just before).
-    logger.info(string.format('ButtonShortcuts LOCAL LOCK: %s; %d s since input; light was %s (turned off); clock offset %+.1f s; screen: %s',
-        label, math.max(0, math.floor(time.to_s(gap))), tostring(self.light), now() - time.monotonic(),
-        ok and tostring(what) or 'none (failed)'))
+    logger.info(string.format('ButtonShortcuts LOCAL LOCK: %s; %d s since input; light was %s (turned off); %s; clock offset %+.1f s; screen: %s',
+        label, math.max(0, math.floor(time.to_s(gap))), tostring(self.light),
+        self.touch_off and 'touch panel off' or (touch and 'touch panel unchanged (switch failed)' or 'touch panel unchanged (no switch)'),
+        now() - time.monotonic(), ok and tostring(what) or 'none (failed)'))
 end
 
 function Lock:wake(key_name)
@@ -156,6 +178,12 @@ function Lock:wake(key_name)
     self.locked, self.down, self.last = false, nil, now()
     local pd = device:getPowerDevice()
     if self.light and self.light > 0 then step(pd.setIntensityHW, pd, self.light) end
+    local touch_back = false
+    if self.touch_off then
+        local touch = self:touchSwitch()
+        touch_back = touch ~= nil and step(touch.set, true) ~= nil
+        self.touch_off = false
+    end
     step(device.input.resetState, device.input)
     if self.overlay then
         step(UI.close, UI, self.overlay)
@@ -168,9 +196,9 @@ function Lock:wake(key_name)
     step(device._afterResume, device, false)
     UI:setDirty('all', 'full')
     local elapsed = self.last - self.started
-    logger.info(string.format('ButtonShortcuts LOCAL WAKE: %s; %.1f s locked, about %.1f s CPU standby; light %s restored',
+    logger.info(string.format('ButtonShortcuts LOCAL WAKE: %s; %.1f s locked, about %.1f s CPU standby; light %s restored%s',
         key_name or 'power', time.to_s(elapsed), math.max(0, time.to_s(elapsed - (time.monotonic() - self.mono))),
-        tostring(self.light)))
+        tostring(self.light), touch_back and '; touch panel on' or ''))
 end
 
 function Lock:consume(handler, event)
@@ -211,6 +239,11 @@ function Lock.install(core, device)
     Lock.device, Lock.core, Lock.last = device, core, now()
     Lock.idle_s = Lock.interval(setting)
     logger.info('ButtonShortcuts LOCAL LOCK: direct boot; keylock', setting or 'unknown', 'idle seconds', Lock.idle_s)
+    -- A crash or forced restart while locked can leave the panel off; turn it back on.
+    local touch = Lock:touchSwitch()
+    if touch and step(touch.get) == false and step(touch.set, true) ~= nil then
+        logger.info('ButtonShortcuts LOCAL LOCK: touch panel was off at start; turned on')
+    end
     -- KOReader's scheduleIn clock stops during standby. Bound the existing
     -- PocketBook input wait instead and compare CLOCK_BOOTTIME on return, before
     -- dispatching even the first tap. InkView already wakes for its keylock timer.
