@@ -54,6 +54,7 @@ local NativeWifi = require("crossplay_nativewifi")
 local Corner = require("crossplay_corner")
 local ShelfTweaks = require("crossplay_shelf_tweaks")
 local Touch = require("crossplay_touch")
+local Saves = require("crossplay_saves")
 local Caps = require("crossplay_device")
 local SyncAll = require("crossplay_syncall")
 local Dictionary = require("crossplay_dict")
@@ -169,6 +170,9 @@ function CrossPlay:init()
     -- A steady tap on the Verta passed KOReader's 500 ms hold line and opened the shelf editor or a book's
     -- details (crossplay_touch.lua). 900 ms, once, before any viewer reads it.
     pcall(Touch.install, require("device"))
+    -- The reading place is written once a minute, not once every 15 (crossplay_saves.lua): a crash then costs a
+    -- page or two instead of ten.
+    pcall(Saves.install, require("device"))
     -- The library's top corners: front light and the rotation menu (crossplay_corner.lua). Only outside a
     -- book: in a book the bottom-right corner is the reader's own target.
     if self.settings.corner_shortcuts ~= false and self.ui.name ~= "ReaderUI" then
