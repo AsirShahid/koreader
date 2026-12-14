@@ -74,6 +74,10 @@ function Home.wanted()
     local state = kind(Home.file())
     if state == "ours" or state == "legacy" then return true end
     if state ~= "missing" then return false end
+    -- A parked hook only means "on" while this session came from it: that boot consumed the hook,
+    -- and onReady re-arms it a few seconds in. A crash before the UI leaves it parked with no
+    -- session, and the next boot is stock.
+    if not Home.armed_this_boot then return false end
     local mode = G_reader_settings and G_reader_settings:readSetting(preference)
     if mode ~= "trial" and mode ~= "keep" then return false end
     return kind(parked()) == "ours"
@@ -192,6 +196,7 @@ end
 
 function Home.startup()
     if os.getenv("CROSSPLAY_BOOT") == "1" then
+        Home.armed_this_boot = true
         UIManager:scheduleIn(Home.READY_SECONDS, function() Home.onReady(true) end)
     end
 end

@@ -26,6 +26,7 @@ UIManager:scheduleIn(1.5, function()
     check("... and the shortcut is not in place", Home.enabled() == false)
 
     -- A trial mid-session: the script moved the hook to the parked name before exec'ing KOReader.
+    Home.armed_this_boot = true
     write(parked, Home.body())
     G_reader_settings:saveSetting("crossplay_boot_mode", "trial")
     check("a trial that is running reads as on", Home.wanted() == true)
@@ -55,10 +56,19 @@ UIManager:scheduleIn(1.5, function()
     G_reader_settings:saveSetting("crossplay_boot_mode", "off")
     check("restored to PocketBook, the box is empty", Home.wanted() == false)
 
+    -- A parked trial the session did not come from (a crash before the UI): next boot is stock.
+    clear()
+    write(parked, Home.body())
+    G_reader_settings:saveSetting("crossplay_boot_mode", "trial")
+    Home.armed_this_boot = false
+    check("a crashed trial reads as off", Home.wanted() == false)
+    Home.armed_this_boot = true
+
     -- Nothing parked and no preference: empty.
     clear()
     G_reader_settings:saveSetting("crossplay_boot_mode", "keep")
     check("a pref without a hook reads as off", Home.wanted() == false)
+    Home.armed_this_boot = false
 
     -- The 0.3.21 stub counts as on, as enabled() always said.
     write(file, Home.LEGACY)
