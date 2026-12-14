@@ -1,0 +1,427 @@
+--[[--
+Sync everything now (CrossPlay 0.4).
+
+On the Verta, Wi-Fi only comes on when asked for, so each sync used to be its own trip: Sync books now, Refresh news,
+Bring in reading time from the X4, AMBOSS: sync plan & highlights, Send device log now, each with its own Wi-Fi
+question. This runs them all from one tap (Settings > CrossPlay, Bookshelf's start menu, or Hold Home through the
+Dispatcher action crossplay_sync_all), with ONE Wi-Fi question (NativeWifi.runManual) and ONE Wi-Fi hold
+(WifiSaver.hold("sync_all")) for the whole run, one stage after the other, behind the download meter:
+
+  1. progress  the open book's position is queued, then every queued position goes up (KOSyncQueue), then the
+               open book's newer position, if any, comes down (KOSync's own pull, with its own prompt setting);
+  2. books     /inbox/manifest, new and changed books (BookSync, sha256), KOReader's caches dropped for them;
+  3. amboss    AMBOSS action_queue.json and return_queue.json up, plan_cache.json refreshed (Store.syncWithServer);
+  4. stats     reading time both ways: the X4's sessions into statistics.sqlite3, this reader's own rows up to
+               crosspoint-sync (X4Stats.sync);
+  5. news      feeds that are due, only when turned on in the profile (off by default: it is the slow one);
+  6. log       the new part of crash.log (PUT /inbox/log).
+
+A stage that fails or is stopped does not stop the ones after it. The stages report into one closing summary instead
+of a box each. When this action is what turned Wi-Fi on, the summary offers to turn it off right away
+(WifiSaver.off("sync complete")) instead of leaving the radio on until the Wi-Fi saver's idle checks see a quiet
+minute. From the tap to the end, Wi-Fi's own jobs on connecting (Sync Books, X4 reading time, the log, AMBOSS)
+wait (SyncAll.busy), so nothing runs twice.
+
+Which stages run is the profile, settings.sync_all (Settings > CrossPlay > Sync everything includes).
+]]
+
+local logger = require("logger")
+local _ = require("gettext")
+local T = require("ffi/util").template
+local UIManager = require("ui/uimanager")
+
+local SyncAll = {
+    KEY = "sync_all",          -- the WifiSaver hold
+    PENDING_S = 120,           -- from the tap to the start: the Wi-Fi question may be up, Wi-Fi coming on
+    PROGRESS_WAIT_S = 30,      -- the longest wait for the server's answers to the queued positions
+    running = false,
+    pending_until = nil,
+    last = nil,                -- { lines = { {id, label, state, text} }, wifi_by_us, seconds }
+}
+
+SyncAll.DEFAULTS = { progress = true, books = true, amboss = true, stats = true, news = false, log = true }
+
+SyncAll.STAGES = {
+    { id = "progress", label = _("Reading progress") },
+    { id = "books", label = _("Books") },
+    { id = "amboss", label = _("AMBOSS") },
+    { id = "stats", label = _("Reading time") },
+    { id = "news", label = _("News") },
+    { id = "log", label = _("Device log") },
+}
+
+--- The stages to run: the defaults, with the user's own choices over them.
+function SyncAll.profile(settings)
+    local own = type(settings and settings.sync_all) == "table" and settings.sync_all or {}
+    local p = {}
+    for k, v in pairs(SyncAll.DEFAULTS) do
+        if own[k] == nil then p[k] = v else p[k] = own[k] == true end
+    end
+    return p
+end
+
+--- True from the tap to the end of the run: Wi-Fi's own jobs on connecting wait.
+function SyncAll.busy()
+    return SyncAll.running or (SyncAll.pending_until ~= nil and os.time() < SyncAll.pending_until)
+end
+
+--- Inside the run's coroutine: start(done) begins something that calls done(...) later (KOSync's requests answer
+-- on a later tick). Returns done's arguments packed, or nil and why after timeout_s.
+function SyncAll.await(start, timeout_s)
+    local co = coroutine.running()
+    local st = { done = false }
+    local timer
+    local function finish(...)
+        if st.done then return end
+        st.done = true
+        st.res = table.pack(...)
+        if timer then UIManager:unschedule(timer) end
+        if st.waiting then UIManager:nextTick(function() coroutine.resume(co) end) end
+    end
+    local ok, err = pcall(start, finish)
+    if not ok then return nil, tostring(err) end
+    if not st.done then
+        if not co then return nil, "not inside the run" end
+        timer = function()
+            if st.done then return end
+            st.done, st.timed_out = true, true
+            coroutine.resume(co)
+        end
+        UIManager:scheduleIn(timeout_s, timer)
+        st.waiting = true
+        coroutine.yield()
+    end
+    if st.timed_out then return nil, T(_("no answer in %1 s"), timeout_s) end
+    return st.res
+end
+
+-- 1. Progress ----------------------------------------------------------------------------------------------
+
+local function kosyncSettings(cp)
+    local ks = cp.ui and cp.ui.kosync
+    if ks and ks.settings then return ks.settings end
+    local DataStorage = require("datastorage")
+    local ok, s = pcall(function()
+        return require("luasettings"):open(DataStorage:getSettingsDir() .. "/kosync.lua"):readSetting("settings")
+    end)
+    return ok and s or {}
+end
+
+--- KOSync's API description, next to its client (the plugin is reader-only: in the library it is not loaded).
+local function kosyncSpec()
+    local found = package.searchpath and package.searchpath("KOSyncClient", package.path)
+    return found and (found:match("^(.*)/[^/]+$") .. "/api.json") or "plugins/kosync.koplugin/api.json"
+end
+
+--- The queue with KOSync's own client, where there is no KOSync instance (the library).
+local function drainWithout(settings, done)
+    local KOSyncClient = require("KOSyncClient")
+    local client = KOSyncClient:new{ custom_url = settings.custom_server, service_spec = kosyncSpec() }
+    require("KOSyncQueue"):drain(function(item, callback)
+        client:update_progress(settings.username, settings.userkey, item.document, item.metadata, item.progress,
+            item.percentage, item.device, item.device_id, callback)
+    end, done)
+end
+
+function SyncAll.stageProgress(cp)
+    local ks = cp.ui and cp.ui.kosync
+    local settings = kosyncSettings(cp)
+    if not (settings.username and settings.userkey) then
+        return "skipped", _("Progress sync is not logged in.")
+    end
+    local Queue = require("KOSyncQueue")
+    local in_book = cp.ui and cp.ui.document and ks
+    if in_book then
+        local digest = ks:getDocumentDigest()
+        if digest then
+            Queue:push({
+                document = digest,
+                metadata = ks.getMetadata and ks:getMetadata() or nil,
+                progress = ks:getLastProgress(),
+                percentage = ks:getLastPercent(),
+                device = settings.kosync_hostname or require("device").model,
+                device_id = ks.device_id,
+            })
+        end
+    end
+    local queued = Queue:count()
+    local sent = 0
+    if queued > 0 then
+        local res, err = SyncAll.await(function(done)
+            -- KOSync's own Wi-Fi handler may be sending the queue already: wait for it instead.
+            if Queue._draining then
+                local function poll()
+                    if Queue._draining then UIManager:scheduleIn(0.5, poll) else done(nil) end
+                end
+                poll()
+            elseif ks then
+                ks:drainQueue(done)
+            else
+                drainWithout(settings, done)
+            end
+        end, SyncAll.PROGRESS_WAIT_S)
+        if not res then
+            return "failed", T(_("%1 position(s) not sent: %2"), queued, err)
+        end
+        sent = queued - Queue:count()
+    end
+    local left = Queue:count()
+    local pulled = ""
+    if in_book then
+        -- KOSync's own pull: a newer position from another reader is taken as Progress sync is set to (ask or not).
+        ks.pull_timestamp = 0
+        local ok = pcall(ks.getProgress, ks, false, false)
+        pulled = ok and (" " .. _("Checked for a newer position.")) or ""
+    end
+    if left > 0 then
+        return "failed", T(_("%1 of %2 positions sent; the rest go next time."), sent, queued) .. pulled
+    end
+    if queued == 0 then return "ok", _("Nothing to send.") .. pulled end
+    return "ok", (sent == 1 and _("1 position sent.") or T(_("%1 positions sent."), sent)) .. pulled
+end
+
+-- 2. Books -------------------------------------------------------------------------------------------------
+
+function SyncAll.stageBooks(cp, ctx)
+    local Bg = require("crossplay_bg")
+    if Bg.running("books") or Bg.running("books-check") then
+        return "skipped", _("Already syncing in the background.")
+    end
+    local report = {}
+    cp:syncBooksWrapped(ctx.creds, false, report)
+    if #report == 0 then return "skipped", _("Stopped.") end
+    local text = table.concat(report, " "):gsub("\n+", " ")
+    return report.failed and "failed" or "ok", text
+end
+
+-- 3. AMBOSS ------------------------------------------------------------------------------------------------
+
+function SyncAll.stageAmboss(cp)
+    local disabled = G_reader_settings:readSetting("plugins_disabled") or {}
+    if disabled.amboss then return "off", _("The AMBOSS plugin is turned off.") end
+    local ok, Store = pcall(require, "amboss_store")
+    if not ok or type(Store) ~= "table" or not Store.syncWithServer then return "off", _("AMBOSS is not installed.") end
+    local creds, why = Store.getCredentials(cp.ui)
+    if not creds then return "skipped", tostring(why) end
+    local MeterUI = require("crossplay_meterui")
+    local completed, _c, res = MeterUI.run(function() return Store.syncWithServer(creds) end, {
+        title = _("AMBOSS"), detail = _("Sending highlights and answers, getting the plan"),
+    })
+    if not completed then return "skipped", _("Stopped.") end
+    pcall(function() require("amboss_bookshelf").notifyChanged(cp.ui) end)
+    if not (res and res.ok) then return "failed", tostring(res and res.err or _("no answer")) end
+    local returns, actions = tonumber(res.sent_returns) or 0, tonumber(res.sent_actions) or 0
+    local sent = {}
+    if returns > 0 then sent[#sent + 1] = T(_("highlights and answers from %1 book(s)"), returns) end
+    if actions > 0 then sent[#sent + 1] = T(_("%1 request(s)"), actions) end
+    local text = #sent > 0 and T(_("Sent %1."), table.concat(sent, _(" and "))) or _("Nothing to send.")
+    text = text .. " " .. (res.plan_updated and _("Plan updated.") or _("Plan unchanged (not reached)."))
+    return "ok", text, string.format("%d return(s), %d action(s) sent; plan %s", returns, actions,
+        res.plan_updated and "updated" or "kept")
+end
+
+-- 4. Reading time ------------------------------------------------------------------------------------------
+
+SyncAll.BG_WAIT_S = 60 -- a background X4 import already running: wait for it, then both ways here
+
+function SyncAll.stageStats(cp, ctx)
+    local Bg = require("crossplay_bg")
+    if Bg.running("x4stats") then
+        -- Wi-Fi's own import (from before the tap) is the way in; the way up is only here, so wait for it.
+        SyncAll.await(function(done)
+            local function poll()
+                if Bg.running("x4stats") then UIManager:scheduleIn(0.5, poll) else done() end
+            end
+            poll()
+        end, SyncAll.BG_WAIT_S)
+        if Bg.running("x4stats") then return "skipped", _("Still bringing in the X4's reading time in the background.") end
+    end
+    local DataStorage = require("datastorage")
+    local X4Stats = require("crossplay_x4stats")
+    local Meter = require("crossplay_meter")
+    local MeterUI = require("crossplay_meterui")
+    -- The open book's pages since the last page turn written first, as on a sleep, so they go up too.
+    local stats = cp.ui and cp.ui.statistics
+    if stats and stats.insertDB then pcall(stats.insertDB, stats) end
+    local stats_settings = G_reader_settings:readSetting("statistics") or {}
+    local opts = {
+        db = DataStorage:getSettingsDir() .. "/statistics.sqlite3",
+        cache = require("crossplay_tmp").dir(),
+        max_sec = tonumber(stats_settings.max_sec) or X4Stats.MAX_SEC,
+        push = true,
+        push_after = cp.settings.x4_push_cursor,
+        timezone = cp.settings.stats_timezone or "America/New_York",
+    }
+    local completed, _c, res = MeterUI.run(function() return X4Stats.sync(ctx.creds, opts) end, {
+        title = _("Reading time"), detail = _("The X4's sessions in, this reader's reading up"),
+    })
+    if not completed then return "skipped", _("Stopped.") end
+    res = res or { ok = false, err = _("no answer") }
+    local line = X4Stats.summary(res)
+    Meter.log("CrossPlay STATS X4 " .. line)
+    cp.settings.x4_stats_last = os.time()
+    cp.settings.x4_stats_result = line
+    if res.ok then
+        cp.settings.x4_stats_waiting = #(res.waiting or {})
+        cp.settings.x4_stats_books = res.local_books
+    end
+    local up = X4Stats.pushSummary(res.push)
+    if up then Meter.log("CrossPlay STATS UP " .. up) end
+    if res.push and res.push.ok then cp.settings.x4_push_cursor = res.push.cursor end
+    cp:save()
+    local detail = line .. (up and ("; " .. up) or "")
+    if not res.ok then return "failed", T(_("The X4's time could not be fetched: %1"), tostring(res.err)), detail end
+    local down = (res.imported or 0) > 0
+        and T(_("%1 X4 session(s) added (%2 min)."), res.imported, math.floor((res.seconds or 0) / 60 + 0.5))
+        or _("No new X4 sessions.")
+    local p = res.push
+    if p and not p.ok then return "failed", down .. " " .. T(_("Sending this reader's time failed: %1"), tostring(p.err)), detail end
+    local upt = (p and (p.rows or 0) > 0) and T(_("This reader's time sent for %1 book(s)."), p.books or 0)
+        or _("Nothing new to send.")
+    if p and #(p.refused or {}) > 0 then upt = upt .. " " .. T(_("Refused for %1 book(s); see the log."), #p.refused) end
+    return "ok", down .. " " .. upt, detail
+end
+
+-- 5. News --------------------------------------------------------------------------------------------------
+
+function SyncAll.stageNews(cp, ctx)
+    if not (cp.ui and cp.ui.newsdownloader) then return "off", _("News downloader is turned off.") end
+    local Bg = require("crossplay_bg")
+    if Bg.running("news") then return "skipped", _("Already updating in the background.") end
+    local News = require("crossplay_news")
+    local report = {}
+    ctx.CP.news_running = true
+    local ok, err = pcall(News.runWrapped, cp, "due", false, { report = report })
+    ctx.CP.news_running = false
+    if not ok then return "failed", tostring(err) end
+    return "ok", (table.concat(report, " "):gsub("\n+", " "))
+end
+
+-- 6. Log ---------------------------------------------------------------------------------------------------
+
+function SyncAll.stageLog(cp)
+    if not cp.settings.send_log then return "off", _("Sending the device log is turned off.") end
+    local Bg = require("crossplay_bg")
+    if Bg.running("log") then return "skipped", _("Already sending in the background.") end
+    local report = {}
+    local recorded = cp:uploadLogWrapped(false, report)
+    if #report > 0 then return "skipped", table.concat(report, " ") end
+    if not recorded then return "skipped", _("Stopped.") end
+    local r = tostring(cp.settings.log_result or "")
+    if r:find("^failed") then return "failed", r end
+    if r:find("^sent 0 KB in 0 part") then return "ok", _("Nothing new."), r end
+    return "ok", (r:gsub("^sent", _("Sent"))) .. ".", r
+end
+
+SyncAll.RUN = {
+    progress = SyncAll.stageProgress, books = SyncAll.stageBooks, amboss = SyncAll.stageAmboss,
+    stats = SyncAll.stageStats, news = SyncAll.stageNews, log = SyncAll.stageLog,
+}
+
+-- The run --------------------------------------------------------------------------------------------------
+
+function SyncAll.summaryText(last)
+    local problems = 0
+    local out = {}
+    for _i, l in ipairs(last.lines) do
+        if l.state == "failed" then problems = problems + 1 end
+        local head = l.label
+        if l.state == "failed" then head = head .. " " .. _("(failed)")
+        elseif l.state == "skipped" then head = head .. " " .. _("(skipped)") end
+        out[#out + 1] = head .. ": " .. (l.text ~= "" and l.text or _("done."))
+    end
+    local title = problems == 0 and T(_("Sync everything: done in %1 s."), last.seconds)
+        or T(_("Sync everything: %1 problem(s), %2 s."), problems, last.seconds)
+    return title .. "\n\n" .. table.concat(out, "\n"), problems
+end
+
+function SyncAll.showSummary(last)
+    local text, problems = SyncAll.summaryText(last)
+    if last.wifi_by_us then
+        UIManager:show(require("ui/widget/confirmbox"):new{
+            text = text .. "\n\n" .. _("Wi-Fi was turned on for this sync."),
+            ok_text = _("Turn Wi-Fi off"),
+            cancel_text = _("Keep Wi-Fi on"),
+            ok_callback = function() require("crossplay_wifisaver").off("sync complete") end,
+        })
+    else
+        UIManager:show(require("ui/widget/infomessage"):new{ text = text, timeout = problems == 0 and 8 or nil })
+    end
+end
+
+--- Runs the stages; call where the network is up (NativeWifi.runManual's callback). CP is the CrossPlay class,
+-- whose syncing / news_running flags keep the single actions from starting meanwhile.
+function SyncAll.run(cp, CP, creds, wifi_off_before)
+    local MeterUI = require("crossplay_meterui")
+    local WifiSaver = require("crossplay_wifisaver")
+    local NetworkMgr = require("ui/network/manager")
+    local Trapper = require("ui/trapper")
+    SyncAll.pending_until = nil
+    SyncAll.running = true
+    CP.syncing = true
+    WifiSaver.hold(SyncAll.KEY)
+    local started = os.time()
+    local ctx = { creds = creds, profile = SyncAll.profile(cp.settings), CP = CP }
+    local lines = {}
+    logger.info("CrossPlay SYNCALL: start; Wi-Fi " .. (wifi_off_before and "turned on for it" or "was already on"))
+    MeterUI.wrap(function()
+        local ok_all, err_all = pcall(function()
+            for _i, st in ipairs(SyncAll.STAGES) do
+                local state, text
+                if not ctx.profile[st.id] then
+                    state, text = "off", _("Not included (Sync everything includes).")
+                else
+                    local t0 = os.time()
+                    local ok, s, t, detail = pcall(SyncAll.RUN[st.id], cp, ctx)
+                    if ok then
+                        state, text = s or "ok", t or ""
+                    else
+                        state, text = "failed", tostring(s)
+                        pcall(Trapper.reset, Trapper)
+                    end
+                    logger.info(string.format("CrossPlay SYNCALL %s: %s in %d s: %s", st.id, state, os.time() - t0,
+                        ok and detail or text))
+                end
+                lines[#lines + 1] = { id = st.id, label = st.label, state = state, text = text }
+            end
+        end)
+        if not ok_all then logger.err("CrossPlay SYNCALL: stopped:", err_all) end
+        WifiSaver.release(SyncAll.KEY)
+        CP.syncing = false
+        local wifi_by_us = (wifi_off_before and NetworkMgr:isWifiOn()) and true or false
+        SyncAll.last = { lines = lines, wifi_by_us = wifi_by_us, seconds = os.time() - started }
+        SyncAll.running = false
+        cp.settings.sync_all_last = os.time()
+        cp:save()
+        logger.info(string.format("CrossPlay SYNCALL: done in %d s%s", SyncAll.last.seconds,
+            wifi_by_us and "; offering to turn Wi-Fi off" or ""))
+        SyncAll.showSummary(SyncAll.last)
+    end)
+end
+
+--- The tap (menu row, start-menu row, Hold Home): one Wi-Fi question, then the run.
+function SyncAll.start(cp, CP)
+    local InfoMessage = require("ui/widget/infomessage")
+    if SyncAll.running then
+        UIManager:show(InfoMessage:new{ text = _("Sync everything is already running."), timeout = 2 })
+        return
+    end
+    if CP.syncing or CP.news_running then
+        UIManager:show(InfoMessage:new{ text = _("A sync or refresh is already running. Try again when it ends."), timeout = 3 })
+        return
+    end
+    local creds, err = cp:getCredentials()
+    if not creds then
+        UIManager:show(InfoMessage:new{ text = err })
+        return
+    end
+    local NetworkMgr = require("ui/network/manager")
+    local wifi_off_before = not NetworkMgr:isWifiOn()
+    SyncAll.pending_until = os.time() + SyncAll.PENDING_S
+    logger.info("CrossPlay SYNCALL: tap; Wi-Fi " .. (wifi_off_before and "off" or "on"))
+    require("crossplay_nativewifi").runManual(function()
+        SyncAll.run(cp, CP, creds, wifi_off_before)
+    end, "sync everything")
+end
+
+return SyncAll

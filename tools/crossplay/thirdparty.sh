@@ -10,7 +10,10 @@ set -eu
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 OUT=$1
 DL=${2:-$OUT/.dl}
-mkdir -p "$OUT" "$DL"
+mkdir -p "$OUT" "$DL" "$OUT/.stamps"
+# Gates run several suites at once and each calls this: one at a time, and a folder already unpacked from the same
+# verified asset is left alone (re-unpacking deleted files under a KOReader that was running on them).
+if command -v flock > /dev/null 2>&1; then exec 9> "$OUT/.lock"; flock 9; fi
 : > "$OUT/thirdparty.list"
 : > "$OUT/ota.list"
 grep -v '^#' "$ROOT/tools/crossplay/thirdparty.txt" | while read -r folder repo tag asset sha ota; do
@@ -19,10 +22,16 @@ grep -v '^#' "$ROOT/tools/crossplay/thirdparty.txt" | while read -r folder repo 
         gh release download "$tag" -R "$repo" -p "$asset" -D "$DL" --clobber
     fi
     echo "$sha  $DL/$asset" | sha256sum -c -
-    rm -rf "${OUT:?}/$folder"
-    unzip -q -o "$DL/$asset" "$folder/*" -d "$OUT"
-    test -f "$OUT/$folder/_meta.lua" && test -f "$OUT/$folder/main.lua" \
-        || { echo "$asset has no $folder/main.lua"; exit 1; }
+    stamp="$OUT/.stamps/$folder"
+    if [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$sha" ] && [ -f "$OUT/$folder/main.lua" ]; then
+        : # unpacked from this very asset already (the stamp sits outside the folder, so it never ships)
+    else
+        rm -rf "${OUT:?}/$folder"
+        unzip -q -o "$DL/$asset" "$folder/*" -d "$OUT"
+        test -f "$OUT/$folder/_meta.lua" && test -f "$OUT/$folder/main.lua" \
+            || { echo "$asset has no $folder/main.lua"; exit 1; }
+        echo "$sha" > "$stamp"
+    fi
     if [ "${ota:-}" = "ota" ]; then
         echo "$repo $tag" > "$OUT/$folder/.crossplay-thirdparty"
         echo "$folder" >> "$OUT/ota.list"

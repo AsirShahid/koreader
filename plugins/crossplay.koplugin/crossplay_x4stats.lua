@@ -186,7 +186,7 @@ function X4Stats.run(creds, opts)
     for row in lstmt:rows() do
         local md5 = tostring(row[4])
         if not local_by_md5[md5] then
-            local_by_md5[md5] = { id = tonumber(row[1]), pages = tonumber(row[2]), title = row[3] and tostring(row[3]) }
+            local_by_md5[md5] = { id = tonumber(row[1]), pages = tonumber(row[2]), title = row[3] and tostring(row[3]), md5 = md5 }
         end
     end
     -- How many books KOReader's statistics know: a later close with more means a book was opened here since.
@@ -223,6 +223,17 @@ function X4Stats.run(creds, opts)
         if not per_book[canon] then per_book[canon] = {} order[#order + 1] = canon end
         table.insert(per_book[canon], s)
         title_of[canon] = title_of[canon] or s.title
+    end
+    -- Where the X4's sessions lie in this reader's statistics, so the way up (X4Stats.push) leaves them out.
+    if opts.spans then
+        for _i, canon in ipairs(order) do
+            local here = here_of[canon] or local_by_md5[canon]
+            if here and here.md5 then
+                local list = opts.spans[here.md5] or {}
+                for _k, s in ipairs(per_book[canon]) do list[#list + 1] = { s.start, s.start + s.secs } end
+                opts.spans[here.md5] = list
+            end
+        end
     end
 
     -- 4. Into KOReader's statistics.
@@ -272,6 +283,118 @@ function X4Stats.run(creds, opts)
     conn:close()
     result.ok = true
     return result
+end
+
+--- The other way: this reader's own reading up to crosspoint-sync, so its Stats pages and the X4 count the Verta
+-- too. POST /api/v1/stats/koreader is the server's KOReader route: one book per request, KOReader's page rows
+-- (page, total_pages, start_time, duration) with the book's partial MD5 (statistics' md5, the progress sync key).
+-- The server merges by page:total_pages:start_time and keeps the longer duration, so a row sent twice adds
+-- nothing, and what it stores comes back in the export only as day totals (tz = SEED_TZ), which X4Stats.run
+-- leaves out: nothing comes back down twice.
+-- Left out here: rows inside an X4 session from the export (an earlier X4Stats.run put them in this database;
+-- sent up they would count the X4's time twice), rows the server refuses (a page past the book's end, an hour over
+-- a day), and books without a fingerprint. Only rows newer than the cursor go (the newest start_time sent): the
+-- statistics plugin writes rows in time order, so nothing older turns up later.
+-- opts: { db, timezone (IANA name), push_after (cursor), net }; spans: { [md5] = { {from, to}, ... } }.
+X4Stats.PUSH_ROWS = 5000 -- per request; the server takes 20,000 records a book and 4 MB a body
+
+function X4Stats.pushRows(conn, after, spans, now)
+    now = now or os.time()
+    local stmt = conn:prepare([[SELECT b.md5, b.title, b.authors, p.page, p.total_pages, p.start_time, p.duration
+        FROM page_stat_data p JOIN book b ON b.id = p.id_book
+        WHERE p.start_time > ? AND b.md5 IS NOT NULL ORDER BY p.id_book, p.start_time;]])
+    stmt:reset():bind(after or 0)
+    local books, order, left_out = {}, {}, 0
+    for row in stmt:rows() do
+        local md5 = tostring(row[1]):lower()
+        local page, total, start, dur = tonumber(row[4]), tonumber(row[5]), tonumber(row[6]), tonumber(row[7])
+        local x4 = false
+        for _i, sp in ipairs(spans and spans[md5] or {}) do
+            if start >= sp[1] and start < sp[2] then x4 = true break end
+        end
+        if x4 then
+            left_out = left_out + 1
+        elseif md5:match("^%x+$") and #md5 == 32 and page and total and start and dur and page >= 0 and total >= 1
+                and page <= total and start >= 946684800 and start <= now + 300 and dur >= 0 and dur <= 86400 then
+            local b = books[md5]
+            if not b then
+                b = { md5 = md5, title = row[2] and tostring(row[2]) or nil, authors = row[3] and tostring(row[3]) or nil, pages = {} }
+                books[md5] = b
+                order[#order + 1] = b
+            end
+            b.pages[#b.pages + 1] = { page = page, total_pages = total, start_time = start, duration = dur }
+        end
+    end
+    return order, left_out
+end
+
+function X4Stats.push(creds, opts, spans)
+    opts = opts or {}
+    local rapidjson = require("rapidjson")
+    local Net = opts.net or require("crossplay_net")
+    local headers = { ["x-auth-user"] = creds.username, ["x-auth-key"] = creds.userkey }
+    local SQ3 = require("lua-ljsqlite3/init")
+    local okc, conn = pcall(SQ3.open, opts.db)
+    if not okc or not conn then return { ok = false, err = "statistics database: " .. tostring(conn) } end
+    local after = tonumber(opts.push_after) or 0
+    local okr, books, left_out = pcall(X4Stats.pushRows, conn, after, spans)
+    conn:close()
+    if not okr then return { ok = false, err = "statistics database: " .. tostring(books) } end
+    local r = { ok = true, books = 0, rows = 0, left_out = left_out or 0, refused = {}, cursor = after }
+    local newest = after
+    for _i, b in ipairs(books) do
+        local sent_all = true
+        for i = 1, #b.pages, X4Stats.PUSH_ROWS do
+            local part = {}
+            for k = i, math.min(#b.pages, i + X4Stats.PUSH_ROWS - 1) do part[#part + 1] = b.pages[k] end
+            local body = rapidjson.encode({ version = 1, timezone = opts.timezone or "America/New_York",
+                book = { md5 = b.md5, title = b.title, authors = b.authors }, pages = part })
+            local reply, err, code = Net.postJSON(creds.server .. "/api/v1/stats/koreader", body, headers, "STATS-UP")
+            if not reply then
+                if code == 409 or code == 413 or code == 400 then
+                    -- This book only: the server wants its history file first, or it is over the limit. Retrying
+                    -- cannot help, so the cursor moves past it; the log says which.
+                    r.refused[#r.refused + 1] = (b.title or b.md5:sub(1, 12)) .. ": " .. tostring(err)
+                else
+                    -- The server or the network: stop, keep the cursor, send it all again next time.
+                    r.ok, r.err = false, tostring(err)
+                    return r
+                end
+                sent_all = false
+                break
+            end
+            r.rows = r.rows + #part
+        end
+        if sent_all then r.books = r.books + 1 end
+        for _k, p in ipairs(b.pages) do newest = math.max(newest, p.start_time) end
+    end
+    r.cursor = newest
+    return r
+end
+
+--- Both ways: the X4's sessions in, then this reader's reading up. Runs in a subprocess. Up only after a good
+-- way in: without the export's X4 sessions it cannot tell the X4's rows from this reader's.
+-- opts: as X4Stats.run, plus push = true, push_after, timezone.
+function X4Stats.sync(creds, opts)
+    opts = opts or {}
+    local spans = {}
+    opts.spans = spans
+    local r = X4Stats.run(creds, opts)
+    opts.spans = nil
+    if opts.push and r and r.ok then
+        r.push = X4Stats.push(creds, opts, spans)
+    end
+    return r
+end
+
+--- The way up, in one line.
+function X4Stats.pushSummary(p)
+    if not p then return nil end
+    if not p.ok then return "up failed: " .. tostring(p.err) end
+    local s = string.format("%d book(s) up, %d row(s)", p.books or 0, p.rows or 0)
+    if (p.left_out or 0) > 0 then s = s .. string.format(", %d X4 row(s) left out", p.left_out) end
+    if #(p.refused or {}) > 0 then s = s .. ", refused: " .. table.concat(p.refused, "; ") end
+    return s
 end
 
 --- One line for the log and the menu.

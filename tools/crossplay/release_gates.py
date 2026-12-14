@@ -1,0 +1,72 @@
+"""Release gate for CrossPlay: every logic suite, every e2e folder, every standalone headless test.
+
+    python3 tools/crossplay/release_gates.py OUT_DIR      (4 at a time; about 6 minutes; one log per gate in OUT_DIR)
+
+A gate passes on exit code 0, at least one check, no "CHECK ... FAIL" line and a verdict line; suites with a phase
+that must fail (controlcentre) are judged by their own "... E2E PASS" line.
+"""
+import os, re, subprocess as sp, concurrent.futures as cf, pathlib, sys, time
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+W = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "release-gates")
+W.mkdir(parents=True, exist_ok=True)
+T = ROOT / "tools/crossplay"
+RUN = T / "headless/run.sh"
+TP = pathlib.Path.home() / ".cache/crossplay-headless/thirdparty"
+
+
+def jobs():
+    out = []
+    for s in ["battery", "booksync", "core", "devlog", "light", "meter", "news", "quietsync", "wifisaver", "x4stats"]:
+        out.append(("logic " + s, [str(T / s / "run_test.sh")], {}))
+    out.append(("logic news feed parse", [str(T / "news/run_feed_parse.sh")], {}))
+    out.append(("logic shelf core", ["sh", "-c", "for t in tools/crossplay/shelf/tests/*_core_test.lua; do "
+                                     "tools/crossplay/shelf/run_core_test.sh \"$t\" || exit 1; done"], {}))
+    for n in ["bg", "books", "booksync", "controlcentre", "corner", "hybrid", "layout", "menus", "meter", "nativewifi",
+              "nav", "news", "quietsync", "reach", "rotation", "shelfpark", "syncall", "wifisaver", "x4stats"]:
+        out.append(("e2e " + n, [str(T / n / "run_e2e.sh"), str(W / ("e2e-" + n))], {}))
+    out.append(("e2e quietsync legacy", [str(T / "quietsync/run_e2e.sh"), str(W / "e2e-legacy")], {"QUIET_OLD": "1"}))
+    out.append(("e2e x4stats close", [str(T / "x4stats/run_close_e2e.sh"), str(W / "e2e-x4close")], {}))
+    out.append(("e2e core", [str(T / "core/run_e2e.sh"), str(W / "e2e-core")], {}))
+    out.append(("e2e core update", [str(T / "core/run_update_e2e.sh"), str(W / "e2e-core-update")], {}))
+    for s in ["battery_test", "devhome_test", "devhome_state_test", "home_key_test", "library_corners_test",
+              "light_notice_test", "lloyd_epub_test", "page_rotation_test", "power_sleep_test", "sleep_action_test",
+              "sleep_trace_test", "start_menu_keys_test", "touch_test", "updater_flow_test", "updater_thirdparty_test",
+              "verta_lock_test", "verta_lock_screen_test", "verta_lock_touch_test", "verta_lock_seethrough_test",
+              "verta_lock_longsleep_test",
+              "wallpapers_ship_test", "smoke"]:
+        out.append(("headless " + s, [str(RUN), str(T / "headless" / (s + ".lua")), str(W / s), "150"], {}))
+    out.append(("headless shelf_tweaks_test", [str(RUN), str(T / "headless/shelf_tweaks_test.lua"), str(W / "shelf_tweaks"), "90"],
+                {"KO_EXTRA_PLUGINS": str(TP / "bookshelf.koplugin")}))
+    return out
+
+
+def run(job):
+    i, (label, cmd, extra) = job
+    env = dict(os.environ, KO_DISPLAY=":" + str(300 + i), HYBRID_DISPLAY=str(400 + i), SHELFPARK_DISPLAY=str(450 + 2 * i),
+               NAV_DISPLAY=str(520 + i), CC_DISPLAY=str(560 + i), REACH_DISPLAY=str(600 + i), BOOKS_DISPLAY=str(640 + i), **extra)
+    t0 = time.time()
+    try:
+        p = sp.run(cmd, capture_output=True, env=env, timeout=900, cwd=ROOT)
+        text, rc = (p.stdout + p.stderr).decode(errors="replace"), p.returncode
+    except sp.TimeoutExpired as e:
+        text, rc = ((e.stdout or b"") + (e.stderr or b"")).decode(errors="replace") + "\nTIMEOUT", 124
+    (W / (label.replace(" ", "_") + ".log")).write_text(text)
+    fails = re.findall(r"^CHECK .* FAIL\b", text, re.M)
+    # Suites with a phase that must fail (controlcentre's "orig" run) say so in their own verdict line.
+    if re.search(r"^[A-Z0-9 _-]+ E2E PASS\s*$", text, re.M):
+        fails = []
+    m = re.search(r"(\d+) (?:checks|passed),? 0 failed", text)
+    n = int(m[1]) if m else len(re.findall(r"^CHECK .*PASS", text, re.M))
+    verdict = re.search(r"^[A-Z0-9 _-]+ PASS\s*$", text, re.M) or m
+    ok = rc == 0 and n > 0 and not fails and bool(verdict)
+    print("%-34s %4d %s  rc=%s %4.0fs" % (label, n, "pass" if ok else "FAIL", rc, time.time() - t0), flush=True)
+    return label, n, ok
+
+
+sp.run([str(T / "thirdparty.sh"), str(TP), str(TP / ".dl")], capture_output=True)
+with cf.ThreadPoolExecutor(4) as pool:
+    results = list(pool.map(run, list(enumerate(jobs()))))
+bad = [l for l, n, ok in results if not ok]
+print("TOTAL %d checks across %d gates; %d passed; failed: %s" % (sum(n for _, n, ok in results if ok), len(results),
+      sum(1 for *_, ok in results if ok), ", ".join(bad) or "none"))

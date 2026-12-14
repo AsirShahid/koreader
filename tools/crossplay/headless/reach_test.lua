@@ -2,7 +2,8 @@
 -- cross play, second page, send logs"), headless at Verta size, Bookshelf + Kinda's reading menus.
 -- Driven by tools/crossplay/reach/run_e2e.sh. Every press is a real tap gesture on the real widget.
 --   * Settings > Tools: CrossPlay within the first rows in the Library AND inside a book (the reader's menu order)
---   * Kinda's Settings list: CrossPlay is its first row; its list has Send device log now first, all on one page
+--   * Kinda's Settings list: CrossPlay is its first row; its list has Sync everything now first (0.4, Asir Dec 14),
+--     Send device log now second, all on one page
 --   * Dispatcher actions (gestures, ☰ shortcuts) send the log / sync books / check for updates, from the shelf and from a book
 --   * Bookshelf's ☰: Send log and Sync books after CrossPlay, added once to a menu that already had the first batch
 -- Prints CHECK lines and "REACH PASS" / "REACH FAIL n".
@@ -120,12 +121,12 @@ local function listChecks(where, tag)
     if topName() ~= "kinda_settings_list" then return false end
     local names = {}
     for k, it in ipairs(list.items) do names[k] = text(it) end
-    check(where .. ": Send device log now is the first row", (names[1] or ""):find("^Send device log now") ~= nil, tostring(names[1]))
+    check(where .. ": Sync everything now is the first row", (names[1] or ""):find("^Sync everything now") ~= nil, tostring(names[1]))
     check(where .. ": the whole list fits on one page (no second page)", list.pages == 1, list.pages .. " pages, " .. #list.items .. " rows of " .. list.per_page .. ": " .. table.concat(names, " | "))
-    local want = { "Sync books now", "Refresh news", "Bring in reading time", "Check for CrossPlay updates", "Home screen" }
+    local want = { "Sync everything includes", "Send device log now", "Sync just one", "Check for CrossPlay updates", "Home screen" }
     local ok = true
     for k, w in ipairs(want) do if not (names[k + 1] or ""):find(w, 1, true) then ok = false end end
-    check(where .. ": then Sync books, news, X4 time, updates and Home screen", ok, table.concat(names, " | "))
+    check(where .. ": then what it includes, the log, Sync just one, updates and Home screen", ok, table.concat(names, " | "))
     -- 0.3.21 put "Start straight into KOReader" (item 47) after the corner switch.
     local groups = (names[7] or "") .. "|" .. (names[8] or "") .. "|" .. (names[9] or "") .. "|" .. (names[10] or "") .. "|" .. (names[11] or "")
     check(where .. ": then the corner switch, direct startup and three named groups",
@@ -146,7 +147,7 @@ local function checkStay(where, tag)
         clear()
         check(where .. ": " .. label .. " keeps CrossPlay open", top() == list, topName())
     end
-    action(1, "log", "Send log")
+    action(3, "log", "Send log")
     if top() ~= list then
         -- Also catch Check closing the menu if Send is broken independently.
         viaSettings(where, tag)
@@ -198,7 +199,8 @@ step(0.5, function()
         at.cp_crossplay and at.cp_sendlog and at.cp_syncbooks and at.cp_div and at.cp_sendlog > at.cp_crossplay
         and at.cp_syncbooks == at.cp_sendlog + 1 and at.cp_syncbooks < at.cp_div, table.concat(ids, ","))
     check("☰: first batch of shortcuts untouched (Games, Apps, CrossPlay)", at.cp_games and at.cp_apps and at.cp_games < at.cp_apps and at.cp_apps < at.cp_crossplay)
-    check("☰: rev 2 recorded", tonumber(G_reader_settings:readSetting("crossplay_bookshelf_shortcuts_rev")) == 2)
+    check("☰: rev 2 or later recorded (rev 3 adds Sync everything first)",
+        (tonumber(G_reader_settings:readSetting("crossplay_bookshelf_shortcuts_rev")) or 0) >= 2)
     local _l, _i, e = Model.findById(Model.load(), "cp_sendlog")
     local b = calls.log
     Exec.dispatch(e, nil)
@@ -263,6 +265,6 @@ step(1, function()
         if tab.id == "tools" then for _, it in ipairs(tab) do if it.id == "crossplay" then t = it end end end
     end
     local first = t and t.sub_item_table and text(t.sub_item_table[1]) or "?"
-    check("Tools > CrossPlay (KOReader's own menu) has the same list", first:find("^Send device log now") ~= nil and #t.sub_item_table == 11, first .. " / " .. tostring(t and #t.sub_item_table))
+    check("Tools > CrossPlay (KOReader's own menu) has the same list", first:find("^Sync everything now") ~= nil and #t.sub_item_table == 11, first .. " / " .. tostring(t and #t.sub_item_table))
 end)
 run(1)

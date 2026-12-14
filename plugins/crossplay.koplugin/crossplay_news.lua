@@ -522,10 +522,18 @@ function News.runWrapped(cp, scope, auto, opts)
     local Meter = require("crossplay_meter")
     local MeterUI = require("crossplay_meterui")
 
+    -- opts.report (Sync everything): what would be shown goes into this list instead, one line each.
+    local function say(text, timeout)
+        if opts.report then
+            opts.report[#opts.report + 1] = text
+        else
+            UIManager:show(InfoMessage:new{ text = text, timeout = timeout })
+        end
+    end
     local nd = cp.ui and cp.ui.newsdownloader
     if not nd then
         if not auto then
-            UIManager:show(InfoMessage:new{ text = _("News downloader is turned off. Turn it on in Tools > More tools > Plugin management.") })
+            say(_("News downloader is turned off. Turn it on in Tools > More tools > Plugin management."))
         end
         return
     end
@@ -539,7 +547,7 @@ function News.runWrapped(cp, scope, auto, opts)
     local ok, config = News.loadConfig(nd.feed_config_path)
     if not ok or type(config) ~= "table" then
         if not auto then
-            UIManager:show(InfoMessage:new{ text = T(_("The news feed list could not be read:\n%1"), tostring(config)) })
+            say(T(_("The news feed list could not be read:\n%1"), tostring(config)))
         end
         return
     end
@@ -558,13 +566,11 @@ function News.runWrapped(cp, scope, auto, opts)
         Meter.log(string.format("CrossPlay NEWS refresh (%s): nothing due, %d feeds read in the last %d min",
             scope, #feeds, News.FRESH_S / 60))
         if not auto then
-            UIManager:show(InfoMessage:new{
-                text = (#feeds == 0 and opts.only and all_count > 0)
+            say((#feeds == 0 and opts.only and all_count > 0)
                     and T(_("None of your %1 news feeds belongs to %2."), all_count, opts.title or _("this app"))
                     or #feeds == 0 and _("There are no news feeds yet. Add some in Tools > News downloader > Edit news feeds.")
-                    or _("Every feed was read in the last 30 minutes.\n\nRefresh all news reads them again anyway."),
-                timeout = 4,
-            })
+                    or (opts.report and _("Every feed was read in the last 30 minutes."))
+                    or _("Every feed was read in the last 30 minutes.\n\nRefresh all news reads them again anyway."), 4)
         end
         return
     end
@@ -683,7 +689,9 @@ function News.runWrapped(cp, scope, auto, opts)
         for i = 1, math.min(#failures, 4) do text = text .. "\n\u{2022} " .. failures[i] end
     end
     if counts.stopped then text = text .. "\n" .. _("Stopped. The next refresh starts with the feeds not read yet.") end
-    if auto then
+    if opts.report then
+        say(text)
+    elseif auto then
         UIManager:show(InfoMessage:new{ text = text, timeout = 4 })
     elseif opts.on_done then
         UIManager:show(InfoMessage:new{ text = text, timeout = 3 })

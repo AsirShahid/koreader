@@ -53,6 +53,7 @@ local NativeWifi = require("crossplay_nativewifi")
 local Corner = require("crossplay_corner")
 local ShelfTweaks = require("crossplay_shelf_tweaks")
 local Touch = require("crossplay_touch")
+local SyncAll = require("crossplay_syncall")
 
 -- Home-screen defaults (crossplay_home.lua) at load time, before any plugin's init runs: Kinda reads its
 -- update-check setting in its own init.
@@ -180,6 +181,8 @@ function CrossPlay:init()
         if not okb then logger.warn("CrossPlay HOME Bookshelf shortcuts failed:", errb) end
         local okb2, errb2 = pcall(Home.addBookshelfShortcuts2)
         if not okb2 then logger.warn("CrossPlay HOME Bookshelf shortcuts (2) failed:", errb2) end
+        local okb3, errb3 = pcall(Home.addBookshelfShortcuts3)
+        if not okb3 then logger.warn("CrossPlay HOME Bookshelf shortcuts (3) failed:", errb3) end
     end
 end
 
@@ -188,6 +191,10 @@ function CrossPlay:save()
 end
 
 function CrossPlay:onDispatcherRegisterActions()
+    -- One tap for every sync (crossplay_syncall.lua); bindable to Hold Home in Button shortcuts.
+    Dispatcher:registerAction("crossplay_sync_all", {
+        category = "none", event = "CrossPlaySyncAll", title = _("CrossPlay: sync everything now"), general = true,
+    })
     Dispatcher:registerAction("crossplay_sync_books", {
         category = "none", event = "CrossPlaySyncBooks", title = _("CrossPlay: sync books"), general = true,
     })
@@ -379,6 +386,16 @@ function CrossPlay:onCrossPlaySyncBooks()
     return true
 end
 
+function CrossPlay:onCrossPlaySyncAll()
+    self:syncEverything()
+    return true
+end
+
+--- Sync everything now (crossplay_syncall.lua): one Wi-Fi question, every sync in turn, one summary.
+function CrossPlay:syncEverything()
+    SyncAll.start(self, CrossPlay)
+end
+
 --- Entry point for both the menu (interactive) and the Wi-Fi check (auto). `after` runs when it is over,
 -- however it ended (the Wi-Fi check refreshes news then).
 function CrossPlay:syncBooks(auto, after)
@@ -421,7 +438,11 @@ function CrossPlay:syncBooks(auto, after)
     end
 end
 
-function CrossPlay:syncBooksWrapped(creds, auto)
+--- report (Sync everything): the closing message and any error go into this list instead of a box.
+function CrossPlay:syncBooksWrapped(creds, auto, report)
+    local function say(text, timeout)
+        if report then report[#report + 1] = text else UIManager:show(InfoMessage:new{ text = text, timeout = timeout }) end
+    end
     local books_dir = self.settings.books_dir
     local opts = { scope = self.settings.scope, originals = self.settings.originals }
     local hash_cache = self:loadBookHashes()
@@ -460,8 +481,9 @@ function CrossPlay:syncBooksWrapped(creds, auto)
     if not (result and result.ok) then
         Trapper:reset()
         if not auto then
-            UIManager:show(InfoMessage:new{ text = T(_("Could not get the book list:\n%1"), result and result.err or "?") })
+            say(T(_("Could not get the book list:\n%1"), result and result.err or "?"))
         end
+        if report then report.failed = true end
         return
     end
     local queue = result.queue or {}
@@ -481,7 +503,7 @@ function CrossPlay:syncBooksWrapped(creds, auto)
                 msg = T(_("%1 books are up to date, and %2 open book(s) have an update. Close the open book and sync again.\n\n%3"),
                     have, stats.open, books_dir)
             end
-            UIManager:show(InfoMessage:new{ text = msg, timeout = 4 })
+            say(report and (stats.open or 0) == 0 and T(_("All %1 books are already up to date."), have) or msg, 4)
         end
         return
     end
@@ -583,7 +605,8 @@ function CrossPlay:syncBooksWrapped(creds, auto)
         for i = 1, math.min(#failed, 8) do table.insert(lines, "• " .. failed[i]) end
         if #failed > 8 then table.insert(lines, T(_("…and %1 more."), #failed - 8)) end
     end
-    UIManager:show(InfoMessage:new{ text = table.concat(lines, "\n") })
+    if report and (#failed > 0 or stopped) then report.failed = #failed > 0 and got_total == 0 end
+    say(table.concat(lines, "\n"))
 end
 
 function CrossPlay:refreshFileBrowser()
@@ -601,8 +624,13 @@ function CrossPlay:onNetworkConnected()
         CrossPlay.last_link_log = os.time()
         logger.info("CrossPlay WIFI connected: " .. Meter.describeLink())
     end
-    self:scheduleLogUpload()
     if self.settings.wifi_saver ~= false and WifiSaver.applies(require("device")) then pcall(WifiSaver.startChecks) end
+    -- Sync everything was tapped and turned Wi-Fi on: it does all of this itself, once.
+    if SyncAll.busy() then
+        logger.info("CrossPlay SYNCALL: Wi-Fi's own jobs on connecting wait for Sync everything")
+        return
+    end
+    self:scheduleLogUpload()
     if self.ui.document then return end
     local now = os.time()
     local every = (tonumber(self.settings.check_every_hours) or 6) * 3600
@@ -617,7 +645,7 @@ function CrossPlay:onNetworkConnected()
             and (CrossPlay.x4_due or not (CrossPlay.last_x4_auto and now - CrossPlay.last_x4_auto < 30 * 60)) then
         CrossPlay.x4_due = nil
         CrossPlay.last_x4_auto = now
-        UIManager:scheduleIn(5, function() self:importX4Stats(true) end)
+        UIManager:scheduleIn(5, function() if not SyncAll.busy() then self:importX4Stats(true) end end)
     end
     if not books_due and not news_due then return end
     if books_due then CrossPlay.last_auto = now end
@@ -626,6 +654,7 @@ function CrossPlay:onNetworkConnected()
         if news_due then self:refreshNewsBackground() end
     end
     UIManager:scheduleIn(3, function()
+        if SyncAll.busy() then return end
         if books_due and self.settings.on_wifi ~= "off" then
             self:syncBooksBackground(news)
         else
@@ -1016,19 +1045,29 @@ end
 
 --- Sends the log; call inside Trapper:wrap. Interactive shows a message and a cancel box; automatic is
 -- invisible (a tap anywhere cancels it, and nothing is lost: the cursor only moves on an ok answer).
-function CrossPlay:uploadLogWrapped(interactive)
+-- report (Sync everything): behind the download meter, and why it could not go goes into this list.
+function CrossPlay:uploadLogWrapped(interactive, report)
     -- A current reading goes up with every log.
     if self.settings.send_log then self:noteBattery("log") end
     local args, why = self:logArgs()
     if not args then
-        if interactive then UIManager:show(InfoMessage:new{ text = why }) end
+        if report then report[#report + 1] = why
+        elseif interactive then UIManager:show(InfoMessage:new{ text = why }) end
         return
     end
-    local done, res = Trapper:dismissableRunInSubprocess(function()
-        return DevLog.upload(args)
-    end, interactive and _("Sending the device log…\n\nTap to cancel.") or true)
+    local done, res
+    if report then
+        local _choice
+        done, _choice, res = MeterUI.run(function() return DevLog.upload(args) end, {
+            title = _("Device log"), detail = _("Sending the new part of the log"),
+        })
+    else
+        done, res = Trapper:dismissableRunInSubprocess(function()
+            return DevLog.upload(args)
+        end, interactive and _("Sending the device log…\n\nTap to cancel.") or true)
+    end
     Trapper:reset()
-    if not done or type(res) ~= "table" then return end
+    if not done or type(res) ~= "table" then return false end
     if res.cursor then self.settings.log_cursor = res.cursor end
     self.settings.log_last = os.time()
     self.settings.log_result = res.ok
@@ -1045,6 +1084,7 @@ function CrossPlay:uploadLogWrapped(interactive)
             timeout = res.ok and 3 or nil,
         })
     end
+    return true
 end
 
 --- From the Wi-Fi trigger: a little after it connects (progress sync goes first), at most every 30 minutes.
@@ -1056,7 +1096,7 @@ function CrossPlay:scheduleLogUpload()
     UIManager:scheduleIn(20, function()
         CrossPlay.log_scheduled = false
         -- In the background, so a book may be open: nothing on screen takes a tap.
-        if Bg.running("log") or not NetworkMgr:isOnline() then return end
+        if Bg.running("log") or not NetworkMgr:isOnline() or SyncAll.busy() then return end
         self:uploadLogBackground()
     end)
 end
@@ -1281,6 +1321,34 @@ function CrossPlay:manualWifiRow()
     }
 end
 
+--- Settings > CrossPlay > Sync everything includes: which stages a run does (crossplay_syncall.lua).
+function CrossPlay:syncAllProfileMenu()
+    local names = {
+        progress = _("Reading progress (positions up, newer one down)"),
+        books = _("Books"),
+        amboss = _("AMBOSS (highlights, answers, plan)"),
+        stats = _("Reading time (X4 in, this reader up)"),
+        news = _("News (feeds due; the slow one)"),
+        log = _("Device log"),
+    }
+    local rows = {}
+    for _i, st in ipairs(SyncAll.STAGES) do
+        local id = st.id
+        rows[#rows + 1] = {
+            text = names[id] or st.label,
+            checked_func = function() return SyncAll.profile(self.settings)[id] end,
+            callback = function()
+                local own = type(self.settings.sync_all) == "table" and self.settings.sync_all or {}
+                own[id] = not SyncAll.profile(self.settings)[id]
+                self.settings.sync_all = own
+                self:save()
+            end,
+            keep_menu_open = true,
+        }
+    end
+    return { text = _("Sync everything includes"), sub_item_table = rows }
+end
+
 function CrossPlay:addToMainMenu(menu_items)
     -- The home-screen switch also stands on its own as a Tools row ("Home screen: Kindle-style (Kinda) >"), so it is
     -- readable and one tap from Settings > Tools, not only inside CrossPlay (Asir, Dec 12: "I don't see the
@@ -1295,29 +1363,46 @@ function CrossPlay:addToMainMenu(menu_items)
         sub_item_table = {
             {
                 text_func = function()
+                    local last = self.settings.sync_all_last
+                    return last and T(_("Sync everything now (last %1)"), os.date("%b %d %H:%M", last))
+                        or _("Sync everything now")
+                end,
+                help_text = _("One tap, one Wi-Fi question: reading positions up and the open book's newer one down, new and changed books, AMBOSS highlights, answers and plan, reading time both ways with the sync server (the X4's in, this reader's up), news when included, and the device log. One summary at the end; if this turned Wi-Fi on, it offers to turn it off. Also in Bookshelf's start menu, and as the action \"CrossPlay: sync everything now\" for Hold Home in Button shortcuts."),
+                callback = function() self:syncEverything() end,
+            },
+            self:syncAllProfileMenu(),
+            {
+                text_func = function()
                     return T(_("Send device log now (last: %1)"), when(self.settings.log_last))
                 end,
                 callback = function() self:sendLogNow() end,
                 keep_menu_open = true,
             },
+            -- The single syncs Sync everything now does in one go, one level down, so the list still fits on one
+            -- Verta page: 11 rows, a full page (reach_test; Asir, Dec 12: no second page to reach the log).
             {
-                text = _("Sync books now"),
-                callback = function() self:syncBooks(false) end,
-            },
-            {
-                text = _("Refresh news (feeds due)"),
-                help_text = _("Reads the news feeds (HOOPS and the rest of News downloader's list) not read in the last 30 minutes, the one read longest ago first, 45 seconds each, with a download meter, Skip and Stop. A stopped refresh carries on where it stopped next time."),
-                callback = function() self:refreshNews("due", false) end,
-            },
-            {
-                text_func = function()
-                    local last = self.settings.x4_stats_last
-                    return last and T(_("Bring in reading time from the X4 (last %1)"), os.date("%b %d %H:%M", last))
-                        or _("Bring in reading time from the X4")
-                end,
-                help_text = _("Adds the reading sessions your X4 Pro sent to the sync server to KOReader's statistics, so Statistics and Reading Stats count both readers. Time is exact; pages are estimated from the positions the X4 synced. A book gets its X4 time once it has been opened on this reader. Runs on its own when Wi-Fi connects, at most every 30 minutes."),
-                callback = function() self:importX4Stats(false) end,
-                keep_menu_open = true,
+                text = _("Sync just one"),
+                sub_item_table = {
+                    {
+                        text = _("Sync books now"),
+                        callback = function() self:syncBooks(false) end,
+                    },
+                    {
+                        text = _("Refresh news (feeds due)"),
+                        help_text = _("Reads the news feeds (HOOPS and the rest of News downloader's list) not read in the last 30 minutes, the one read longest ago first, 45 seconds each, with a download meter, Skip and Stop. A stopped refresh carries on where it stopped next time."),
+                        callback = function() self:refreshNews("due", false) end,
+                    },
+                    {
+                        text_func = function()
+                            local last = self.settings.x4_stats_last
+                            return last and T(_("Bring in reading time from the X4 (last %1)"), os.date("%b %d %H:%M", last))
+                                or _("Bring in reading time from the X4")
+                        end,
+                        help_text = _("Adds the reading sessions your X4 Pro sent to the sync server to KOReader's statistics, so Statistics and Reading Stats count both readers. Time is exact; pages are estimated from the positions the X4 synced. A book gets its X4 time once it has been opened on this reader. Runs on its own when Wi-Fi connects, at most every 30 minutes. Sync everything now also sends this reader's reading time up."),
+                        callback = function() self:importX4Stats(false) end,
+                        keep_menu_open = true,
+                    },
+                },
             },
             {
                 text = _("Check for CrossPlay updates"),

@@ -427,6 +427,9 @@ end
 
 function Amboss:scheduleBackgroundSync(force)
     if self.ui and self.ui.document then return end
+    -- CrossPlay's Sync everything was tapped: it syncs AMBOSS itself, once (crossplay_syncall.lua).
+    local okS, SyncAll = pcall(require, "crossplay_syncall")
+    if not force and okS and type(SyncAll) == "table" and SyncAll.busy and SyncAll.busy() then return end
     if not force then
         local cp = G_reader_settings:readSetting("crossplay")
         if type(cp) == "table" and cp.on_wifi == "off" then return end

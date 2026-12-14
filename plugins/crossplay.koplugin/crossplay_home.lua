@@ -236,6 +236,35 @@ function M.addBookshelfShortcuts2()
     return #added > 0
 end
 
+--- Sync everything (crossplay_syncall.lua) as the first row of ☰, once (crossplay_bookshelf_shortcuts_rev 3); removing
+--- it later is respected. First, after Bookshelf's reading-streak card if that leads the menu.
+M.BOOKSHELF_SHORTCUT_SYNCALL = { id = "cp_syncall", type = "action", label = "Sync everything", icon = "\xEF\x83\x82", -- U+F0C2 cloud
+    action = { crossplay_sync_all = true } }
+function M.addBookshelfShortcuts3()
+    if (tonumber(G_reader_settings:readSetting("crossplay_bookshelf_shortcuts_rev")) or 1) >= 3 then return false end
+    local ok, Model = pcall(require, "lib/bookshelf_start_menu_model")
+    if not ok or type(Model) ~= "table" or not Model.load or not Model.save then return false end
+    local items = Model.load()
+    local have = false
+    local function walk(list)
+        for _i, it in ipairs(list or {}) do
+            if it.id == "cp_syncall" then have = true end
+            if it.type == "folder" then walk(it.children) end
+        end
+    end
+    walk(items)
+    if not have then
+        local copy = {}
+        for k, v in pairs(M.BOOKSHELF_SHORTCUT_SYNCALL) do copy[k] = v end
+        copy.action = { crossplay_sync_all = true }
+        table.insert(items, (items[1] and items[1].type == "module") and 2 or 1, copy)
+        Model.save(items)
+    end
+    G_reader_settings:saveSetting("crossplay_bookshelf_shortcuts_rev", 3)
+    logger.info("CrossPlay HOME Bookshelf start menu (3): " .. (have and "Sync everything already there" or "added Sync everything"))
+    return not have
+end
+
 --- Apply the one-time defaults. Returns true when something changed.
 function M.applyDefaults(dir, force)
     pcall(M.menuOrder)

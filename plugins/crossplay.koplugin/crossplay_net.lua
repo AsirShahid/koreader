@@ -101,6 +101,21 @@ function Net.putJSON(target, body, headers, tag)
 end
 
 function Net.putJSONUntracked(target, body, headers)
+    return Net.sendJSONUntracked("PUT", target, body, headers)
+end
+
+--- POST a JSON body (already encoded) and decode the JSON answer. On an HTTP error the status code comes third,
+-- so a caller can tell a refusal of one item (409, 413) from a server that is down.
+-- @treturn table|nil decoded body, or nil plus an error string and the HTTP code
+function Net.postJSON(target, body, headers, tag)
+    return Meter.track(tag or "POST", target, function() return Net.postJSONUntracked(target, body, headers) end)
+end
+
+function Net.postJSONUntracked(target, body, headers)
+    return Net.sendJSONUntracked("POST", target, body, headers)
+end
+
+function Net.sendJSONUntracked(method, target, body, headers)
     local sink = {}
     local h = {
         ["User-Agent"] = Net.user_agent,
@@ -112,14 +127,14 @@ function Net.putJSONUntracked(target, body, headers)
     local block_timeout, total_timeout = socketutil:set_timeout(10, 30)
     local code, _, status = socket.skip(1, http.request({
         url = target,
-        method = "PUT",
+        method = method,
         headers = h,
         source = ltn12.source.string(body),
         sink = socketutil.table_sink(sink),
     }))
     socketutil:reset_timeout()
     if code ~= 200 then
-        return nil, Net.describe(code, status, block_timeout, total_timeout)
+        return nil, Net.describe(code, status, block_timeout, total_timeout), tonumber(code)
     end
     local ok, decoded = pcall(rapidjson.decode, table.concat(sink))
     if not ok or type(decoded) ~= "table" then
