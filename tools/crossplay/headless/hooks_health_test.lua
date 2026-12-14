@@ -255,6 +255,19 @@ UIManager:scheduleIn(1.5, function()
     check("all " .. #ids .. " hooks reported, and each is ok with Kinda and Bookshelf loaded", #not_ok == 0, table.concat(not_ok, "; "))
     check("... summary is hooks=ok", Hooks.summary():find("^hooks=ok") ~= nil, Hooks.summary())
     say("every hook: " .. Hooks.summary())
+    -- The library corners probe their hook themselves, at their first use once Bookshelf's widget module is loaded.
+    do
+        local Corner = require("crossplay_corner")
+        Hooks.state["bookshelf.library_corners"] = { state = "waiting", detail = "reset by the test" }
+        Corner.bs_probed = nil
+        Corner.libraryOnTop()
+        local s = Hooks.state["bookshelf.library_corners"]
+        check("library corners: probed at first use, ok on this Bookshelf", s.state == "ok", s.state .. " " .. tostring(s.detail))
+        Hooks.state["bookshelf.library_corners"] = { state = "waiting", detail = "reset by the test" }
+        Corner.libraryOnTop()
+        check("... and only once per start", Hooks.state["bookshelf.library_corners"].state == "waiting")
+        Hooks.probe("bookshelf.library_corners")
+    end
 
     local About
     fm.crossplay:showAbout()
@@ -320,6 +333,11 @@ UIManager:scheduleIn(1.5, function()
         { id = "bookshelf.start_menu_shortcuts_3", mods = { ["lib/bookshelf_start_menu_model"] = without("lib/bookshelf_start_menu_model", { "load", "save" }) },
             pre = function() G_reader_settings:saveSetting("crossplay_bookshelf_shortcuts_rev", 2) end,
             run = function() Home.addBookshelfShortcuts3() end, want = "bookshelf_start_menu_model.load, bookshelf_start_menu_model.save missing" },
+        { id = "bookshelf.library_corners", mods = { ["lib/bookshelf_widget"] = without("lib/bookshelf_widget", { "onSetRotationMode" }) },
+            run = function() Hooks.probe("bookshelf.library_corners", { load = true }) end, want = "bookshelf_widget.onSetRotationMode missing" },
+        { id = "bookshelf.library_corners", label = "(widget renamed)", mods = { ["lib/bookshelf_widget"] = (function()
+                local w = without("lib/bookshelf_widget", {}) w.name = "bookshelf_home" return w end)() },
+            run = function() Hooks.probe("bookshelf.library_corners", { load = true }) end, want = "bookshelf_widget.name=bookshelf missing" },
         { id = "bookshelf.start_menu_paging", mods = { ["lib/bookshelf_start_menu"] = without("lib/bookshelf_start_menu", { "_reload" }) },
             run = function() Hooks.probe("bookshelf.start_menu_paging", { load = true }) end, want = "bookshelf_start_menu._reload missing" },
         { id = "amboss.tab_model", mods = { ["lib/bookshelf_tab_model"] = without("lib/bookshelf_tab_model", { "save" }) },

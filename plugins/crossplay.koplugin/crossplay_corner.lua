@@ -380,6 +380,12 @@ end
 --- The visible library surface only. Bookshelf is a separate full-screen
 -- widget above FileManager. Never intercept touches through a menu or reader.
 local function libraryOnTop()
+    -- Once per start, after Bookshelf made its widget: is it still the widget the check below knows (hook health)?
+    if not Corner.bs_probed and package.loaded["lib/bookshelf_widget"] then
+        Corner.bs_probed = true
+        local okh, Hooks = pcall(require, "crossplay_hooks")
+        if okh then pcall(Hooks.probe, "bookshelf.library_corners") end
+    end
     local FM = package.loaded["apps/filemanager/filemanager"]
     local inst = FM and FM.instance
     if not inst or not inst._crossplay_lib_installed then return nil end

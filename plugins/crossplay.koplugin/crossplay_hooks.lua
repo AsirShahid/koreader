@@ -30,7 +30,8 @@ Hooks.PINNED = {
 
 Hooks.MARKER = ".crossplay-thirdparty"
 
--- What each hook needs. `needs`: "path" (a function), "path:table", "path:any" (anything set); dotted paths are
+-- What each hook needs. `needs`: "path" (a function), "path:table", "path:any" (anything set), "path=text" (set,
+-- and tostring of it is that text); dotted paths are
 -- looked up inside the module. `text`: names the module's own source must still contain. `text_in`: the same
 -- for other modules. `also`: more modules the hook calls into. `lazy`: only looked at when already loaded
 -- (the hook's target is not CrossPlay's to load at start), unless the caller asks for a load.
@@ -60,6 +61,10 @@ Hooks.SPECS = {
     ["bookshelf.start_menu_shortcuts"] = { plugin = "bookshelf", module = "lib/bookshelf_start_menu_model", needs = { "load", "save" } },
     ["bookshelf.start_menu_shortcuts_2"] = { plugin = "bookshelf", module = "lib/bookshelf_start_menu_model", needs = { "load", "save" } },
     ["bookshelf.start_menu_shortcuts_3"] = { plugin = "bookshelf", module = "lib/bookshelf_start_menu_model", needs = { "load", "save" } },
+    -- The library corners (crossplay_corner.lua libraryOnTop) know Bookshelf's home by its widget's name and its
+    -- rotation handler; probed at their first use after Bookshelf has made its widget.
+    ["bookshelf.library_corners"] = { plugin = "bookshelf", module = "lib/bookshelf_widget", lazy = true,
+        needs = { "onSetRotationMode", "name=bookshelf" } },
     ["bookshelf.start_menu_paging"] = { plugin = "bookshelf", module = "lib/bookshelf_start_menu", needs = { "_reload" }, lazy = true,
         text = { "_root_pager", "_fly_page", "_flyout_for", "has_next", "has_prev", "on_next", "on_prev" } },
     ["amboss.tab_model"] = { plugin = "bookshelf", module = "lib/bookshelf_tab_model", needs = { "load", "save" } },
@@ -145,11 +150,17 @@ end
 local function missingNeeds(mod, modname, needs)
     local short, missing = modname:match("[^/]+$"), {}
     for _i, need in ipairs(needs or {}) do
-        local path, want = need:match("^([^:]+):?(.*)$")
-        if want == "" then want = "function" end
+        local path, text = need:match("^([^:=]+)=(.*)$")
+        local want
+        if not path then
+            path, want = need:match("^([^:]+):?(.*)$")
+            if want == "" then want = "function" end
+        end
         local v = type(mod) == "table" and lookup(mod, path) or nil
         local ok
-        if want == "any" then ok = v ~= nil else ok = type(v) == want end
+        if text then ok = v ~= nil and tostring(v) == text
+        elseif want == "any" then ok = v ~= nil else ok = type(v) == want end
+        if text then path = path .. "=" .. text end
         if not ok then missing[#missing + 1] = short .. "." .. path end
     end
     return missing
