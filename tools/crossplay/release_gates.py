@@ -24,7 +24,7 @@ def jobs():
     out.append(("logic shelf core", ["sh", "-c", "for t in tools/crossplay/shelf/tests/*_core_test.lua; do "
                                      "tools/crossplay/shelf/run_core_test.sh \"$t\" || exit 1; done"], {}))
     for n in ["bg", "books", "booksync", "controlcentre", "corner", "hybrid", "layout", "menus", "meter", "nativewifi",
-              "nav", "news", "quietsync", "reach", "rotation", "shelfpark", "syncall", "wifisaver", "x4stats"]:
+              "kosyncplace", "nav", "news", "quietsync", "reach", "rotation", "shelfpark", "syncall", "wifisaver", "x4stats"]:
         out.append(("e2e " + n, [str(T / n / "run_e2e.sh"), str(W / ("e2e-" + n))], {}))
     out.append(("e2e quietsync legacy", [str(T / "quietsync/run_e2e.sh"), str(W / "e2e-legacy")], {"QUIET_OLD": "1"}))
     out.append(("e2e x4stats close", [str(T / "x4stats/run_close_e2e.sh"), str(W / "e2e-x4close")], {}))

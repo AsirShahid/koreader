@@ -195,12 +195,83 @@ function Quiet.queue(kosync)
     return true
 end
 
+--- A pulled reading position moves the page back only when it really is further back (item 75).
+-- Progress sync calls the server's place newer when its TIME is later than this reader's last page turn, and
+-- CrossPlay's setup takes newer places without asking. BookBridge, the audiobook mirror behind the sync
+-- server, answers a pull with the place it last got, re-stamped with the time of the request and as a
+-- chapter-level locator ("#_doc_fragment_10_ ch6"). So a reader that had read on (or had not yet sent its
+-- last pages) went back to that chapter's start without a question (Asir, Dec 14: "the page it opened to was
+-- behind the page I actually stopped at last night", "going back by a page or maybe 2"; device log Dec 13
+-- 22:48 to 22:49, page 80 to 79). Before Progress sync decides, the place is compared with this one:
+--   * within one page of here: already here, nothing moves (no question);
+--   * further back: not newer, whatever its time, so Progress sync's own rule for an older place applies
+--     (CrossPlay sets it to ask);
+--   * further on: unchanged, so an X4 or audiobook handoff still turns the page by itself.
+-- A pull by hand (Pull progress now) still goes wherever it is told, past one page.
+function Quiet.placeCheck(body, kosync)
+    if type(body) ~= "table" or type(body.percentage) ~= "number" then return nil end
+    if not kosync then
+        local RUI = package.loaded["apps/reader/readerui"]
+        kosync = RUI and RUI.instance and RUI.instance.kosync
+    end
+    local doc = kosync and kosync.ui and kosync.ui.document
+    if not (doc and kosync.getLastPercent) then return nil end
+    local Math = require("optmath")
+    local remote, here = Math.roundPercent(body.percentage), kosync:getLastPercent()
+    local pages = tonumber(doc.getPageCount and doc:getPageCount()) or 0
+    local page = pages > 0 and 1 / pages or 0
+    local who = tostring(body.device or "?")
+    if math.abs(remote - here) <= page then
+        if remote ~= here then
+            body.percentage = here -- Progress sync's own "already synchronized"
+            logger.info(string.format("CrossPlay SYNC pull: %.2f%% from %s is within a page of here (%.2f%%); page kept",
+                remote * 100, who, here * 100))
+        end
+        return "here"
+    end
+    if remote < here then
+        if body.timestamp ~= nil then
+            body.timestamp = nil -- decided by place: an older place, so Progress sync asks before going there
+        end
+        logger.info(string.format("CrossPlay SYNC pull: %.2f%% from %s is behind your %.2f%%; not newer, it asks first",
+            remote * 100, who, here * 100))
+        return "behind"
+    end
+    logger.info(string.format("CrossPlay SYNC pull: %.2f%% from %s is further on than your %.2f%%; Progress sync takes it",
+        remote * 100, who, here * 100))
+    return "ahead"
+end
+
+--- Puts placeCheck in front of every pull answer (once). The original call is kept in Quiet.transport.
+function Quiet.guardPulls(Client)
+    Client = Client or (package.loaded["KOSyncClient"] or require("KOSyncClient"))
+    if type(Client) ~= "table" or Client._crossplay_place then return false end
+    Client._crossplay_place = true
+    Quiet.transport = Client.get_progress
+    Client.get_progress = function(client, username, password, document, callback)
+        local cb = callback
+        if type(callback) == "function" then
+            cb = function(ok, body)
+                if ok then
+                    local okc, err = pcall(Quiet.placeCheck, body)
+                    if not okc then logger.warn("CrossPlay SYNC pull: place check failed:", err) end
+                end
+                return callback(ok, body)
+            end
+        end
+        return Quiet.transport(client, username, password, document, cb)
+    end
+    return true
+end
+
 --- Wraps one Progress sync instance. Returns true when installed.
 function Quiet.install(kosync, Device)
     if not kosync or kosync._crossplay_quiet then return false end
     if not (Quiet.force or (Device ~= nil and Caps.has("quiet_sync", Device))) then return false end
     local manual_only = Device ~= nil and Caps.has("manual_wifi_only", Device)
     kosync._crossplay_quiet = true
+    local okg, errg = pcall(Quiet.guardPulls)
+    if not okg then logger.warn("CrossPlay SYNC pull: place check not installed:", errg) end
     local orig_get, orig_update = kosync.getProgress, kosync.updateProgress
     kosync.getProgress = function(self, ensure_networking, interactive, ...)
         local NetworkMgr = Quiet.deps().NetworkMgr
