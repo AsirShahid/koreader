@@ -220,7 +220,19 @@ step(0.5, function()
     NetworkMgr:requestToTurnOnWifi(cb, false)
     check("no pending state or connectivity poll", not NetworkMgr.pending_connection and not NetworkMgr.pending_connectivity_check)
     check("no popup, no firmware app, no radio", UIManager:getTopmostVisibleWidget() == top and not wifi_on and not NativeWifi.active())
-    if NativeWifi.connected then NativeWifi.connected() end
+    local before = NetworkMgr:getBeforeWifiActionMenuTable()
+    check("native setting required for KOSync is still accessible", before.sub_item_table and #before.sub_item_table >= 2)
+    check("no callback on refused requests", auto_cb == 0)
+    local row = ReaderUI.instance.crossplay:manualWifiRow()
+    -- Bookshelf runs row callbacks with no TouchMenu instance. Complete the real toggle callback.
+    local old = NetworkMgr.toggleWifiOn
+    NetworkMgr.toggleWifiOn = function(self, done, _long, interactive)
+        simulate_menu = false
+        self:turnOnWifi(done, interactive)
+    end
+    local ok, err = pcall(row.callback)
+    NetworkMgr.toggleWifiOn = old
+    check("Bookshelf manual Wi-Fi toggle needs no TouchMenu", ok and wifi_on, tostring(err))
     check("no stale callback after a later connection", auto_cb == 0)
 end)
 

@@ -1237,10 +1237,20 @@ function CrossPlay:devhome()
 end
 
 function CrossPlay:manualWifiRow()
-    local row = NetworkMgr:getWifiToggleMenuTable()
-    row.text = _("Wi-Fi connection (manual only)")
-    row.help_text = _("Tap to switch Wi-Fi on or off. Opening a book, waking and background jobs never start Wi-Fi. Progress sync uses an existing connection.")
-    return row
+    -- Bookshelf and Kinda need not pass a TouchMenu. The stock toggle dereferences it on completion.
+    return {
+        text = _("Wi-Fi connection (manual only)"),
+        help_text = _("Tap to switch Wi-Fi on or off. Opening a book, waking and background jobs never start Wi-Fi. Progress sync uses an existing connection."),
+        checked_func = function() return NetworkMgr:isWifiOn() end,
+        callback = function(menu)
+            local refresh = type(menu) == "table" and menu.updateItems and function() menu:updateItems() end or nil
+            if NetworkMgr:isWifiOn() then
+                NetworkMgr:toggleWifiOff(refresh, true)
+            else
+                NetworkMgr:toggleWifiOn(refresh, false, true)
+            end
+        end,
+    }
 end
 
 function CrossPlay:addToMainMenu(menu_items)

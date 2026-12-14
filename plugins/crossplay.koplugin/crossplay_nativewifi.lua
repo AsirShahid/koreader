@@ -172,8 +172,13 @@ function NativeWifi.install(Device, NetworkMgr)
             callback()
             return true
         end
-        NetworkMgr.getBeforeWifiActionMenuTable = function()
-            return { text = _("Wi-Fi: manual only (CrossPlay)"), enabled = false }
+        -- Keep this setting reachable: Progress sync requires "Turn on" to enable automatic tracking.
+        -- The guard above still vetoes every implicit connection, regardless of the stored value.
+        local beforeMenu = NetworkMgr.getBeforeWifiActionMenuTable
+        NetworkMgr.getBeforeWifiActionMenuTable = function(self)
+            local row = beforeMenu(self)
+            row.help_text = _("CrossPlay keeps Wi-Fi manual even with Turn on selected. KOReader requires Turn on for automatic progress sync.")
+            return row
         end
         logger.info("CrossPlay WIFI manual only: no automatic connections or scans")
     end
