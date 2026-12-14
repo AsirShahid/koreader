@@ -79,15 +79,32 @@ fi
 [ -n "${KO_TEST_BOOK:-}" ] && cp "$KO_TEST_BOOK" "$HOME_DIR/books/"
 
 DISP=${KO_DISPLAY:-:91}
-Xvfb "$DISP" -screen 0 1072x1448x24 -nolisten tcp > /dev/null 2>&1 &
-XPID=$!
-sleep 0.5
+# Start Xvfb and wait until it says it is ready (-displayfd), up to 20 s. A fixed 0.5 s pause was too short
+# under the gates' load: KOReader then found no display ("Cannot initialize SDL: No available video device").
+# A display still held by a server that is going away (a previous run on the same number) is tried again for
+# up to 5 s; after that the run goes on as before, on whatever server holds the number.
+XRDY=$(mktemp)
+tries=0
+while :; do
+    Xvfb "$DISP" -screen 0 1072x1448x24 -nolisten tcp -displayfd 3 3>"$XRDY" > /dev/null 2>&1 &
+    XPID=$!
+    i=0
+    while [ ! -s "$XRDY" ] && kill -0 "$XPID" 2> /dev/null && [ $i -lt 200 ]; do sleep 0.1; i=$((i + 1)); done
+    if [ -s "$XRDY" ]; then break; fi
+    if kill -0 "$XPID" 2> /dev/null; then echo "HARNESS Xvfb $DISP not ready after 20 s"; break; fi
+    tries=$((tries + 1))
+    if [ $tries -ge 10 ]; then echo "HARNESS Xvfb $DISP would not start (display in use by another run?)"; break; fi
+    sleep 0.5
+done
+rm -f "$XRDY"
 set +e
 (cd "$KO" && DISPLAY=$DISP KO_HOME=$HOME_DIR KO_HARNESS=$TEST KO_SHOTS=$SHOTS CROSSPLAY_ROOT=$ROOT \
   EMULATE_READER_W=1072 EMULATE_READER_H=1448 EMULATE_READER_DPI=300 SDL_AUDIODRIVER=dummy \
   timeout -k 10 "$TIMEOUT" ./reader.lua "$HOME_DIR/books" 2>&1)
 rc=$?
 kill "$XPID" 2> /dev/null
+# Wait until it is gone, so the next run on the same display number does not meet a server still going away.
+wait "$XPID" 2> /dev/null
 # A home this script made itself is throwaway: remove it after a passing run (a failed run, KO_KEEP_HOME=1 or a
 # caller-supplied KO_HOME_DIR keeps it). Updater tests copy ~270 MB into it, so unremoved homes fill the disk.
 if [ -z "${KO_HOME_DIR:-}" ] && [ "$rc" = 0 ] && [ -z "${KO_KEEP_HOME:-}" ]; then
