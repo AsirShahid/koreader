@@ -11,7 +11,6 @@ is not looked at again.
 
 local logger = require("logger")
 local Caps = require("crossplay_device")
-local Hooks = require("crossplay_hooks")
 
 local Saves = {}
 
@@ -28,15 +27,9 @@ end
 -- @tparam table Device
 -- @tparam table|nil settings  for tests: a stand-in settings object (defaults to G_reader_settings)
 function Saves.install(Device, settings)
-    if not Saves.applies(Device) then
-        if settings == nil then Hooks.note("reader.save_interval", "n/a", "not the Verta") end
-        return false
-    end
+    if not Saves.applies(Device) then return false end
     settings = settings or G_reader_settings
-    if (tonumber(settings:readSetting("crossplay_save_interval_rev")) or 0) >= Saves.REV then
-        if Device ~= nil and settings == G_reader_settings then Hooks.probe("reader.save_interval", { noload = true, idle = { "n/a", "applied" } }) end
-        return false
-    end
+    if (tonumber(settings:readSetting("crossplay_save_interval_rev")) or 0) >= Saves.REV then return false end
     local had = settings:readSetting(Saves.KEY)
     local changed = false
     if had == nil or had == Saves.KOREADER_DEFAULT_MINUTES then
