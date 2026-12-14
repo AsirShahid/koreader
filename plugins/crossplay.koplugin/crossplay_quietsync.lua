@@ -1,6 +1,10 @@
 --[[--
 Automatic Progress sync without "Connecting to Wi-Fi…" (PocketBook).
 
+On PB635, offline pulls wait for a genuine NetworkConnected and pushes are queued. Explicit actions
+ask first. No netagent, retry timer or scan, even with 0.3.21's quiet_sync disabled.
+The background connection path below remains for other PocketBooks only.
+
 KOReader's Progress sync, with auto sync on (CrossPlay setup turns it on, with wifi_enable_action = turn_on),
 pulls the latest position when a book opens and when the reader wakes, and pushes it when the reader goes to
 sleep. When Wi-Fi is off it first switches Wi-Fi on through NetworkMgr:beforeWifiAction, which shows
@@ -68,6 +72,7 @@ end
 local function deps()
     return {
         NetworkMgr = require("ui/network/manager"),
+        manual_only = require("device").model == "PB635",
         UIManager = require("ui/uimanager"),
         lfs = require("libs/libkoreader-lfs"),
         run = os.execute,
@@ -124,6 +129,7 @@ end
 --- Brings Wi-Fi up in the background. `why` goes in the log.
 function Quiet.connect(why)
     local d = Quiet.deps()
+    if d.manual_only then return false end
     local now = d.now()
     local may, reason = Quiet.mayConnect(now)
     if not may then
@@ -192,16 +198,43 @@ end
 function Quiet.install(kosync, Device)
     if not kosync or kosync._crossplay_quiet then return false end
     if not (Quiet.force or (Device and Device.isPocketBook and Device:isPocketBook())) then return false end
+    local manual_only = Device and Device.model == "PB635"
     kosync._crossplay_quiet = true
     local orig_get, orig_update = kosync.getProgress, kosync.updateProgress
     kosync.getProgress = function(self, ensure_networking, interactive, ...)
         local NetworkMgr = Quiet.deps().NetworkMgr
+        if manual_only and ensure_networking then
+            if interactive then
+                return require("crossplay_nativewifi").runManual(function() orig_get(self, false, true) end)
+            end
+            if not NetworkMgr:isOnline() then return end -- KOSync pulls on NetworkConnected
+            -- The library can connect before KOSync (a reader-only plugin) exists. In that case
+            -- an online book open is our first chance to send the positions saved offline.
+            if self.settings.username and self.settings.userkey and require("KOSyncQueue"):count() > 0 then
+                return self:drainQueue(function()
+                    if self.ui == require("apps/reader/readerui").instance and NetworkMgr:isOnline() then
+                        orig_get(self, false, false)
+                    end
+                end)
+            end
+            return orig_get(self, false, false, ...)
+        end
         local what = Quiet.decide("pull", ensure_networking, interactive, ensure_networking and not interactive and NetworkMgr:isOnline())
         if what == "original" then return orig_get(self, ensure_networking, interactive, ...) end
         Quiet.connect("Progress sync (pull)")
     end
     kosync.updateProgress = function(self, ensure_networking, interactive, on_suspend, ...)
         local NetworkMgr = Quiet.deps().NetworkMgr
+        if manual_only and ensure_networking then
+            if interactive then
+                return require("crossplay_nativewifi").runManual(function() orig_update(self, false, true, on_suspend) end)
+            end
+            if not NetworkMgr:isOnline() then
+                if self.settings.username and self.settings.userkey then Quiet.queue(self) end
+                return
+            end
+            return orig_update(self, false, false, on_suspend, ...)
+        end
         local what = Quiet.decide("push", ensure_networking, interactive, ensure_networking and not interactive and NetworkMgr:isOnline())
         if what == "original" then return orig_update(self, ensure_networking, interactive, on_suspend, ...) end
         pcall(Quiet.queue, self)

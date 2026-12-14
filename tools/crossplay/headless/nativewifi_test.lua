@@ -98,7 +98,7 @@ local function reset()
     at(0)
 end
 
-local savedQuietDeps, savedPoll, auto_ran, auto_cb
+local auto_cb
 local steps = {}
 local function step(delay, fn) steps[#steps + 1] = { delay, fn } end
 local function run(i)
@@ -134,7 +134,6 @@ step(4, function()
     local was = NativeWifi.wrapped
     NativeWifi.wrapped = false
     check("the guard needs a Verta", NativeWifi.install({ model = "PB700" }, NetworkMgr) == false)
-    check("the gate: reading only with a document", NativeWifi.reading({}) == false and NativeWifi.reading({ document = {} }) == true)
     NativeWifi.wrapped = was
     -- As KOReader's own toggle does it (Device:toggleGSensor): the gyro path is the current handleMiscGyroEv.
     Device.input.handleGyroEv = Device.input.handleMiscGyroEv
@@ -206,54 +205,37 @@ step(2.2, function()
     check("quick connect: Wi-Fi left on", disabled == 0)
 end)
 
--- 5. A turn-on nobody asked for (the wake pull, a job, a retry): the firmware's app never opens, the radio
--- comes up through the firmware's own netagent commands, and the caller's callback runs once connected.
+-- 5. Non-interactive work cannot start the radio, leave a pending connection or replay callbacks later.
 step(0.5, function()
     reset()
-    simulate_menu = true -- if the firmware's app were opened, the checks below would see it
-    local Quiet = require("crossplay_quietsync")
-    savedQuietDeps, savedPoll = Quiet.deps, Quiet.POLL_S
-    Quiet.POLL_S = 300 -- the poll is not what this checks; keep it out of the run
-    auto_ran, auto_cb = {}, 0
-    Quiet.deps = function()
-        return {
-            NetworkMgr = NetworkMgr, UIManager = UIManager,
-            lfs = { attributes = function() return "file" end },
-            run = function(cmd) auto_ran[#auto_ran + 1] = cmd end,
-            now = os.time,
-            announce = function() end,
-        }
-    end
-    NetworkMgr:turnOnWifi(function() auto_cb = auto_cb + 1 end) -- no interactive flag: automatic
-end)
-step(0.6, function()
-    local cmd = table.concat(auto_ran, " ")
-    check("automatic: the radio comes up in the background", cmd:find("netagent wifi on", 1, true) ~= nil, cmd)
-    check("automatic: the firmware's app never opened", rotation() == 0 and has("native menu") == nil, tostring(has("native menu")))
-    check("automatic: no NetConnect, no window", wifi_on == false and NativeWifi.active() == false)
-    check("automatic: the caller's callback waits for the connection", auto_cb == 0)
-    NativeWifi.connected() -- what main.lua's onNetworkConnected does
-    check("automatic: the callback runs once connected", auto_cb == 1)
-    NativeWifi.connected()
-    check("automatic: the callback does not run twice", auto_cb == 1)
-    local Quiet = require("crossplay_quietsync")
-    Quiet.deps, Quiet.POLL_S = savedQuietDeps, savedPoll
-    reset()
+    auto_cb = 0
+    local function cb() auto_cb = auto_cb + 1 end
+    G_reader_settings:saveSetting("wifi_enable_action", "turn_on")
+    NetworkMgr.isConnected = function() return wifi_on end
+    NetworkMgr.isOnline = function() return wifi_on end
+    local top = UIManager:getTopmostVisibleWidget()
+    NetworkMgr:turnOnWifi(cb)
+    NetworkMgr:runWhenOnline(cb)
+    NetworkMgr:enableWifi(cb, false)
+    NetworkMgr:requestToTurnOnWifi(cb, false)
+    check("no pending state or connectivity poll", not NetworkMgr.pending_connection and not NetworkMgr.pending_connectivity_check)
+    check("no popup, no firmware app, no radio", UIManager:getTopmostVisibleWidget() == top and not wifi_on and not NativeWifi.active())
+    if NativeWifi.connected then NativeWifi.connected() end
+    check("no stale callback after a later connection", auto_cb == 0)
 end)
 
--- 6. Not reading (library or home): the firmware's network list is still how a network is picked, and a
--- manual flow there needs it.
+-- 6. The library gets the same protection. Kinda and KOReader's own toggle explicitly pass true.
 step(0.5, function()
     reset()
-    simulate_menu = true
+    simulate_menu = false
     local inst = ReaderUI.instance
     local doc = inst.document
     inst.document = nil
-    NetworkMgr:turnOnWifi() -- automatic, but no book open
+    NetworkMgr:turnOnWifi()
+    check("library: automatic request leaves radio off", not wifi_on and not NativeWifi.active())
+    NetworkMgr:turnOnWifi(nil, true)
+    check("library: explicit toggle still turns on Wi-Fi", wifi_on and NativeWifi.active())
     inst.document = doc
-end)
-step(0.4, function()
-    check("not reading: the firmware's app still opens", wifi_on == true and NativeWifi.active() == true)
     reset()
 end)
 

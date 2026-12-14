@@ -1,7 +1,7 @@
 -- Automatic Progress sync while Wi-Fi is off, headless: no "Connecting to Wi-Fi…" box and no blocking
 -- connect when a book opens or the reader sleeps; the sync happens once Wi-Fi is up.
 -- Wi-Fi, the PocketBook netagent and the sync server are stand-ins (the emulator has none of them).
--- QUIET_OLD=1 runs the old path (Tools > CrossPlay quiet_sync off): it must fail.
+-- Test with the old quiet_sync preference both on and off. Neither may turn the radio on.
 -- Run: tools/crossplay/quietsync/run_e2e.sh [SHOTS]
 local UIManager = require("ui/uimanager")
 local Event = require("ui/event")
@@ -36,6 +36,7 @@ do
 end
 G_reader_settings:saveSetting("wifi_enable_action", "turn_on")
 FM.instance.crossplay.settings.quiet_sync = not old
+FM.instance.crossplay:save()
 
 -- Wi-Fi: off until the test says otherwise. turnOnWifi is the blocking NetConnect on the Verta.
 local online = false
@@ -50,6 +51,7 @@ NetworkMgr.turnOnWifi = function(_self, cb) turn_on_calls = turn_on_calls + 1 if
 -- The firmware's netagent: a script that notes its arguments.
 local Quiet = require("crossplay_quietsync")
 Quiet.force = true
+require("device").model = "PB635"
 Quiet.NETAGENT = shots .. "/netagent"
 local fh = io.open(Quiet.NETAGENT, "w")
 fh:write("#!/bin/sh\necho \"$*\" >> " .. shots .. "/netagent.calls\n")
@@ -89,30 +91,27 @@ Queue:clear()
 ReaderUI:showReader(book)
 UIManager:scheduleIn(4, function()
     local k = ReaderUI.instance and ReaderUI.instance.kosync
+    check("legacy preference loaded as requested", ReaderUI.instance.crossplay.settings.quiet_sync == (not old))
     check("Progress sync loaded with automatic sync on", k ~= nil and k.settings.auto_sync == true,
         k and ("auto_sync " .. tostring(k.settings.auto_sync)) or "no kosync")
     UIManager:forceRePaint()
     require("device").screen:shot(shots .. "/opened-offline.png")
     check("open offline: no \"Connecting to Wi-Fi\" box", connectingBoxes() == 0, #boxes .. " box(es): " .. table.concat(boxes, " | "):sub(1, 80))
     check("open offline: no blocking connect (NetConnect)", turn_on_calls == 0, turn_on_calls .. " call(s)")
-    check("open offline: Wi-Fi asked for in the background", netagentCalls():find("wifi on | connect", 1, true) ~= nil, netagentCalls())
+    check("open offline: no netagent or polling", netagentCalls() == "" and not Quiet.poll, netagentCalls())
     check("no pull yet (nothing to pull from)", pulls == 0)
-    -- Two interrupted background connects and a fresh one. A stale KOReader poll
-    -- used to broadcast NetworkConnected *before* calling its completion handler.
     local connections = 0
     local broadcast = UIManager.broadcastEvent
     UIManager.broadcastEvent = function(self, ev, ...)
         if ev.handler == "onNetworkConnected" then connections = connections + 1 end
         return broadcast(self, ev, ...)
     end
-    Quiet.onSuspend()
-    Quiet.connect("quick wake")
-    Quiet.onSuspend()
-    Quiet.connect("real wake")
+    -- A real connection, not a timer from a background attempt.
     online = true
+    UIManager:broadcastEvent(Event:new("NetworkConnected"))
     UIManager:scheduleIn(2, function()
         UIManager.broadcastEvent = broadcast
-        check("only the live attempt announced the connection", connections == 1, connections .. " announcements")
+        check("only the manual connection was announced", connections == 1, connections .. " announcements")
         check("connected: Progress sync pulled", pulls >= 1, pulls .. " pull(s)")
         check("still no box", connectingBoxes() == 0)
         -- Wi-Fi drops (PocketBook does in sleep), then the reader goes to sleep with the book open.
@@ -125,17 +124,35 @@ UIManager:scheduleIn(4, function()
             check("sleep offline: position queued", Queue:count() == 1, Queue:count() .. " queued")
             check("nothing pushed while offline", pushes == pushes_before)
             UIManager:broadcastEvent(Event:new("Resume"))
-            online = true
-            UIManager:broadcastEvent(Event:new("NetworkConnected"))
+            UIManager:scheduleIn(1.5, function()
+                check("wake offline: no radio, scan, box or polling", turn_on_calls == 0 and netagentCalls() == ""
+                    and not Quiet.poll and connectingBoxes() == 0, netagentCalls())
+                online = true
+                UIManager:broadcastEvent(Event:new("NetworkConnected"))
+            end)
             UIManager:scheduleIn(3, function()
                 check("next connection: queued position sent", pushes > pushes_before and Queue:count() == 0,
                     (pushes - pushes_before) .. " push(es), " .. Queue:count() .. " left")
-                -- By hand, offline: KOReader's own path (its box) stays.
+                -- Connecting from the library may precede the next ReaderReady. The queue must
+                -- drain before that online pull, even without another NetworkConnected event.
+                local ks = ReaderUI.instance.kosync
+                Quiet.queue(ks)
+                local before = pushes
+                ks:getProgress(true, false)
+                check("already online: queued progress sent before open/wake pull", pushes == before + 1 and Queue:count() == 0)
+                -- A manual request needs explicit Wi-Fi consent. No radio before that.
                 online = false
                 local n_turn = turn_on_calls
                 ReaderUI.instance.kosync:getProgress(true, true)
-                UIManager:scheduleIn(1, function()
-                    check("Pull by hand offline: KOReader's own connect", turn_on_calls > n_turn and connectingBoxes() >= 1)
+                UIManager:scheduleIn(0.3, function()
+                    local box = UIManager:getTopmostVisibleWidget()
+                    check("Pull offline: explicit consent before connecting", turn_on_calls == n_turn
+                        and getmetatable(box) == require("ui/widget/confirmbox"))
+                    if box and box.ok_callback then
+                        UIManager:close(box)
+                        box.ok_callback()
+                    end
+                    check("confirmed Pull invokes the manual connection once", turn_on_calls == n_turn + 1)
                     io.stderr:write(failed == 0 and "QUIET PASS\n" or ("QUIET FAIL " .. failed .. "\n"))
                     UIManager:quit()
                 end)

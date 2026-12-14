@@ -111,7 +111,7 @@ function CrossPlay:init()
     -- Kinda's Settings list gets CrossPlay as its first row (crossplay_kinda.lua).
     pcall(KindaFix.installSettingsRow)
     -- PocketBook's own Wi-Fi menu is not a sleep and not a turn of the reader (crossplay_nativewifi.lua).
-    pcall(NativeWifi.install, require("device"), NetworkMgr)
+    NativeWifi.install(require("device"), NetworkMgr)
     -- Bookshelf's start menu opened in 2-3 laggy steps on the Verta: one refresh instead (crossplay_shelf_tweaks.lua).
     pcall(ShelfTweaks.install, require("device"))
     -- The library's top corners: front light and the rotation menu (crossplay_corner.lua). Only outside a
@@ -388,7 +388,7 @@ function CrossPlay:syncBooks(auto, after)
     if auto then
         if NetworkMgr:isOnline() then run() elseif after then after() end
     else
-        NetworkMgr:runWhenOnline(run)
+        NativeWifi.runManual(run)
     end
 end
 
@@ -567,9 +567,6 @@ end
 --- Wi-Fi came up. Books: only in the library, at most every few hours, and never twice at once. News
 -- (when turned on) after that, reading only the feeds that are due, so a quick reconnect costs nothing.
 function CrossPlay:onNetworkConnected()
-    -- An automatic turn-on that was waiting for this connection (crossplay_nativewifi.lua): runs the
-    -- caller's callback, which is the next step of whatever asked for Wi-Fi.
-    pcall(NativeWifi.connected)
     -- The signal goes in the log with every join, as on the X4: a slow download is read against it.
     if not CrossPlay.last_link_log or os.time() - CrossPlay.last_link_log > 60 then
         CrossPlay.last_link_log = os.time()
@@ -860,7 +857,7 @@ function CrossPlay:refreshNews(scope, auto, opts)
     if auto then
         if NetworkMgr:isOnline() then run() end
     else
-        NetworkMgr:runWhenOnline(run)
+        NativeWifi.runManual(run)
     end
 end
 
@@ -899,7 +896,7 @@ end
 -- Automatic Progress sync without "Connecting to Wi-Fi…" (crossplay_quietsync.lua). Installed when the book is
 -- ready: Progress sync loads after CrossPlay, and its own ReaderReady pull waits for the next tick.
 function CrossPlay:onReaderReady()
-    if self.settings.quiet_sync ~= false and self.ui.kosync then
+    if self.ui.kosync and (NativeWifi.applies(require("device")) or self.settings.quiet_sync ~= false) then
         pcall(QuietSync.install, self.ui.kosync, require("device"))
     end
     -- Bottom-right corner and the right part of the status bar (crossplay_corner.lua).
@@ -1036,7 +1033,7 @@ function CrossPlay:scheduleLogUpload()
 end
 
 function CrossPlay:sendLogNow()
-    NetworkMgr:runWhenOnline(function()
+    NativeWifi.runManual(function()
         if CrossPlay.syncing then
             UIManager:show(InfoMessage:new{ text = _("A sync is running; the log goes up when it ends."), timeout = 3 })
             return
@@ -1108,7 +1105,7 @@ function CrossPlay:checkForUpdates()
         })
         return
     end
-    NetworkMgr:runWhenOnline(function()
+    NativeWifi.runManual(function()
         Trapper:wrap(function()
             WifiSaver.hold("update")
             local ok, e = pcall(function()
@@ -1237,10 +1234,18 @@ function CrossPlay:devhome()
     return self._devhome
 end
 
+function CrossPlay:manualWifiRow()
+    local row = NetworkMgr:getWifiToggleMenuTable()
+    row.text = _("Wi-Fi connection (manual only)")
+    row.help_text = _("Tap to switch Wi-Fi on or off. Opening a book, waking and background jobs never start Wi-Fi. Progress sync uses an existing connection.")
+    return row
+end
+
 function CrossPlay:addToMainMenu(menu_items)
     -- The home-screen switch also stands on its own as a Tools row ("Home screen: Kindle-style (Kinda) >"), so it is
     -- readable and one tap from Settings > Tools, not only inside CrossPlay (Asir, Dec 12: "I don't see the
     -- bookshelf setting" while it sat three taps deep under a row named after the current choice).
+    local verta = NativeWifi.applies(require("device"))
     local home_menu = self:homeScreenMenu()
     home_menu.sorting_hint = "tools"
     menu_items.crossplay_home = home_menu
@@ -1409,11 +1414,12 @@ function CrossPlay:addToMainMenu(menu_items)
             },
             {
                 text = _("Wi-Fi and battery"),
-                help_text = _("Switching Wi-Fi off when it is not in use, and connecting quietly for Progress sync."),
+                help_text = verta and _("Only you can turn Wi-Fi on. Offline progress is saved until you reconnect. For other online apps, turn on Wi-Fi first.")
+                    or _("Switching Wi-Fi off when it is not in use, and connecting quietly for Progress sync."),
                 sub_item_table = {
                     {
                         text = _("Wi-Fi off when not in use"),
-                        help_text = _("KOReader on PocketBook keeps Wi-Fi on once it connects, through sleep too, which drains the battery. With this on, Wi-Fi switches off when the reader sleeps (or KOReader goes to the background) and after about one minute without real use while you read. Syncs and downloads bring it back when they need it."),
+                        help_text = _("KOReader on PocketBook keeps Wi-Fi on once it connects, through sleep too, which drains the battery. With this on, Wi-Fi switches off when the reader sleeps (or KOReader goes to the background) and after about one minute without real use while you read. Active syncs and downloads keep the connection open while you use them."),
                         checked_func = function() return self.settings.wifi_saver ~= false end,
                         callback = function()
                             self.settings.wifi_saver = self.settings.wifi_saver == false
@@ -1421,7 +1427,7 @@ function CrossPlay:addToMainMenu(menu_items)
                             self:save()
                         end,
                     },
-                    {
+                    verta and self:manualWifiRow() or {
                         text = _("Progress sync connects quietly"),
                         help_text = _("When a book opens or the reader wakes with Wi-Fi off, Progress sync turns Wi-Fi on in the background instead of showing \"Connecting to Wi-Fi…\" and waiting. Going to sleep offline keeps the position for the next connection. Turn this off to get KOReader's own behaviour back."),
                         checked_func = function() return self.settings.quiet_sync ~= false end,

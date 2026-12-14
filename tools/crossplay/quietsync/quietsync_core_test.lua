@@ -56,7 +56,10 @@ local function tick(to)
     for _i, s in ipairs(due) do s.fn() end
 end
 
-check(Q.connect("open") == true and #ran == 1, "first attempt runs netagent")
+fake.manual_only = true
+check(not Q.connect("wake") and #ran == 0 and #scheduled == 0, "manual only: no shell commands, polls or retry")
+fake.manual_only = false
+check(Q.connect("open") == true and #ran == 1, "other PocketBooks: first attempt runs netagent")
 check(Q.connect("wake") == false and #ran == 1, "a second attempt while connecting does not")
 tick(clock + 44)
 check(Q.poll and #ran == 1, "keep waiting inside the 45 s budget")

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Automatic Progress sync while Wi-Fi is off: no box, no blocking connect (headless KOReader).
-#   tools/crossplay/quietsync/run_e2e.sh [SHOTS]        QUIET_OLD=1 runs the old path, which must fail.
+#   tools/crossplay/quietsync/run_e2e.sh [SHOTS]        QUIET_OLD=1 checks a legacy quiet_sync=false setting.
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 SHOTS=$(mkdir -p "${1:-$(mktemp -d)}" && cd "${1:-.}" && pwd)
@@ -22,5 +22,5 @@ with zipfile.ZipFile(p, "w") as z:
         z.writestr(f"OEBPS/c{i}.html", f'<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>c{i}</title></head><body><h1>Chapter {i}</h1>{body}</body></html>')
 EOF
 QUIET_BOOK="$SHOTS/book.epub" "$ROOT/tools/crossplay/headless/run.sh" "$ROOT/tools/crossplay/headless/quietsync_test.lua" "$SHOTS" 120 >"$SHOTS/ko.log" 2>&1
-grep -E '^(CHECK|QUIET|HARNESS)' "$SHOTS/ko.log"
-grep -q '^QUIET PASS' "$SHOTS/ko.log"
+grep -aE '^(CHECK|QUIET|HARNESS)' "$SHOTS/ko.log"
+grep -aq '^QUIET PASS' "$SHOTS/ko.log"
