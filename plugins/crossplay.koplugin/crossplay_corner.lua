@@ -395,15 +395,15 @@ local function libraryOnTop()
 end
 Corner.libraryOnTop = libraryOnTop
 
---- Takes the two library corner taps before the widget stack can (once).
+--- Takes the two library corner taps before the widget stack can (once): the "corners" stage of CrossPlay's input
+-- router (crossplay_input.lua), which runs after the lock and the power key and before button shortcuts.
 function Corner.installTapHook()
     if Corner.tap_hooked then return true end
-    local UIManager = require("ui/uimanager")
+    local Input = require("crossplay_input")
     Corner.tap_hooked = true
-    local orig = UIManager.sendEvent
-    UIManager.sendEvent = function(self, event)
+    Input.register("corners", function(event, handler)
         local zones = Corner.lib_zones
-        if zones and event and event.handler == "onGesture" then
+        if zones and event and handler == "onGesture" then
             local ges = event.args and event.args[1]
             if type(ges) == "table" and ges.ges == "tap" and ges.pos and libraryOnTop() then
                 if zones.light and zones.light.gs_range:match(ges) then
@@ -416,8 +416,8 @@ function Corner.installTapHook()
                 end
             end
         end
-        return orig(self, event)
-    end
+        return false
+    end)
     return true
 end
 

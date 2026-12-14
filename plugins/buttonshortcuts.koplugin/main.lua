@@ -894,6 +894,48 @@ function Core.noteWakeKey(name)
         ok and tostring(rota) or "?", sinceSleepWake()))
 end
 
+--- The input stages (registered with CrossPlay's router, or called in this order by the local wrapper below).
+--- Stage 1: the in-KOReader lock. Fails closed: when its code raises while the lock is engaged, the event is eaten.
+function Core.stageLock(event, handler)
+    local lock = Core.verta_lock
+    if not lock then return false end
+    local ok, consumed = pcall(lock.consume, lock, handler, event)
+    if ok then return consumed and true or false end
+    if not Core.lock_error_logged then
+        Core.lock_error_logged = true
+        logger.err("buttonshortcuts: lock error (event " .. (lock.locked and "eaten" or "passed on") .. ")", consumed)
+    end
+    return lock.locked and true or false
+end
+
+--- Observer: the sleep trace notes the first events after a sleep request.
+function Core.stageTrace(event, _handler)
+    if Core.trace and not Core.trace.done then pcall(Core.traceEvent, event) end
+end
+
+--- Stage 2: the power key as sleep.
+function Core.stagePower(_event, handler)
+    if handler == "onRequestSuspend" and Core.sleep_action then
+        local ok, err = pcall(Core.onSleepAction)
+        if not ok then logger.err("buttonshortcuts: sleep action error", err) end
+        return true
+    end
+    return false
+end
+
+--- Stage 5: button shortcuts.
+function Core.stageKeys(event, handler)
+    if handler == "onKeyPress" or handler == "onKeyRepeat" or handler == "onKeyRelease" then
+        local ok, consumed = pcall(Core.onKey, handler, event)
+        if not ok then
+            logger.err("buttonshortcuts: key handler error", consumed)
+        elseif consumed then
+            return true
+        end
+    end
+    return false
+end
+
 function Core.install()
     if Core.installed then return end
     Core.installed = true
@@ -916,25 +958,29 @@ function Core.install()
             attempt()
         end
     end
-    Core.orig_sendEvent = UIManager.sendEvent
+    local okr, Input = pcall(require, "crossplay_input")
+    if okr and type(Input) == "table" and type(Input.register) == "function" then
+        -- CrossPlay's router owns the one wrapper on UIManager.sendEvent and fixes the order of all the input
+        -- stages (lock, power, window, corners, keys), whatever the load order of the plugins.
+        Input.register("lock", Core.stageLock)
+        Input.observe("trace", Core.stageTrace)
+        Input.register("power", Core.stagePower)
+        Input.register("keys", Core.stageKeys)
+        -- The short press replay below goes around every stage, to what UIManager.sendEvent was before.
+        Core.orig_sendEvent = function(...) return Input.original(...) end
+        logger.info("ButtonShortcuts INPUT stages registered with the CrossPlay router: lock, trace, power, keys")
+        return
+    end
+    -- CrossPlay is not there: one wrapper of our own, the stages in the same order.
+    local orig = UIManager.sendEvent
+    Core.orig_sendEvent = orig
     UIManager.sendEvent = function(self, event)
         local handler = event and event.handler
-        if Core.verta_lock and Core.verta_lock:consume(handler, event) then return end
-        if Core.trace and not Core.trace.done then pcall(Core.traceEvent, event) end
-        if handler == "onRequestSuspend" and Core.sleep_action then
-            local ok, err = pcall(Core.onSleepAction)
-            if not ok then logger.err("buttonshortcuts: sleep action error", err) end
-            return
-        end
-        if handler == "onKeyPress" or handler == "onKeyRepeat" or handler == "onKeyRelease" then
-            local ok, consumed = pcall(Core.onKey, handler, event)
-            if not ok then
-                logger.err("buttonshortcuts: key handler error", consumed)
-            elseif consumed then
-                return
-            end
-        end
-        return Core.orig_sendEvent(self, event)
+        if Core.stageLock(event, handler) then return end
+        Core.stageTrace(event, handler)
+        if Core.stagePower(event, handler) then return end
+        if Core.stageKeys(event, handler) then return end
+        return orig(self, event)
     end
 end
 

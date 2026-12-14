@@ -83,13 +83,14 @@ UI:scheduleIn(1.5, function()
         check('lock draws a sleep screen over the window', lock.locked and lock.visual_kind ~= nil and UI:getTopmostVisibleWidget() ~= prior)
         check('with no picture set it is KOReader\'s Sleeping message', lock.visual_kind == 'koreader')
         UI:forceRePaint(); Device.screen:shot(os.getenv('KO_SHOTS') .. '/locked.png')
-        local sent, orig = 0, Core.orig_sendEvent
-        Core.orig_sendEvent = function(...) sent = sent + 1; return orig(...) end
+        local Input = require('crossplay_input')
+        local sent, orig = 0, Input.orig
+        Input.orig = function(...) sent = sent + 1; return orig(...) end
         tap('LPgFwd'); tap('Home')
         UI:handleInputEvent(Event:new('Gesture', {ges='tap'}))
         UI:handleInputEvent(Event:new('SetRotationMode', 1))
         UI:sendEvent(Event:new('RequestSuspend'))
-        Core.orig_sendEvent = orig
+        Input.orig = orig
         check('locked input cannot reach UI or nest sleep', sent == 0 and light == 0 and starts == 1)
         boot = boot + time.s(90)
         UI:handleInputEvent(key('Menu', 'KeyRelease'))
