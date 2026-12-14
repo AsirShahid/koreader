@@ -43,12 +43,15 @@ local function shot(name)
     UIManager:forceRePaint()
     Device.screen:shot(shots .. "/" .. name .. ".png")
 end
-local function tapAt(x, y)
+local function gustAt(ges, x, y)
     UIManager:sendEvent(Event:new("Gesture", {
-        ges = "tap", pos = Geom:new{ x = x, y = y, w = 0, h = 0 },
+        ges = ges, pos = Geom:new{ x = x, y = y, w = 0, h = 0 },
         time = require("ui/time").realtime(),
     }))
 end
+local function tapAt(x, y) gustAt("tap", x, y) end
+-- What the gesture detector sends when a press outlasts the hold interval (900 ms on the Verta).
+local function holdAt(x, y) gustAt("hold", x, y) end
 local function rotationMenuOpen()
     local w = top()
     if not w or w == ReaderUI.instance then return false end
@@ -310,6 +313,30 @@ step(0.5, function()
     check("dismiss: ... without turning the screen", Device.screen:getRotationMode() == rot_before)
     check("dismiss: ... or the page", ReaderUI.instance.view.state.page == page_before,
         tostring(ReaderUI.instance.view.state.page) .. " vs " .. tostring(page_before))
+    tapAt(corner())
+end)
+step(0.7, function()
+    check("hold: menu open", rotationMenuOpen(), topName())
+    -- Asir's press: held past the interval, so the detector sends a hold, not a tap.
+    holdAt(40, math.floor(Device.screen:getHeight() / 2))
+end)
+step(0.5, function()
+    check("hold: a slow press outside closes it too", onlyBook(), topName())
+    check("hold: ... without turning the page", ReaderUI.instance.view.state.page == page_before)
+    tapAt(corner())
+end)
+step(0.7, function()
+    check("hold: menu open on the box", rotationMenuOpen(), topName())
+    local w = top()
+    local c = w.box and w.box.dimen or nil
+    if c then holdAt(c.x + c.w / 2, c.y + c.h / 2) end
+end)
+step(0.4, function()
+    check("hold: a press on the box leaves it open", rotationMenuOpen(), topName())
+    tapAt(40, math.floor(Device.screen:getHeight() / 2))
+end)
+step(0.6, function()
+    check("hold: the tap after it closes", onlyBook(), topName())
     tapAt(corner())
 end)
 step(0.7, function()

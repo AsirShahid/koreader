@@ -137,17 +137,25 @@ local function rotationMenu(apply)
     end
     holder.ges_events = {
         TapClose = { GestureRange:new{ ges = "tap", range = function() return holder.dimen end } },
+        -- A press held past KOReader's hold interval is a hold, not a tap, so it never reached
+        -- TapClose: on the Verta, where a deliberate press is slow, the first press outside did
+        -- nothing and the second (quicker) one closed the menu (Asir, Dec 14: "I need to press
+        -- away from it twice to remove it"). Any press outside closes it; a press on the box
+        -- itself still does nothing.
+        HoldClose = { GestureRange:new{ ges = "hold", range = function() return holder.dimen end } },
     }
     local Device = require("device")
     if Device.input and Device.input.group and Device.input.group.Back then
         holder.key_events = { Close = { { Device.input.group.Back } } }
     end
-    function holder:onTapClose(_arg, ges)
+    local function pressOutside(what, ges)
         if ges and ges.pos and dialog.dimen and ges.pos:intersectWith(dialog.dimen) then return true end
         close()
-        logger.info("CrossPlay CORNER: rotation menu closed (tap outside)")
+        logger.info("CrossPlay CORNER: rotation menu closed (" .. what .. " outside)")
         return true
     end
+    function holder:onTapClose(_arg, ges) return pressOutside("tap", ges) end
+    function holder:onHoldClose(_arg, ges) return pressOutside("hold", ges) end
     function holder:onClose()
         close()
         logger.info("CrossPlay CORNER: rotation menu closed (key)")
