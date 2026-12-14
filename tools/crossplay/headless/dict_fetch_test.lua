@@ -159,7 +159,9 @@ UIManager:scheduleIn(2, function()
 
     -- Only AMBOSS's dictionary is on the reader, as on the Verta.
     F.stardict(dict_root .. "/amboss-terms", "amboss-terms", AMBOSS, { { "stenosis", "AMBOSS: narrowing of a vessel" }, { "ductus", "AMBOSS: a duct" } })
-    Dict.refresh()
+    F.resetDictionaries()
+    check("the library's list holds AMBOSS's dictionary alone", #fm.dictionary.enabled_dict_names == 1
+        and fm.dictionary.enabled_dict_names[1] == AMBOSS, table.concat(fm.dictionary.enabled_dict_names, " | "))
 
     local function lookup(rd, word)
         local by = {}
@@ -229,7 +231,7 @@ UIManager:scheduleIn(2, function()
                 shown = {}
                 cp:getDictionary()
                 waitFor(function() return not CP.syncing and shownText("English dictionary") ~= nil end, 30, function(done)
-                    check(label .. ": the dialog says what happened", done, tostring(shownText("English dictionary")))
+                    check(label .. ": the dialog says what happened", done, tostring(shownText("English dictionary") or ""))
                     check(label .. ": nothing installed, nothing recorded", not Dict.hasSpec() and lfs.attributes(installed_dir) == nil
                         and cp.settings.dict_general == nil and Dict.due(cp.settings), tostring(cp.settings.dict_general))
                     check(label .. ": the work folder is gone", lfs.attributes(require("crossplay_tmp").dir() .. "/dict-" .. Dict.GENERAL.id) == nil)
@@ -264,7 +266,12 @@ UIManager:scheduleIn(2, function()
                             check("the work folder is gone", lfs.attributes(require("crossplay_tmp").dir() .. "/dict-" .. Dict.GENERAL.id) == nil)
                             check("recorded: not due any more", cp.settings.dict_general ~= nil and cp.settings.dict_general.id == Dict.GENERAL.id
                                 and not Dict.due(cp.settings))
-                            check("the library answers at once, without a restart", lookup(fm.dictionary, "lantern")[GENERAL] ~= nil)
+                            local function listed(rd)
+                                for _i, n in ipairs(rd.enabled_dict_names) do if n == GENERAL then return true end end
+                                return false
+                            end
+                            check("the library answers at once, without a restart", lookup(fm.dictionary, "lantern")[GENERAL] ~= nil
+                                and listed(fm.dictionary), table.concat(fm.dictionary.enabled_dict_names, " | "))
                             check("AMBOSS's dictionary is still there too", lookup(fm.dictionary, "ductus")[AMBOSS] ~= nil)
                             check("no Wi-Fi hold is left", WifiSaver.holds.dictionary == nil and WifiSaver.holds.sync == nil)
 
@@ -278,12 +285,20 @@ UIManager:scheduleIn(2, function()
                             UIManager:scheduleIn(0.5, waitFor, function() return not CP.syncing end, 30, function()
                                 check("Sync books by hand again: no second download", dictDownloads() == base + 1, tostring(dictDownloads() - base))
 
-                                -- The row, from inside an open book, with the dictionary taken away first.
+                                -- Deleted on purpose: no sync brings it back (the row would).
                                 purge(installed_dir)
+                                F.resetDictionaries()
+                                check("deleted by the user: not due (it was fetched once), and gone from the list",
+                                    not Dict.due(cp.settings) and not Dict.hasSpec() and not listed(fm.dictionary))
+                                local gone = dictDownloads()
+                                cp:syncBooks(false)
+                                UIManager:scheduleIn(0.5, waitFor, function() return not CP.syncing end, 30, function()
+                                    check("... and Sync books by hand does not fetch it again", dictDownloads() == gone, tostring(dictDownloads() - gone))
+
+                                -- The row, from inside an open book, with the dictionary taken away first.
                                 cp.settings.dict_general = nil
                                 cp:save()
-                                Dict.refresh()
-                                check("taken away: due again", Dict.due(cp.settings) and next(lookup(fm.dictionary, "lantern")) == nil)
+                                check("record cleared: due again", Dict.due(cp.settings) and next(lookup(fm.dictionary, "lantern")) == nil)
                                 local plain = books .. "/Plain Novel.epub"
                                 F.epub(plain, { title = "Plain Novel", subjects = { "Fantasy" } })
                                 ReaderUI:showReader(plain)
@@ -298,7 +313,7 @@ UIManager:scheduleIn(2, function()
                                     shown = {}
                                     rui.crossplay:getDictionary()
                                     waitFor(function() return not CP.syncing and shownText("added") ~= nil end, 30, function(done)
-                                        check("the row fetched it and said so", done, tostring(shownText("English dictionary")))
+                                        check("the row fetched it and said so", done, tostring(shownText("English dictionary") or ""))
                                         check("one more download", dictDownloads() == base + 2, tostring(dictDownloads() - base))
                                         check("answers in the open book at once, without a restart", lookup(rd, "lantern")[GENERAL] ~= nil)
                                         check("... and AMBOSS still does not answer there", lookup(rd, "ductus")[AMBOSS] == nil
@@ -309,7 +324,7 @@ UIManager:scheduleIn(2, function()
                                         purge(installed_dir)
                                         rui.crossplay.settings.dict_general = nil
                                         F.stardict(dict_root .. "/own", "own", OWN, { { "lantern", "OWN: a lamp" } })
-                                        Dict.refresh()
+                                        F.resetDictionaries()
                                         check("a dictionary of the user's own counts as one: not due", Dict.hasGeneral() and not Dict.hasSpec()
                                             and not Dict.due(rui.crossplay.settings))
                                         local state, text = Dict.stage(rui.crossplay)
@@ -321,6 +336,7 @@ UIManager:scheduleIn(2, function()
                                         rui:onClose()
                                         finish()
                                     end)
+                                end)
                                 end)
                             end)
                         end)

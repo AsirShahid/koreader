@@ -74,6 +74,21 @@ function F.epub(path, opts)
     w:close()
 end
 
+--- Rebuilds ReaderDictionary's list of dictionaries (the open reader's or the library's) the way KOReader's own
+-- download does: drop the cached list, call init() again. Independent of the code under test.
+function F.resetDictionaries()
+    local RD = package.loaded["apps/reader/modules/readerdictionary"]
+    for i = 1, 40 do
+        local name = debug.getupvalue(RD.init, i)
+        if not name then break end
+        if name == "available_ifos" then debug.setupvalue(RD.init, i, nil) break end
+    end
+    for _i, modname in ipairs({ "apps/reader/readerui", "apps/filemanager/filemanager" }) do
+        local inst = package.loaded[modname] and package.loaded[modname].instance
+        if inst and inst.dictionary then inst.dictionary:init() end
+    end
+end
+
 --- The general dictionary's fixture (what the stubbed download hands over): bookname as Dict.GENERAL says.
 function F.generalTarball(path, bookname, entries)
     local tmp = path .. ".src"

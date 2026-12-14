@@ -74,7 +74,7 @@ UIManager:scheduleIn(2, function()
         { "stenosis", "AMBOSS: narrowing of a vessel" }, { "ductus", "AMBOSS: a duct" } })
     F.stardict(dict_root .. "/test-english", "test-english", GENERAL, {
         { "stenosis", "GENERAL: a narrowing" }, { "lantern", "GENERAL: a lamp in a case" } })
-    Dict.refresh()
+    F.resetDictionaries()
     local names = {}
     for _i, d in ipairs(Dict.installed()) do names[d.bookname] = true end
     check("fixture dictionaries are installed", names[AMBOSS] and names[GENERAL])
