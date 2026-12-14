@@ -126,4 +126,20 @@ function Kinda.installSettingsRow()
     return true
 end
 
+--- Kinda's lock screen (time, date and a quote drawn over KOReader's sleep screen) is on by default. It never
+-- showed on the Verta while PocketBook's firmware drew the lock; once the direct-boot lock drew KOReader's sleep
+-- screen (0.3.26), it covered the Wallpapers picture (Asir, Dec 14: "I don't like the time/date/quote over the
+-- wallpaper"). Off on the PB635 while never set; Tools > Kinda > "Lock screen: time, date and quote" turns it
+-- back on, and that choice is kept. Returns true when it wrote the setting.
+function Kinda.installLockScreenDefault(Device)
+    if not (Device and Device.model == "PB635") then return false end
+    local t = G_reader_settings:readSetting("kinda")
+    if type(t) ~= "table" then t = {} end
+    if t.lock_screen ~= nil then return false end
+    t.lock_screen = false
+    G_reader_settings:saveSetting("kinda", t)
+    logger.info("CrossPlay KINDA lock screen overlay (time, date, quote) off: the Verta's sleep screen shows the picture alone")
+    return true
+end
+
 return Kinda

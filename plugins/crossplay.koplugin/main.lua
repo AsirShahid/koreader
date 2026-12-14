@@ -111,6 +111,8 @@ function CrossPlay:init()
     pcall(KindaFix.installControlCentre)
     -- Kinda's Settings list gets CrossPlay as its first row (crossplay_kinda.lua).
     pcall(KindaFix.installSettingsRow)
+    -- Kinda's time/date/quote over the sleep screen: off on the Verta while never set (crossplay_kinda.lua).
+    pcall(KindaFix.installLockScreenDefault, require("device"))
     -- PocketBook's own Wi-Fi menu is not a sleep and not a turn of the reader (crossplay_nativewifi.lua).
     NativeWifi.install(require("device"), NetworkMgr)
     -- Bookshelf on the Verta: start menu in one refresh, no "Closing book..." box (crossplay_shelf_tweaks.lua).

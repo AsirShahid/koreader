@@ -52,36 +52,87 @@ function Lock:firmwarePicture(landscape)
     end
 end
 
--- The firmware draws the picture over the page, with #808040 left transparent. Decode it once
--- (cached by path, size and time) into an image whose alpha is 0 there, so ImageWidget can
--- blend it over whatever the screen holds.
-local keyed_cache = {}
-local function keyedPicture(path, w, h)
+-- Pictures drawn over the page. The firmware draws its lock picture over the page with #808040 left
+-- transparent; a Wallpapers picture with transparent PNG pixels or that key colour is drawn the same way
+-- (Asir, Dec 14: "how can I make the pokemon one or ones like it transparent"). The result is a canvas the
+-- size of the screen, alpha 0 wherever the page shows, the picture fitted upright and centred in the
+-- orientation the reader is held in (never turned), for ImageWidget to blend over the page.
+Lock.SEE_THROUGH_MIN = 0.02 -- share of sampled pixels that must be clear for "see-through"
+
+local function isKey(c)
+    return math.abs(c.r - 0x80) <= 3 and math.abs(c.g - 0x80) <= 3 and math.abs(c.b - 0x40) <= 3
+end
+
+--- Shares of a sample grid that are transparent (alpha below half) and key coloured.
+local function clearShares(bb)
+    local w, h = bb:getWidth(), bb:getHeight()
+    local stride = math.max(1, math.floor(math.min(w, h) / 64))
+    local n, clear, keyed = 0, 0, 0
+    for y = 0, h - 1, stride do
+        for x = 0, w - 1, stride do
+            local c = bb:getPixel(x, y):getColorRGB32()
+            n = n + 1
+            if c.alpha < 128 then clear = clear + 1 elseif isKey(c) then keyed = keyed + 1 end
+        end
+    end
+    return clear / n, keyed / n
+end
+
+local picture_cache = {}  -- one canvas: { stamp, image, how }
+local opaque_seen = {}    -- stamps of pictures already found opaque (no second decode)
+
+--- (canvas, how) for `path` on a w x h screen, or nil when the picture has no see-through areas.
+-- `keyed` (the firmware pictures) treats #808040 as clear whatever its share.
+function Lock.overlayPicture(path, w, h, keyed)
     local attr = lfs.attributes(path) or {}
     local stamp = path .. ':' .. tostring(attr.size) .. ':' .. tostring(attr.modification) .. ':' .. w .. 'x' .. h
-    if keyed_cache.stamp == stamp then return keyed_cache.image end
+    if picture_cache.stamp == stamp then return picture_cache.image, picture_cache.how end
+    if opaque_seen[stamp] then return nil end
     local RenderImage = require('ui/renderimage')
     local src = RenderImage:renderImageFile(path, false)
     if not src then return nil end
-    if src:getWidth() ~= w or src:getHeight() ~= h then
-        src = RenderImage:scaleBlitBuffer(src, w, h, true)
+    local clear, key = clearShares(src)
+    local use_key = keyed or key >= Lock.SEE_THROUGH_MIN
+    if not use_key and clear < Lock.SEE_THROUGH_MIN then
+        src:free()
+        opaque_seen[stamp] = true
+        return nil
     end
-    local out = BB.new(w, h, BB.TYPE_BBRGB32)
-    local clear = BB.ColorRGB32(0, 0, 0, 0)
-    for y = 0, h - 1 do
-        for x = 0, w - 1 do
-            local c = src:getPixel(x, y):getColorRGB32()
-            if math.abs(c.r - 0x80) <= 3 and math.abs(c.g - 0x80) <= 3 and math.abs(c.b - 0x40) <= 3 then
-                out:setPixel(x, y, clear)
-            else
-                out:setPixel(x, y, BB.ColorRGB32(c.r, c.g, c.b, 0xFF))
+    local how = clear >= Lock.SEE_THROUGH_MIN and 'transparent pixels' or '#808040'
+    if use_key then
+        -- Key colour to alpha before any scaling, so the edges blend instead of fringing olive.
+        local sw, sh = src:getWidth(), src:getHeight()
+        local out = BB.new(sw, sh, BB.TYPE_BBRGB32)
+        local none = BB.ColorRGB32(0, 0, 0, 0)
+        for y = 0, sh - 1 do
+            for x = 0, sw - 1 do
+                local c = src:getPixel(x, y):getColorRGB32()
+                if isKey(c) then out:setPixel(x, y, none) else out:setPixel(x, y, c) end
             end
         end
+        src:free()
+        src = out
+    elseif src:getType() ~= BB.TYPE_BBRGB32 then
+        local out = BB.new(src:getWidth(), src:getHeight(), BB.TYPE_BBRGB32)
+        out:blitFrom(src, 0, 0, 0, 0, src:getWidth(), src:getHeight())
+        src:free()
+        src = out
     end
-    src:free()
-    if keyed_cache.image then keyed_cache.image:free() end
-    keyed_cache.stamp, keyed_cache.image = stamp, out
-    return out
+    local sw, sh = src:getWidth(), src:getHeight()
+    local s = math.min(w / sw, h / sh)
+    local fw, fh = math.max(1, math.floor(sw * s + 0.5)), math.max(1, math.floor(sh * s + 0.5))
+    if fw ~= sw or fh ~= sh then src = RenderImage:scaleBlitBuffer(src, fw, fh, true) end
+    local canvas = src
+    if fw ~= w or fh ~= h then
+        canvas = BB.new(w, h, BB.TYPE_BBRGB32)
+        -- BB:fill keeps the alpha byte on RGB32; zero all four bytes so the margins are clear.
+        require('ffi').fill(canvas.data, canvas.stride * canvas.h, 0)
+        canvas:blitFrom(src, math.floor((w - fw) / 2), math.floor((h - fh) / 2), 0, 0, fw, fh)
+        src:free()
+    end
+    if picture_cache.image then picture_cache.image:free() end
+    picture_cache.stamp, picture_cache.image, picture_cache.how = stamp, canvas, how
+    return canvas, how
 end
 
 local function step(fn, ...)
@@ -111,31 +162,48 @@ end
 
 --- Draws the sleep screen. Returns its kind ('screensaver', 'firmware' or 'koreader') and a
 -- description for the log.
+function Lock:showOverlay(image, w, h)
+    local overlay = Widget:new{
+        dimen = Geom:new{ x = 0, y = 0, w = w, h = h },
+        ImageWidget:new{ image = image, image_disposable = false, alpha = true, width = w, height = h },
+    }
+    overlay.modal = true
+    self.overlay = overlay
+    UI:show(overlay, 'full')
+end
+
 function Lock:showScreen()
     local Screensaver = require('ui/screensaver')
     local kind = G_reader_settings:readSetting('screensaver_type')
-    if kind and kind ~= 'disable' then
-        Screensaver:setup()
-        Screensaver:show()
-        local dir = G_reader_settings:readSetting('screensaver_dir') or ''
-        local app = kind == 'random_image' and dir:sub(-#'/wallpapers/.sleep') == '/wallpapers/.sleep'
-        return 'screensaver', (app and 'wallpapers ' or ('KOReader sleep screen ' .. kind .. ' '))
-            .. tostring(Screensaver.image_file or '')
-    end
     local screen = self.device.screen
     local w, h = screen:getWidth(), screen:getHeight()
+    if kind and kind ~= 'disable' then
+        Screensaver:setup()
+        local dir = G_reader_settings:readSetting('screensaver_dir') or ''
+        local app = kind == 'random_image' and dir:sub(-#'/wallpapers/.sleep') == '/wallpapers/.sleep'
+        local label = app and 'wallpapers ' or ('KOReader sleep screen ' .. kind .. ' ')
+        local file = Screensaver.image_file
+        if file and not Screensaver.image then
+            local t0 = time.monotonic()
+            local ok, image, how = pcall(Lock.overlayPicture, file, w, h, false)
+            if ok and image then
+                -- Not shown through KOReader: nothing turned, the page stays under the clear areas.
+                Screensaver:cleanup()
+                self:showOverlay(image, w, h)
+                return 'seethrough', string.format('%s%s see-through over the page (%s, %d ms)', label, file, how,
+                    time.to_ms(time.monotonic() - t0))
+            end
+            if not ok then logger.warn('ButtonShortcuts LOCAL LOCK: could not read', file, image) end
+        end
+        Screensaver:show()
+        return 'screensaver', label .. tostring(Screensaver.image_file or '')
+    end
     local path = self:firmwarePicture(w > h)
     if path then
         local t0 = time.monotonic()
-        local ok, image = pcall(keyedPicture, path, w, h)
+        local ok, image = pcall(Lock.overlayPicture, path, w, h, true)
         if ok and image then
-            local overlay = Widget:new{
-                dimen = Geom:new{ x = 0, y = 0, w = w, h = h },
-                ImageWidget:new{ image = image, image_disposable = false, alpha = true, width = w, height = h },
-            }
-            overlay.modal = true
-            self.overlay = overlay
-            UI:show(overlay, 'full')
+            self:showOverlay(image, w, h)
             return 'firmware', string.format('firmware %s (%d ms)', path, time.to_ms(time.monotonic() - t0))
         end
         logger.warn('ButtonShortcuts LOCAL LOCK: could not draw', path, ok and '' or image)

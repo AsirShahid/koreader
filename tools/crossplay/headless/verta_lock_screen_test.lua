@@ -102,7 +102,16 @@ UI:scheduleIn(1.5, function()
     local env = { root = root, settings = G_reader_settings, lfs = lfs }
     local paths = Sleep.paths(root)
     assert(Sleep.mkdirs(env, paths.library))
-    assert(Sleep.copyFile('resources/koreader.png', paths.library .. '/cat.png'))
+    -- An opaque picture (KOReader's logo is 20% transparent and would be drawn see-through over the page,
+    -- verta_lock_seethrough_test.lua): this case is KOReader's own sleep screen.
+    do
+        local ffi = require('ffi')
+        local Png = require('ffi/png')
+        local pw, ph = 600, 800
+        local buf = ffi.new('uint8_t[?]', pw * ph)
+        for i = 0, pw * ph - 1 do buf[i] = (i % pw < pw / 2) and 60 or 190 end
+        assert(Png.encodeToFile(paths.library .. '/cat.png', buf, pw, ph, 1))
+    end
     assert(Sleep.commit(env, paths, { 'cat.png' }))
     Sleep.applySettings(env, paths, 1, nil)
     check('the app set KOReader to its sleep folder', G_reader_settings:readSetting('screensaver_type') == 'random_image'
