@@ -11,6 +11,18 @@ Written through Bookshelf's own settings store (`lib/bookshelf_settings_store.lu
 never been set: Bookshelf's own Settings > Start menu animation still lists it, and choosing a speed there
 afterwards wins.
 
+Revision 3 (Dec 14) adds `show_close_msg` = false, the same way: leaving a book that has to really close
+showed a "Closing book..." box for the second or so the close takes (Asir, Dec 14: "Why does that even need
+to show up there for a second"). Bookshelf's Settings > Behaviour > Closing book notification still turns it
+back on. Each key is checked on its own, so a Verta that already has the animation set still gets this one.
+
+Same day: the common reason a book had to really close was the orientation. Bookshelf parks the reader (the
+shelf slides over the open book, nothing is closed, the same book reopens at once), but refuses when the
+screen was turned while reading, so the shelf can come back in the orientation it had (its issue #266). He
+reads in landscape from a portrait shelf, so every exit was a full close. `installPark` lets the shelf take
+the orientation the reader is held in instead; the park then goes ahead. Bookshelf re-lays the shelf out
+for the new size (it hears the turn while under the book), checked headless with screenshots.
+
 Revision 1 (0.3.22) wrote the settings FILE behind Bookshelf's back. Bookshelf had already read that file into
 memory when CrossPlay started, so the animation stayed on, and its own next save (a second later, at start)
 wrote the file back without the key. The revision was recorded anyway, so the Verta kept the animation
@@ -22,7 +34,13 @@ local logger = require("logger")
 
 local ShelfTweaks = {}
 
-ShelfTweaks.REV = 2
+ShelfTweaks.REV = 3
+
+-- Bookshelf settings CrossPlay picks on the Verta, each only while it has never been set.
+ShelfTweaks.DEFAULTS = {
+    { key = "start_menu_animation", value = "off", why = "it opened in 2-3 laggy steps" },
+    { key = "show_close_msg", value = false, why = "the Closing book box over each full close" },
+}
 
 --- Bookshelf's settings store, or nil when Bookshelf is not installed.
 function ShelfTweaks.store()
@@ -39,7 +57,7 @@ function ShelfTweaks.applies(Device)
     return Device ~= nil and Device.model == "PB635"
 end
 
---- Turns the start menu's reveal animation off, once. Returns true when it wrote the setting.
+--- Writes each default in DEFAULTS that has never been set, once per revision. Returns true when it wrote one.
 -- `store` is for tests: a stand-in store, or false for "Bookshelf is not installed".
 function ShelfTweaks.install(Device, store)
     if not ShelfTweaks.applies(Device) then return false end
@@ -53,18 +71,64 @@ function ShelfTweaks.install(Device, store)
         return false
     end
     G_reader_settings:saveSetting("crossplay_shelf_tweaks_rev", ShelfTweaks.REV)
-    local chosen = Store.read("start_menu_animation")
-    if chosen ~= nil then
-        logger.info("CrossPlay SHELF tweaks: start menu animation already " .. tostring(chosen) .. ", left alone")
-        return false
+    local wrote = false
+    for _, d in ipairs(ShelfTweaks.DEFAULTS) do
+        local chosen = Store.read(d.key)
+        if chosen ~= nil then
+            logger.info("CrossPlay SHELF tweaks: " .. d.key .. " already " .. tostring(chosen) .. ", left alone")
+        else
+            local ok, err = pcall(Store.save, d.key, d.value)
+            if not ok then
+                logger.warn("CrossPlay SHELF tweaks: could not save " .. d.key .. " through Bookshelf:", err)
+                G_reader_settings:saveSetting("crossplay_shelf_tweaks_rev", 0)
+                return wrote
+            end
+            logger.info("CrossPlay SHELF tweaks: " .. d.key .. " = " .. tostring(d.value) .. " through Bookshelf's settings (" .. d.why .. ")")
+            wrote = true
+        end
     end
-    local ok, err = pcall(Store.save, "start_menu_animation", "off")
-    if not ok then
-        logger.warn("CrossPlay SHELF tweaks: could not save through Bookshelf:", err)
-        G_reader_settings:saveSetting("crossplay_shelf_tweaks_rev", 0)
-        return false
+    return wrote
+end
+
+--- Bookshelf's reader-park module, or nil.
+function ShelfTweaks.parkModule()
+    local P = package.loaded["lib/bookshelf_reader_park"]
+    if not P then
+        local ok, m = pcall(require, "lib/bookshelf_reader_park")
+        P = ok and m or nil
     end
-    logger.info("CrossPlay SHELF tweaks: start menu animation off through Bookshelf's settings (it opened in 2-3 laggy steps)")
+    if type(P) == "table" and type(P.park) == "function" then return P end
+    return nil
+end
+
+--- Leaving a book the screen was turned in: the shelf takes the reader's orientation, so Bookshelf parks
+-- the book instead of closing it. Wraps Park.park once; returns true when it installed the wrapper.
+-- `Park` is for tests.
+function ShelfTweaks.installPark(Device, Park)
+    if not ShelfTweaks.applies(Device) then return false end
+    Park = Park or ShelfTweaks.parkModule()
+    if not Park or Park._crossplay_follows_orientation then return false end
+    local orig = Park.park
+    Park.park = function(plugin, widget, ...)
+        local shelf = widget or (plugin and plugin._widget)
+        local screen = Device.screen
+        local pre = shelf and shelf._pre_read_rotation
+        local enabled = not Park.enabled or Park.enabled()
+        if enabled and pre ~= nil and screen and screen.getRotationMode then
+            local now = screen:getRotationMode()
+            if now ~= pre then
+                shelf._pre_read_rotation = now
+                logger.info(string.format("CrossPlay SHELF park: book left at rotation %d, shelf was %d; the shelf takes %d so the book parks", now, pre, now))
+            end
+        end
+        local parked = orig(plugin, widget, ...)
+        if not parked then
+            logger.info("CrossPlay SHELF park: Bookshelf closed the book instead (park off, or the shelf was not under it)")
+        end
+        return parked
+    end
+    Park._crossplay_follows_orientation = true
+    logger.info("CrossPlay SHELF park: the shelf follows the reading orientation, so leaving a book parks it")
     return true
 end
 

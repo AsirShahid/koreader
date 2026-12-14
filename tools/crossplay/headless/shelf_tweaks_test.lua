@@ -1,4 +1,5 @@
--- Bookshelf's start menu animation is turned off once on the Verta (crossplay_shelf_tweaks.lua), headless,
+-- Bookshelf's start menu animation and "Closing book..." box are turned off once on the Verta
+-- (crossplay_shelf_tweaks.lua), each only while never set, headless,
 -- with Bookshelf itself loaded (its settings store is what has to change):
 --   KO_EXTRA_PLUGINS=~/.cache/crossplay-headless/thirdparty/bookshelf.koplugin \
 --     tools/crossplay/headless/run.sh tools/crossplay/headless/shelf_tweaks_test.lua SHOTS 60
@@ -23,6 +24,7 @@ UIManager:scheduleIn(1.5, function()
     local function onDisk(key) return LuaSettings:open(path):readSetting(key) end
     local function reset(rev)
         Store.save("start_menu_animation", nil)
+        Store.save("show_close_msg", nil)
         G_reader_settings:saveSetting("crossplay_shelf_tweaks_rev", rev)
     end
 
@@ -30,6 +32,7 @@ UIManager:scheduleIn(1.5, function()
     reset(0)
     check("other devices are left alone", ShelfTweaks.install({ model = "KindlePW5" }) == false)
     check("... and the animation is untouched", Store.read("start_menu_animation") == nil)
+    check("... and the closing box is untouched", Store.read("show_close_msg") == nil)
 
     -- The Verta as 0.3.22 left it: revision 1 recorded, the key nowhere (Bookshelf wrote it away).
     reset(1)
@@ -43,14 +46,29 @@ UIManager:scheduleIn(1.5, function()
     Store.save("chip_font_scale", 121)
     check("still off on disk after Bookshelf saves again", onDisk("start_menu_animation") == "off", tostring(onDisk("start_menu_animation")))
     check("Bookshelf's other settings are untouched", onDisk("chip_font_scale") == 121, tostring(onDisk("chip_font_scale")))
+    check("the Closing book box is off too", Store.read("show_close_msg") == false and onDisk("show_close_msg") == false,
+        tostring(onDisk("show_close_msg")))
     check("written once", ShelfTweaks.install({ model = "PB635" }) == false)
     check("still off after the second call", Store.read("start_menu_animation") == "off")
 
     -- He chose a speed himself: it is never overwritten.
     reset(0)
     Store.save("start_menu_animation", "slow")
-    check("a chosen speed is not replaced", ShelfTweaks.install({ model = "PB635" }) == false)
-    check("his choice is kept", Store.read("start_menu_animation") == "slow", tostring(Store.read("start_menu_animation")))
+    ShelfTweaks.install({ model = "PB635" })
+    check("a chosen speed is not replaced", Store.read("start_menu_animation") == "slow", tostring(Store.read("start_menu_animation")))
+
+    -- The Verta as 0.3.26 left it: revision 2, animation off, the box never set. Only the box changes.
+    reset(2)
+    Store.save("start_menu_animation", "off")
+    check("a Verta on revision 2 gets the box off", ShelfTweaks.install({ model = "PB635" }) == true)
+    check("... box off, animation as it was", Store.read("show_close_msg") == false and Store.read("start_menu_animation") == "off")
+
+    -- He turned the box back on in Bookshelf's settings: kept.
+    reset(0)
+    Store.save("show_close_msg", true)
+    ShelfTweaks.install({ model = "PB635" })
+    check("a box turned back on stays on", Store.read("show_close_msg") == true, tostring(Store.read("show_close_msg")))
+    check("Bookshelf reads it as on", require("lib/bookshelf_settings_store").nilOrTrue("show_close_msg") == true)
 
     -- No Bookshelf: nothing written, and the revision stays open for a later start.
     reset(0)

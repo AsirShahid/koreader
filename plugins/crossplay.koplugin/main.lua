@@ -113,8 +113,11 @@ function CrossPlay:init()
     pcall(KindaFix.installSettingsRow)
     -- PocketBook's own Wi-Fi menu is not a sleep and not a turn of the reader (crossplay_nativewifi.lua).
     NativeWifi.install(require("device"), NetworkMgr)
-    -- Bookshelf's start menu opened in 2-3 laggy steps on the Verta: one refresh instead (crossplay_shelf_tweaks.lua).
+    -- Bookshelf on the Verta: start menu in one refresh, no "Closing book..." box (crossplay_shelf_tweaks.lua).
     pcall(ShelfTweaks.install, require("device"))
+    -- Leaving a book read in another orientation: the shelf takes that orientation so the book parks
+    -- instead of closing (crossplay_shelf_tweaks.lua).
+    pcall(ShelfTweaks.installPark, require("device"))
     -- A steady tap on the Verta passed KOReader's 500 ms hold line and opened the shelf editor or a book's
     -- details (crossplay_touch.lua). 900 ms, once, before any viewer reads it.
     pcall(Touch.install, require("device"))
