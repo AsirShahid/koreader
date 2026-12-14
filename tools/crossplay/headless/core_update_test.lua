@@ -36,10 +36,12 @@ for _, name in ipairs(done or {}) do has_crossplay = has_crossplay or name == "c
 check("and installs, the crossplay plugin among them", ok_i == true and has_crossplay, tostring(err_i))
 local core = plugins_dir .. "/crossplay.koplugin/core"
 check("the new version is live", version(plugins_dir) == os.getenv("CORE_TO"), tostring(version(plugins_dir)))
-check("the fixed driver arrived inside the plugin", read(core .. "/frontend/device/pocketbook/device.lua") ~= nil
-    and read(core .. "/frontend/device/pocketbook/device.lua") == read(root .. "/frontend/device/pocketbook/device.lua"))
-check("with its list, loader and patch file", read(core .. "/fixes.txt") ~= nil and read(core .. "/loader.lua") ~= nil
-    and read(core .. "/1-crossplay-core.lua") ~= nil)
+check("the fixes arrived inside the plugin, as diffs (the driver's and the dispatcher's)",
+    read(core .. "/diffs/frontend/device/pocketbook/device.lua.diff") == read(root .. "/plugins/crossplay.koplugin/core/diffs/frontend/device/pocketbook/device.lua.diff")
+    and read(core .. "/diffs/frontend/dispatcher.lua.diff") ~= nil)
+check("no whole-file copies any more", read(core .. "/frontend/device/pocketbook/device.lua") == nil)
+check("with its list, loader and patch files", read(core .. "/fixes.txt") ~= nil and read(core .. "/loader.lua") ~= nil
+    and read(core .. "/1-crossplay-core.lua") ~= nil and read(core .. "/8-crossplay-exit.lua") ~= nil)
 check("nothing is in patches/ yet (the new plugin puts it there at its first start)",
     read(DataStorage:getPatchesDir() .. "/1-crossplay-core.lua") == nil)
 check("no staging or old folders left behind", read(plugins_dir .. "/.crossplay-staging/crossplay.koplugin/main.lua") == nil

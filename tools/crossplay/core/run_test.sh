@@ -1,5 +1,6 @@
 #!/bin/sh
-# Core fixes (tier 3), everything that needs no screen: the loader and plugin rules, the staging script, and
+# Core fixes (tier 3), everything that needs no screen: the loader and plugin rules, the staging script (block
+# fixes: an edit elsewhere survives, an edit where a fix goes stops it), and
 # the PocketBook driver fix run against the real driver file with InkView stubbed (KOReader's own LuaJIT).
 #   tools/crossplay/core/run_test.sh
 # The driver checks are mutation-checked here: upstream's file and four broken variants of the fix must fail.
@@ -18,23 +19,64 @@ DRIVER=frontend/device/pocketbook/device.lua
 fail=0
 say() { echo "CORE $*"; }
 
-# 1. Staging, against this KOReader.
+# 1. Staging, against this KOReader (the fork's base): every diff applies and gives the fork's file exactly.
 mkdir -p "$T/plugin"
-if "$HERE/stage.sh" "$T/plugin" "$KO" > "$T/stage.log" 2>&1; then say "ok   stage.sh: fixes staged and upstream's files are the ones they were made from"
+if "$HERE/stage.sh" "$T/plugin" "$KO" > "$T/stage.log" 2>&1; then say "ok   stage.sh: fixes staged; each diff turns upstream's file into the fork's"
 else say "FAIL stage.sh: $(cat "$T/stage.log")"; fail=1; fi
 cp "$ROOT/plugins/crossplay.koplugin/core/fixes.txt" "$ROOT/plugins/crossplay.koplugin/core/loader.lua" "$T/plugin/core/"
 
-# 2. Staging must stop when upstream changed a fixed file, or when the fork's file is upstream's again.
-mkdir -p "$T/newer/$(dirname $DRIVER)" "$T/same/$(dirname $DRIVER)"
-{ cat "$KO/$DRIVER"; echo "-- upstream moved on"; } > "$T/newer/$DRIVER"
-"$HERE/stage.sh" "$T/out-newer" "$T/newer" > "$T/newer.log" 2>&1; rc=$?
-if [ "$rc" = 3 ] && grep -q "not the file the fix was made from" "$T/newer.log" && [ ! -e "$T/out-newer/core/$DRIVER" ]; then
-  say "ok   stage.sh: upstream changed the driver: exit 3, nothing staged"
-else say "FAIL stage.sh: a changed upstream file gave exit $rc: $(cat "$T/newer.log")"; fail=1; fi
+# 2. Staging against other KOReaders: an upstream edit elsewhere in a fixed file is fine (the blocks still apply);
+# an edit where a fix goes, a fix upstream already has, and a diff that no longer gives the fork's file stop it (exit 3).
+stock_tree() { # dir: a KOReader tree holding every fixed file as this KOReader has it
+  grep -vE '^[[:space:]]*(#|$)' "$ROOT/plugins/crossplay.koplugin/core/fixes.txt" | while read -r _m p _b; do
+    mkdir -p "$1/$(dirname "$p")"; cp "$KO/$p" "$1/$p"; done
+}
+stock_tree "$T/newer"
+{ echo "-- upstream moved on"; cat "$KO/$DRIVER"; echo "-- and here"; } > "$T/newer/$DRIVER"
+if "$HERE/stage.sh" "$T/out-newer" "$T/newer" > "$T/newer.log" 2>&1 && grep -q "newer than the fix's base; the fix still applies" "$T/newer.log" \
+    && [ -f "$T/out-newer/core/diffs/$DRIVER.diff" ]; then
+  say "ok   stage.sh: upstream edited the driver elsewhere: the fix still applies and is staged"
+else say "FAIL stage.sh: an edit elsewhere in the driver: $(cat "$T/newer.log")"; fail=1; fi
+stock_tree "$T/inside"
+python3 - "$T/inside/$DRIVER" <<'PY'
+import sys
+p = sys.argv[1]; s = open(p).read()
+t = s.replace("if ev.code == C.EVT_HIDE or ev.code == C.EVT_BACKGROUND then", "if ev.code == C.EVT_HIDE or ev.code == C.EVT_BACKGROUND then -- upstream edit", 1)
+assert t != s
+open(p, "w").write(t)
+PY
+grep -q "^ .*if ev.code == C.EVT_HIDE or ev.code == C.EVT_BACKGROUND then" "$ROOT/plugins/crossplay.koplugin/core/diffs/$DRIVER.diff" \
+  || { say "FAIL the edit for 'inside a block' is not in a block of the driver diff any more: pick another line"; fail=1; }
+"$HERE/stage.sh" "$T/out-inside" "$T/inside" > "$T/inside.log" 2>&1; rc=$?
+if [ "$rc" = 3 ] && grep -q "does not apply to this KOReader's file" "$T/inside.log" && [ ! -e "$T/out-inside/core/diffs/$DRIVER.diff" ]; then
+  say "ok   stage.sh: upstream changed the code where the driver fix goes: exit 3, not staged"
+else say "FAIL stage.sh: an edit inside a block gave exit $rc: $(cat "$T/inside.log")"; fail=1; fi
+stock_tree "$T/same"
 cp "$ROOT/$DRIVER" "$T/same/$DRIVER"
 "$HERE/stage.sh" "$T/out-same" "$T/same" > "$T/same.log" 2>&1; rc=$?
 if [ "$rc" = 3 ] && grep -q "same in upstream and in the fork" "$T/same.log"; then say "ok   stage.sh: fix already upstream: exit 3"
 else say "FAIL stage.sh: an identical upstream file gave exit $rc: $(cat "$T/same.log")"; fail=1; fi
+# A stale diff: the fork's file changed after update_fixes.sh ran (a copy of the tools and plugin, nothing in the tree).
+F="$T/fake"
+mkdir -p "$F/tools/crossplay/core" "$F/plugins/crossplay.koplugin"
+cp "$HERE/stage.sh" "$HERE/blocks.lua" "$F/tools/crossplay/core/"
+cp -r "$ROOT/plugins/crossplay.koplugin/core" "$F/plugins/crossplay.koplugin/"
+grep -vE '^[[:space:]]*(#|$)' "$ROOT/plugins/crossplay.koplugin/core/fixes.txt" | while read -r _m p _b; do
+  mkdir -p "$F/$(dirname "$p")"; cp "$ROOT/$p" "$F/$p"; done
+echo "-- a later edit in the fork" >> "$F/$DRIVER"
+"$F/tools/crossplay/core/stage.sh" "$T/out-stale" "$KO" > "$T/stale.log" 2>&1; rc=$?
+if [ "$rc" = 3 ] && grep -q "does not turn upstream's file into the fork's" "$T/stale.log"; then
+  say "ok   stage.sh: a diff older than the fork's file: exit 3, run update_fixes.sh"
+else say "FAIL stage.sh: a stale diff gave exit $rc: $(cat "$T/stale.log")"; fail=1; fi
+# The fixes against upstream's newest master (fetched): which still apply. Informational, never a failure.
+if git -C "$ROOT" rev-parse -q --verify upstream/master > /dev/null 2>&1; then
+  grep -vE '^[[:space:]]*(#|$)' "$ROOT/plugins/crossplay.koplugin/core/fixes.txt" | while read -r _m p _b; do
+    git -C "$ROOT" show "upstream/master:$p" > "$T/master.lua" 2>/dev/null || continue
+    if why=$("$KO/luajit" "$HERE/blocks.lua" apply "$T/master.lua" "$ROOT/plugins/crossplay.koplugin/core/diffs/$p.diff" "$T/master.out"); then
+      say "info $p: applies to upstream master ($(git -C "$ROOT" rev-parse --short upstream/master)), $why"
+    else say "info $p: does NOT apply to upstream master ($why): redo it before the nightly moves on"; fi
+  done
+fi
 
 # 3. Loader and plugin rules.
 mkdir -p "$T/logic"

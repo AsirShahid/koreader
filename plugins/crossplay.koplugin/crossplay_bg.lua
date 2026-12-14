@@ -13,14 +13,46 @@ The child must not draw: News downloader's notices (Trapper:info) and questions 
 yes, as KOReader itself does with no UI) become log lines, and UIManager:show is a no-op there. Results come
 back through a file in the cache folder, read when the child has exited. A child that outlives its time cap
 is killed.
+
+Exit (CrossPlay 0.4): KOReader empties its task queue when it quits, so nothing here would ever look at a running
+child again. Bg.stopAll runs from patches/8-crossplay-exit.lua (KOReader's before-exit stage, before Device:exit):
+a job gets GRACE_S to end, then its process group is killed and the child collected. A KOReader that crashed never
+reaches that stage, so each job's process id and start time are also kept in a file, and Bg.reapStale at the next
+start stops a worker an earlier start left behind (only when the start time still matches: a pid the system has
+given to something else is left alone). Children are forked plainly (no double fork, no pipe), so the pid is
+KOReader's own child and its process group (runInSubProcess calls setpgid) holds anything it started.
 ]]
 
-local Bg = { jobs = {}, POLL_S = 2 }
+local Bg = { jobs = {}, POLL_S = 2, GRACE_S = 1 }
 
 local function paths(name)
     local dir = require("crossplay_tmp").dir() -- not <data>/cache itself: see crossplay_tmp.lua
-    return dir .. "/crossplay-bg-" .. name .. ".json", dir .. "/crossplay-bg-" .. name .. ".status.json"
+    local base = dir .. "/crossplay-bg-" .. name
+    return base .. ".json", base .. ".status.json", base .. ".pid"
 end
+
+--- A process's start time (/proc/<pid>/stat, field 22, in clock ticks since boot), or nil.
+function Bg.procStart(pid)
+    local fh = io.open("/proc/" .. tostring(pid) .. "/stat", "rb")
+    if not fh then return nil end
+    local s = fh:read("*a")
+    fh:close()
+    local rest = s and s:match("^%d+ %(.*%) (.*)$") -- the name may hold spaces and parentheses: up to the last ") "
+    if not rest then return nil end
+    local n = 2
+    for field in rest:gmatch("%S+") do
+        n = n + 1
+        if n == 22 then return field end
+    end
+    return nil
+end
+
+local function kill(pid)
+    local ffi = require("ffi")
+    pcall(ffi.cdef, "int kill(int pid, int sig);")
+    return ffi.C.kill(pid, 9) == 0
+end
+local function killGroup(pid) return kill(-pid) end
 
 local function writeJSON(path, t)
     local ok, s = pcall(require("rapidjson").encode, t)
@@ -107,11 +139,18 @@ function Bg.start(name, job, on_done, opts)
     local j = { pid = pid, started = os.time(), max_s = opts.max_s or 1200, on_done = on_done }
     Bg.jobs[name] = j
     logger.info("CrossPlay BG " .. name .. " started, pid " .. tostring(pid))
+    local _r, _s, pid_path = paths(name)
+    local fh = io.open(pid_path, "wb")
+    if fh then
+        fh:write(tostring(pid) .. " " .. tostring(Bg.procStart(pid) or "?") .. "\n")
+        fh:close()
+    end
 
     local function finish(res, why)
         Bg.jobs[name] = nil
         os.remove(result_path)
         os.remove(status_path)
+        os.remove(pid_path)
         logger.info(string.format("CrossPlay BG %s ended after %d s%s", name, os.time() - j.started, why and (": " .. why) or ""))
         if on_done then
             local ok, e = pcall(on_done, res, why)
@@ -128,6 +167,7 @@ function Bg.start(name, job, on_done, opts)
         end
         if os.time() - j.started > j.max_s then
             ffiutil.terminateSubProcess(pid)
+            ffiutil.isSubProcessDone(pid, true) -- collect it now, or it stays a zombie until KOReader exits
             return finish(readJSON(result_path), "stopped after " .. j.max_s .. " s")
         end
         local st = readJSON(status_path)
@@ -139,6 +179,85 @@ function Bg.start(name, job, on_done, opts)
     end
     UIManager:scheduleIn(Bg.POLL_S, poll)
     return true
+end
+
+--- Stops every job still running, as KOReader exits (patches/8-crossplay-exit.lua). Each gets GRACE_S to end by
+-- itself; then its process group is killed (SIGKILL) and the child collected (a blocking waitpid, quick after the
+-- kill). Its on_done does not run: KOReader is going, and the next start runs the job again when it is due.
+-- Returns how many jobs there were.
+function Bg.stopAll(why)
+    local names = {}
+    for name in pairs(Bg.jobs) do names[#names + 1] = name end
+    if #names == 0 then return 0 end
+    table.sort(names)
+    local ffiutil = require("ffi/util")
+    local logger = require("logger")
+    local outcome = {}
+    for _i = 1, math.max(1, math.floor(Bg.GRACE_S * 10)) do
+        local left = 0
+        for _, name in ipairs(names) do
+            if not outcome[name] then
+                if ffiutil.isSubProcessDone(Bg.jobs[name].pid) then outcome[name] = "ended by itself" else left = left + 1 end
+            end
+        end
+        if left == 0 then break end
+        ffiutil.usleep(100000)
+    end
+    for _, name in ipairs(names) do
+        local j = Bg.jobs[name]
+        if not outcome[name] then
+            ffiutil.terminateSubProcess(j.pid) -- SIGKILL to its process group
+            local gone = false
+            for _i = 1, 20 do
+                if ffiutil.isSubProcessDone(j.pid) then gone = true break end
+                ffiutil.usleep(50000)
+            end
+            if not gone then
+                -- Killed before it made its own group (the moment after the fork): the process itself, then wait.
+                kill(j.pid)
+                ffiutil.isSubProcessDone(j.pid, true)
+            end
+            outcome[name] = "stopped"
+        end
+        logger.info(string.format("CrossPlay BG %s %s at exit after %d s, pid %d (%s)", name, outcome[name],
+            os.time() - j.started, j.pid, why or "KOReader is exiting"))
+        Bg.jobs[name] = nil
+        local result_path, status_path, pid_path = paths(name)
+        os.remove(result_path)
+        os.remove(status_path)
+        os.remove(pid_path)
+    end
+    return #names
+end
+
+--- At start: stops any worker an earlier KOReader left running (it crashed or was killed, so its exit stage never
+-- ran), so the same job never runs twice side by side. Only a process whose start time is the recorded one is
+-- touched. Returns how many were stopped.
+function Bg.reapStale()
+    local ok, lfs = pcall(require, "libs/libkoreader-lfs")
+    if not ok then return 0 end
+    local dir = require("crossplay_tmp").dir()
+    local logger = require("logger")
+    local stopped = 0
+    for entry in lfs.dir(dir) do
+        local name = entry:match("^crossplay%-bg%-(.+)%.pid$")
+        if name and not Bg.jobs[name] then
+            local path = dir .. "/" .. entry
+            local fh = io.open(path, "rb")
+            local s = fh and fh:read("*a") or ""
+            if fh then fh:close() end
+            local pid, start = s:match("^(%d+) (%S+)")
+            pid = tonumber(pid)
+            if pid and pid > 1 and start ~= "?" and Bg.procStart(pid) == start then
+                if killGroup(pid) then
+                    stopped = stopped + 1
+                    logger.info("CrossPlay BG " .. name .. ": stopped a worker an earlier start left running (pid " .. pid .. ")")
+                end
+            end
+            os.remove(path)
+        end
+    end
+    return stopped
 end
 
 return Bg

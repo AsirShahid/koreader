@@ -105,8 +105,11 @@ local function findButton(widget, text, seen)
     return nil
 end
 
---- Finds a button labelled `text` in the top widget (dialog or screen) and taps it.
+--- Finds a button labelled `text` in the top widget (dialog or screen) and taps it. The screen is painted first,
+-- so the button's position is where it is now: a step that runs in the same loop pass as a change of layout (a
+-- deal landing) otherwise tapped where the button was before, which happened under the release gates' load.
 function H.press(text)
+    UIManager:forceRePaint()
     local top = H.top()
     local b = findButton(top, text, {})
     if not b then

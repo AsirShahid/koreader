@@ -60,7 +60,7 @@ for p in ${KO_EXTRA_PLUGINS:-}; do
   link_plugin "$p" "$HOME_DIR/plugins/$(basename "$p")"
 done
 # Core fixes (tools/crossplay/core): in a package the crossplay plugin carries the fork's fixed KOReader core
-# files in core/frontend/, and KOReader's patch hook loads them at start. The same here: when the plugin in
+# fixes in core/diffs/, and KOReader's patch hook applies them at start. The same here: when the plugin in
 # use is this tree's (not an older one a test linked in with KO_EXTRA_PLUGINS, nor a real folder), its link
 # becomes a copy (no links inside: see above) with the fixed files staged and checked against this KOReader
 # (a changed upstream file stops the run: see stage.sh), and the patch file sits in patches/ as in the full
@@ -73,7 +73,8 @@ if [ -f "$ROOT/plugins/crossplay.koplugin/core/fixes.txt" ] && [ -L "$CP" ] \
   cp -r "$ROOT/plugins/crossplay.koplugin" "$CP"
   : > "$CP/.harness-core"
   "$ROOT/tools/crossplay/core/stage.sh" "$CP" "$KO" > /dev/null
-  [ -n "${KO_NO_CORE_SHIM:-}" ] || cp "$ROOT/plugins/crossplay.koplugin/core/1-crossplay-core.lua" "$HOME_DIR/patches/"
+  [ -n "${KO_NO_CORE_SHIM:-}" ] || cp "$ROOT/plugins/crossplay.koplugin/core/1-crossplay-core.lua" \
+    "$ROOT/plugins/crossplay.koplugin/core/8-crossplay-exit.lua" "$HOME_DIR/patches/"
 fi
 [ -n "${KO_TEST_BOOK:-}" ] && cp "$KO_TEST_BOOK" "$HOME_DIR/books/"
 

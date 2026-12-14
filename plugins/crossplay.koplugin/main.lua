@@ -107,8 +107,14 @@ function CrossPlay:init()
     end
     self:onDispatcherRegisterActions()
     self.ui.menu:registerToMainMenu(self)
-    -- Core fixes (crossplay_core.lua): KOReader's patch hook loads the fork's fixed core files before the driver
-    -- starts. Keep its patch file in place; the first time it arrives, KOReader restarts once to bring them in.
+    -- Background workers an earlier start left running (it crashed before its exit stage): stop them first.
+    if not CrossPlay.bg_reaped then
+        CrossPlay.bg_reaped = true
+        local okb, errb = pcall(function() require("crossplay_bg").reapStale() end)
+        if not okb then logger.warn("CrossPlay BG: could not look for workers left running:", errb) end
+    end
+    -- Core fixes (crossplay_core.lua): KOReader's patch hook loads the fork's fixes to its core files before the
+    -- driver starts. Keep the patch files in place; the first time it arrives, KOReader restarts once to bring them in.
     if not CrossPlay.core_checked then
         CrossPlay.core_checked = true
         local okc, errc = pcall(Core.check, self.path, self.settings, function()

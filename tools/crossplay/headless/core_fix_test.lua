@@ -55,7 +55,8 @@ elseif STEP == 2 then
     check("the fixed driver is in use", state and state.active[M] ~= nil, state and tostring(state.skipped[M] or state.error))
     local loader = package.preload[M]
     local src = type(loader) == "function" and debug.getinfo(loader, "S").source or ""
-    check("require() is answered from the plugin's core folder", src:find("/plugins/crossplay.koplugin/core/frontend/device/pocketbook/device.lua", 1, true) ~= nil, src)
+    check("require() is answered by the fix, applied to KOReader's own file (its name in tracebacks)",
+        src == "@frontend/device/pocketbook/device.lua" and state and state.blocks and (state.blocks[M] or 0) > 0, src)
     -- The driver itself, as frontend/device.lua asks for it on a PocketBook (InkView stubbed; nothing is initialised).
     local ffi = require("ffi")
     pcall(ffi.cdef, "static const int POCKETBOOK_VERSION = 612;")

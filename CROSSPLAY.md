@@ -138,28 +138,42 @@ Tests: `tools/crossplay/devlog/run_test.sh` (pure logic, mutation-checked) and
 
 `plugins/crossplay.koplugin/core/fixes.txt` lists the KOReader core files this fork has fixed, one line each:
 module, path, and the sha256 of upstream's file the fix was made from. The fix itself is an ordinary commit to
-the file at its own path.
+the file at its own path; what travels is its diff against upstream (`core/diffs/<path>.diff`).
 
 | Fix | File | What it replaces |
 | --- | --- | --- |
+| Picking a QuickMenu position crashed KOReader (item 66, Verta Dec 13; upstream since `0d5a272`, #15640, still on master Dec 14) | `frontend/dispatcher.lua` | `Dispatcher:addSubMenu` built the six position rows with `local actions = location[settings]` taken when the menu was built. For a gesture or button with no action yet that is nil, and after the first action every row threw (`util.lua` "attempt to index local 'q'"); after "Nothing" replaced the table, a row wrote to the old one and the choice was lost. The rows now read `location[settings]` when used. Test: `tools/crossplay/headless/dispatcher_quickmenu_test.lua` (upstream's file, loaded beside it, must still fail). |
 | The firmware's Wi-Fi menu is not a sleep (2026-12-14) | `frontend/device/pocketbook/device.lua` | `NetConnect()` blocks while the firmware runs its network UI over KOReader, and the hide/show events of that UI arrive afterwards. Upstream's driver turns them into Suspend and Resume. The driver now expects them around its own `NetConnect()` call (from the call until 2 s after the event loop runs again) and, when KOReader is in front again by then (`IsTaskActive`), does not suspend; the screen gets one flashing refresh. One log line per such event: `PocketBook: hide event after NetConnect, ...`. The sleep half of `crossplay_nativewifi.lua` (its 6 s window) stays as a net until this has run on a Verta; its rotation half is not replaced. |
 
 How a fix reaches a reader, without a compiler and without touching KOReader's folders:
 
-1. A package is built: `tools/crossplay/core/stage.sh` copies each listed file into the crossplay plugin
-   (`core/frontend/...`). Given an unpacked upstream KOReader, it also checks that upstream's file still is the
-   one the fix was made from, and stops the build (exit 3) when it is not. The release workflow and the
-   headless test runner both go through it.
-2. KOReader runs its user patches before it loads the device driver. `patches/1-crossplay-core.lua` (in the
+1. `tools/crossplay/core/update_fixes.sh` writes each fix's diff (git diff of upstream's file at the merge base to
+   the fork's file, with enough context that every block, a hunk's context and removed lines, is in upstream's
+   file exactly once) and the sha256 column. Run it after changing a fixed file, after a rebase, or for a new line.
+2. A package is built: `tools/crossplay/core/stage.sh` puts the diffs in the crossplay plugin. Given an unpacked
+   upstream KOReader (the release's newest nightly; the headless runner's cached one) it applies each diff the
+   way a reader does (`tools/crossplay/core/blocks.lua`, which runs the plugin's own loader) and stops the build
+   (exit 3) when one does not apply, or when upstream's file is the fix's base and the result is not the fork's
+   file byte for byte (a stale diff). An upstream edit elsewhere in the file is fine.
+3. KOReader runs its user patches before it loads the device driver. `patches/1-crossplay-core.lua` (in the
    full package; on an updated reader the plugin puts it there, and KOReader restarts once, a single time) runs
    `core/loader.lua`.
-3. The loader hashes KOReader's own file. Only when it is byte for byte the base of the fix does it register
-   the fixed copy (`package.preload`), so `require` hands out the fork's file. Otherwise KOReader's file is
-   used and the log says why. Each start logs one `CrossPlay CORE <module>: ...` line per fix.
+4. The loader reads KOReader's own file and applies the fix's blocks: only when every block is in it exactly
+   once. The result is registered under KOReader's own file name (`package.preload`, so tracebacks show the real
+   file), and `require` hands out the fixed code. Otherwise KOReader's file is used and the log says why. Each
+   start logs one `CrossPlay CORE <module>: ...` line per fix (`the fixed file is in use (N blocks)`, with "on a
+   newer KOReader file" when upstream's file has moved on since the fix's base).
 
-So an upstream update (Tools > Update) cannot revert a fix, and a fix never shadows a file upstream has since
-changed: it switches itself off until a CrossPlay release redoes it on the new file. To switch all of it off
-by hand: KOReader's Patch management, or delete `patches/1-crossplay-core.lua`.
+So an upstream update (Tools > Update) cannot revert a fix, a fix is never applied to code it was not made for
+(each block is matched in full, context included), and an upstream edit elsewhere in the same file leaves it
+working; until item 67 (Dec 14) a fix was a whole file and switched itself off at any upstream change, which
+ruled out busy files such as `dispatcher.lua`. To switch all of it off by hand: KOReader's Patch management, or
+delete `patches/1-crossplay-core.lua`; the plugin leaves a patch file switched off there off.
+
+Other patch files the plugin keeps (`crossplay_core.lua`, `Core.PATCHES`): `patches/8-crossplay-exit.lua` stops
+CrossPlay's background jobs at KOReader's before-exit stage (item 68). A CrossPlay patch file an older version put
+there and this one no longer carries is removed at start (KOReader runs every file in `patches/`, and an update
+only adds files); only files named `N-crossplay-*.lua` that carry the plugin's mark line are ever removed.
 
 Rules for this tier:
 
@@ -172,8 +186,10 @@ Rules for this tier:
 - The loader covers modules `require` finds (`frontend/`). Upstream's plugins (`plugins/kosync.koplugin`, ...)
   are loaded by path and are not covered.
 
-Tests: `tools/crossplay/core/run_test.sh` (loader and plugin rules; staging; the driver fix run on the real
-`device.lua` with InkView stubbed, where upstream's file and four broken variants of the fix must fail),
+Tests: `tools/crossplay/core/run_test.sh` (loader and plugin rules; staging, where an edit elsewhere in a fixed file
+must still stage and an edit inside a block, a fix already upstream and a stale diff must stop it; each fix against
+upstream's newest master, for information; the driver fix run on the real `device.lua` with InkView stubbed, where
+upstream's file and four broken variants of the fix must fail), `tools/crossplay/headless/dispatcher_quickmenu_test.lua`,
 `tools/crossplay/core/run_e2e.sh SHOTS` (headless, three starts: patch file installed and one restart, the fixed
 driver handed out by `require`, no second restart) and `tools/crossplay/core/run_update_e2e.sh SHOTS [TAG]` (the
 previous release's plugins and its own updater install a bundle built from this tree).

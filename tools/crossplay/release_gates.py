@@ -29,11 +29,12 @@ def jobs():
     out.append(("e2e x4stats close", [str(T / "x4stats/run_close_e2e.sh"), str(W / "e2e-x4close")], {}))
     out.append(("e2e core", [str(T / "core/run_e2e.sh"), str(W / "e2e-core")], {}))
     out.append(("e2e core update", [str(T / "core/run_update_e2e.sh"), str(W / "e2e-core-update")], {}))
+    out.append(("e2e bg exit", [str(T / "bg/run_exit_e2e.sh"), str(W / "e2e-bg-exit")], {}))
     for s in ["battery_test", "devhome_test", "devhome_state_test", "home_key_test", "library_corners_test",
               "light_notice_test", "lloyd_epub_test", "page_rotation_test", "power_sleep_test", "sleep_action_test",
               "sleep_trace_test", "start_menu_keys_test", "touch_test", "updater_flow_test", "updater_thirdparty_test",
               "verta_lock_test", "verta_lock_screen_test", "verta_lock_touch_test", "verta_lock_seethrough_test",
-              "verta_lock_longsleep_test", "verta_lock_status_test",
+              "verta_lock_longsleep_test", "verta_lock_status_test", "dispatcher_quickmenu_test",
               "wallpapers_ship_test", "smoke"]:
         out.append(("headless " + s, [str(RUN), str(T / "headless" / (s + ".lua")), str(W / s), "150"], {}))
     # Shelf UI: the folders (pinning, hiding) and the items that talk to the sleep screen or the lock.
@@ -47,7 +48,8 @@ def jobs():
 def run(job):
     i, (label, cmd, extra) = job
     env = dict(os.environ, KO_DISPLAY=":" + str(300 + i), HYBRID_DISPLAY=str(400 + i), SHELFPARK_DISPLAY=str(450 + 2 * i),
-               NAV_DISPLAY=str(520 + i), CC_DISPLAY=str(560 + i), REACH_DISPLAY=str(600 + i), BOOKS_DISPLAY=str(640 + i), **extra)
+               NAV_DISPLAY=str(520 + i), CC_DISPLAY=str(560 + i), REACH_DISPLAY=str(600 + i), BOOKS_DISPLAY=str(640 + i),
+               BGEXIT_DISPLAY=":" + str(680 + i), **extra)
     t0 = time.time()
     try:
         p = sp.run(cmd, capture_output=True, env=env, timeout=900, cwd=ROOT)

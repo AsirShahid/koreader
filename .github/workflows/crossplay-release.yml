@@ -104,7 +104,8 @@ jobs:
           cp -r out/crossplay-plugins/* out/pkg/applications/koreader/plugins/
           # A fresh install has the patch file from the first start (an updated reader gets it from the plugin).
           mkdir -p out/pkg/applications/koreader/patches
-          cp plugins/crossplay.koplugin/core/1-crossplay-core.lua out/pkg/applications/koreader/patches/
+          cp plugins/crossplay.koplugin/core/1-crossplay-core.lua plugins/crossplay.koplugin/core/8-crossplay-exit.lua \
+            out/pkg/applications/koreader/patches/
           cp -r out/thirdparty/* out/pkg/applications/koreader/plugins/
           kover=$(cat out/pkg/applications/koreader/git-rev)
           name="koreader-crossplay-${VERSION}-${kover}.zip"

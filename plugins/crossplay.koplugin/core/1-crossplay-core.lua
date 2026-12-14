@@ -1,7 +1,7 @@
 -- CrossPlay core fixes. Put here and kept current by the CrossPlay plugin (plugins/crossplay.koplugin/core).
 --
--- Loads the CrossPlay fork's fixed copies of a few KOReader core files in place of KOReader's own, each only
--- while KOReader's file is byte for byte the one the fix was made from; KOReader's folders are not written.
+-- Applies the CrossPlay fork's fixes to a few KOReader core files as they load (core/diffs: each block must be in
+-- KOReader's own file exactly once, or that file is used as it is); KOReader's folders are not written.
 -- To switch it off: Patch management in KOReader, or delete this file. What it did is in the log
 -- ("CrossPlay CORE ...").
 local lfs = require("libs/libkoreader-lfs")
