@@ -1284,10 +1284,12 @@ function Dispatcher:addSubMenu(caller, menu, location, settings)
         x = { [0] = _("left"), [1] = _("right") },
     }
     local function genPosMenuItem(axis, value)
-        local actions = location[settings]
+        -- Read location[settings] when the row is used, not when the menu is built: for a gesture or button that
+        -- has no action yet it is nil here and the first action creates the table, and "Nothing" replaces it.
         return {
             text = value and pos_text[axis][value] or pos_text_default,
             checked_func = function()
+                local actions = location[settings]
                 if util.tableGetValue(actions, "settings", "anchor_quickmenu") then
                     return false
                 end
@@ -1296,6 +1298,8 @@ function Dispatcher:addSubMenu(caller, menu, location, settings)
             end,
             radio = true,
             callback = function()
+                local actions = location[settings]
+                if not actions then return end
                 local pos = util.tableGetValue(actions, "settings", "quickmenu_position")
                 if not (pos and pos[axis] == value) then
                     if value then
