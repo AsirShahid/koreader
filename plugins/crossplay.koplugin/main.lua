@@ -56,6 +56,7 @@ local ShelfTweaks = require("crossplay_shelf_tweaks")
 local Touch = require("crossplay_touch")
 local Caps = require("crossplay_device")
 local SyncAll = require("crossplay_syncall")
+local Dictionary = require("crossplay_dict")
 
 -- Home-screen defaults (crossplay_home.lua) at load time, before any plugin's init runs: Kinda reads its
 -- update-check setting in its own init.
@@ -482,6 +483,8 @@ function CrossPlay:syncBooks(auto, after)
                 Trapper:reset()
                 UIManager:show(InfoMessage:new{ text = T(_("Sync Books stopped with an error:\n%1"), tostring(e)) })
             end
+            -- The general English dictionary, once, when the reader has none: a sync the user started may fetch it.
+            if not auto and Dictionary.due(self.settings) then self:fetchDictionary(false) end
             -- The log goes up with the sync, success or not: a failed run is the one most worth reading.
             pcall(self.uploadLogWrapped, self, false)
             WifiSaver.release("sync")
@@ -494,6 +497,39 @@ function CrossPlay:syncBooks(auto, after)
     else
         NativeWifi.runManual(run, "sync books")
     end
+end
+
+--- The general English dictionary (crossplay_dict.lua), inside a Trapper coroutine with Wi-Fi up. Says what happened
+-- in a box. force: fetch it even though the reader has one.
+function CrossPlay:fetchDictionary(force)
+    local ok, state, text = pcall(Dictionary.stage, self, { force = force })
+    if not ok then
+        logger.err("CrossPlay: the dictionary stopped with an error:", state)
+        Trapper:reset()
+        state, text = "failed", tostring(state)
+    end
+    UIManager:show(InfoMessage:new{ text = T(_("English dictionary:\n%1"), text or ""), timeout = state == "ok" and 5 or nil })
+end
+
+--- Sync just one > Get the English dictionary: one Wi-Fi question, then the download.
+function CrossPlay:getDictionary()
+    if CrossPlay.syncing or SyncAll.running then
+        UIManager:show(InfoMessage:new{ text = _("A sync is already running. Try again when it ends."), timeout = 3 })
+        return
+    end
+    if Dictionary.hasSpec() then
+        UIManager:show(InfoMessage:new{ text = T(_("%1 is already on this reader."), Dictionary.GENERAL.name), timeout = 4 })
+        return
+    end
+    NativeWifi.runManual(function()
+        Trapper:wrap(function()
+            CrossPlay.syncing = true
+            WifiSaver.hold("dictionary")
+            self:fetchDictionary(true)
+            WifiSaver.release("dictionary")
+            CrossPlay.syncing = false
+        end)
+    end, "get dictionary")
 end
 
 --- report (Sync everything): the closing message and any error go into this list instead of a box.
@@ -1024,6 +1060,8 @@ function CrossPlay:onReaderReady()
     if self.settings.corner_shortcuts ~= false then pcall(Corner.install, self.ui) end
     -- Front-light messages: the level on toggle, and the toast strip cleared on close (crossplay_light.lua).
     pcall(Light.installNotices, self.ui)
+    -- AMBOSS Medical Terms answers only in AMBOSS and medically tagged books (crossplay_dict.lua).
+    pcall(Dictionary.install, self.ui)
 end
 
 function CrossPlay:onSuspend()
@@ -1491,6 +1529,7 @@ function CrossPlay:syncAllProfileMenu()
         amboss = _("AMBOSS (highlights, answers, plan)"),
         stats = _("Reading time (X4 in, this reader up)"),
         news = _("News (feeds due; the slow one)"),
+        dictionary = _("English dictionary (once, when there is none)"),
         log = _("Device log"),
     }
     local rows = {}
@@ -1553,6 +1592,12 @@ function CrossPlay:addToMainMenu(menu_items)
                     {
                         text = _("Sync books now"),
                         callback = function() self:syncBooks(false) end,
+                        keep_menu_open = true,
+                    },
+                    {
+                        text = _("Get the English dictionary"),
+                        help_text = _("A general English dictionary (English-English Wiktionary, 22 MB, free) for every book; AMBOSS Medical Terms then answers only in AMBOSS and medically tagged books. Sync everything and Sync books fetch it once on their own when the reader has none."),
+                        callback = function() self:getDictionary() end,
                         keep_menu_open = true,
                     },
                     {

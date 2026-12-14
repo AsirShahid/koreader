@@ -14,7 +14,9 @@ Dispatcher action crossplay_sync_all), with ONE Wi-Fi question (NativeWifi.runMa
   4. stats     reading time both ways: the X4's sessions into statistics.sqlite3, this reader's own rows up to
                crosspoint-sync (X4Stats.sync);
   5. news      feeds that are due, only when turned on in the profile (off by default: it is the slow one);
-  6. log       the new part of crash.log (PUT /inbox/log).
+  6. dictionary the general English dictionary, once, when the reader has none (crossplay_dict.lua; 22 MB, so it
+               comes after the quick stages and before the log, which then carries its lines);
+  7. log       the new part of crash.log (PUT /inbox/log).
 
 A stage that fails or is stopped does not stop the ones after it. The stages report into one closing summary instead
 of a box each. When this action is what turned Wi-Fi on, the summary offers to turn it off right away
@@ -39,7 +41,7 @@ local SyncAll = {
     last = nil,                -- { lines = { {id, label, state, text} }, wifi_by_us, seconds }
 }
 
-SyncAll.DEFAULTS = { progress = true, books = true, amboss = true, stats = true, news = false, log = true }
+SyncAll.DEFAULTS = { progress = true, books = true, amboss = true, stats = true, news = false, dictionary = true, log = true }
 
 SyncAll.STAGES = {
     { id = "progress", label = _("Reading progress") },
@@ -47,6 +49,7 @@ SyncAll.STAGES = {
     { id = "amboss", label = _("AMBOSS") },
     { id = "stats", label = _("Reading time") },
     { id = "news", label = _("News") },
+    { id = "dictionary", label = _("Dictionary") },
     { id = "log", label = _("Device log") },
 }
 
@@ -304,7 +307,14 @@ function SyncAll.stageNews(cp, ctx)
     return "ok", (table.concat(report, " "):gsub("\n+", " "))
 end
 
--- 6. Log ---------------------------------------------------------------------------------------------------
+-- 6. Dictionary --------------------------------------------------------------------------------------------
+
+--- The general English dictionary, only while the reader has none (and never again after it was fetched once).
+function SyncAll.stageDictionary(cp)
+    return require("crossplay_dict").stage(cp)
+end
+
+-- 7. Log ---------------------------------------------------------------------------------------------------
 
 function SyncAll.stageLog(cp)
     if not cp.settings.send_log then return "off", _("Sending the device log is turned off.") end
@@ -322,7 +332,7 @@ end
 
 SyncAll.RUN = {
     progress = SyncAll.stageProgress, books = SyncAll.stageBooks, amboss = SyncAll.stageAmboss,
-    stats = SyncAll.stageStats, news = SyncAll.stageNews, log = SyncAll.stageLog,
+    stats = SyncAll.stageStats, news = SyncAll.stageNews, dictionary = SyncAll.stageDictionary, log = SyncAll.stageLog,
 }
 
 -- The run --------------------------------------------------------------------------------------------------

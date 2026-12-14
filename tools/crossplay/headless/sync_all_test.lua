@@ -1,6 +1,7 @@
 -- Sync everything (crossplay_syncall.lua), headless, against a stub server.
 --   * one Wi-Fi question and one Wi-Fi hold for the whole run; Wi-Fi's own jobs (books, X4, log, AMBOSS) held back;
---   * the stages in order: progress (queued positions sent), books, AMBOSS, reading time (both ways), news, log;
+--   * the stages in order: progress (queued positions sent), books, AMBOSS, reading time (both ways), news, the
+--     one-time English dictionary (fetched from its own address, no login headers; later runs leave it), log;
 --   * reading time up: this reader's own page rows only, the X4's imported rows left out, nothing sent twice;
 --   * one summary at the end; when this action turned Wi-Fi on, it offers to turn it off;
 --   * a failing stage does not stop the others; a second run with Wi-Fi already on asks nothing;
@@ -72,6 +73,11 @@ os.remove(posted_path)
 -- The stub server: the shared crossplay_net table, so modules that captured it at load see it too, and a forked
 -- subprocess inherits it.
 local Net = require("crossplay_net")
+-- The English dictionary the stage fetches: a small archive shaped like the real one, under the real bookname.
+local Dict = require("crossplay_dict")
+local dict_tar = shots .. "/syncall-dict.tar.gz"
+dofile((os.getenv("CROSSPLAY_ROOT") or "/home/ubuntu/projects/koreader") .. "/tools/crossplay/dict/fixtures.lua")
+    .generalTarball(dict_tar, Dict.GENERAL.bookname, { { "lantern", "a lamp in a case" } })
 Net.getJSON = function(target, _headers, tag)
     record("GET " .. tostring(tag) .. " " .. target)
     if target:find("/inbox/manifest", 1, true) then
@@ -103,6 +109,15 @@ Net.postJSON = function(target, body, _headers, tag)
 end
 Net.download = function(target, dest, _headers, _expected, tag)
     record("DOWNLOAD " .. tostring(tag) .. " " .. target)
+    if target == Dict.GENERAL.url then
+        record("DICT headers=" .. tostring(_headers ~= nil and next(_headers) ~= nil))
+        local src = assert(io.open(dict_tar, "rb"))
+        local out = assert(io.open(dest, "wb"))
+        out:write(src:read("*a"))
+        src:close()
+        out:close()
+        return true, nil, nil
+    end
     local fh = io.open(dest, "wb")
     if target:find("/sessions/export", 1, true) then
         -- One measured X4 session (already imported: rows inside it exist) and one seeded day total (tz = 1).
@@ -359,11 +374,21 @@ UIManager:scheduleIn(2, function()
         local iD, iA = firstIndex(c, "DOWNLOAD"), firstIndex(c, "AMBOSS-ACT")
         local iP, iE = firstIndex(c, "AMBOSS-PLAN"), firstIndex(c, "/sessions/export")
         local iS, iL = firstIndex(c, "POST"), firstIndex(c, "/inbox/log")
-        check("order: progress, books, AMBOSS, reading time, log",
-            iK and iM and iD and iA and iP and iE and iS and iL and iK < iM and iM < iD and iD < iA and iA < iP
-            and iP < iE and iE < iS and iS < iL,
-            string.format("%s %s %s %s %s %s %s %s", tostring(iK), tostring(iM), tostring(iD), tostring(iA),
-                tostring(iP), tostring(iE), tostring(iS), tostring(iL)))
+        local iY = firstIndex(c, "DOWNLOAD DICT")
+        check("order: progress, books, AMBOSS, reading time, dictionary, log",
+            iK and iM and iD and iA and iP and iE and iS and iY and iL and iK < iM and iM < iD and iD < iA and iA < iP
+            and iP < iE and iE < iS and iS < iY and iY < iL,
+            string.format("%s %s %s %s %s %s %s %s %s", tostring(iK), tostring(iM), tostring(iD), tostring(iA),
+                tostring(iP), tostring(iE), tostring(iS), tostring(iY), tostring(iL)))
+        check("7. the English dictionary fetched once, from its own address, with no login headers",
+            countOf(c, "DOWNLOAD DICT " .. Dict.GENERAL.url) == 1 and countOf(c, "DICT headers=false") == 1)
+        check("... installed in data/dict and answering without a restart", Dict.hasSpec() and cp.settings.dict_general ~= nil
+            and (function()
+                local rd = fm.dictionary
+                for _i, r in ipairs(rd:startSdcv("lantern", rd.enabled_dict_names, false)) do
+                    if not r.no_result and r.dict == Dict.GENERAL.bookname then return true end
+                end
+            end)())
         check("1. the queued position went up; queue empty", KOSyncQueue:count() == 0, tostring(KOSyncQueue:count()))
         check("2. the new book downloaded", util.fileExists(cp.settings.books_dir .. "/Sync All Book.epub"))
         local aq = Store.loadActionQueue()
@@ -388,7 +413,10 @@ UIManager:scheduleIn(2, function()
         local lines = SyncAll.last and SyncAll.last.lines or {}
         local by = {}
         for _i, l in ipairs(lines) do by[l.id] = l end
-        check("summary has all six stages", #lines == 6, tostring(#lines))
+        check("summary has all seven stages", #lines == 7, tostring(#lines))
+        check("summary: dictionary added, between news and the log", by.dictionary and by.dictionary.state == "ok"
+            and by.dictionary.text:find("added", 1, true) ~= nil and lines[6] and lines[6].id == "dictionary" and lines[7].id == "log",
+            by.dictionary and by.dictionary.text)
         check("summary: news says it is off", by.news and by.news.state == "off", by.news and by.news.text)
         check("summary: the others are done", by.progress and by.progress.state == "ok" and by.books and by.books.state == "ok"
             and by.amboss and by.amboss.state == "ok" and by.stats and by.stats.state == "ok" and by.log and by.log.state == "ok",
@@ -429,6 +457,11 @@ UIManager:scheduleIn(2, function()
             for _i, l in ipairs(SyncAll.last and SyncAll.last.lines or {}) do by2[l.id] = l end
             check("a failing book list is reported", by2.books and by2.books.state == "failed", by2.books and by2.books.text)
             check("... and the stages after it still run", firstIndex(c2, "AMBOSS-PLAN") ~= nil and firstIndex(c2, "/sessions/export") ~= nil)
+            check("the dictionary is on the reader now: its stage says so and fetches nothing again",
+                by2.dictionary and by2.dictionary.state == "ok" and by2.dictionary.text == "Already on this reader."
+                and countOf(c2, "DOWNLOAD DICT") == 0, by2.dictionary and by2.dictionary.text)
+            check("Sync everything includes: the dictionary is in the profile, and can be left out",
+                SyncAll.profile({}).dictionary == true and SyncAll.profile({ sync_all = { dictionary = false } }).dictionary == false)
             check("nothing new: no reading time sent again", countOf(c2, "POST") == 0, tostring(countOf(c2, "POST")))
             local offer = false
             for _i, w in ipairs(shown) do
