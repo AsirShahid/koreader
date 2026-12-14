@@ -389,7 +389,7 @@ function CrossPlay:syncBooks(auto, after)
     if auto then
         if NetworkMgr:isOnline() then run() elseif after then after() end
     else
-        NativeWifi.runManual(run)
+        NativeWifi.runManual(run, "sync books")
     end
 end
 
@@ -858,7 +858,7 @@ function CrossPlay:refreshNews(scope, auto, opts)
     if auto then
         if NetworkMgr:isOnline() then run() end
     else
-        NativeWifi.runManual(run)
+        NativeWifi.runManual(run, "news refresh")
     end
 end
 
@@ -1046,7 +1046,7 @@ function CrossPlay:sendLogNow()
             WifiSaver.release("sync")
             CrossPlay.syncing = false
         end)
-    end)
+    end, "send device log")
 end
 
 -- Updates ------------------------------------------------------------------
@@ -1152,7 +1152,7 @@ function CrossPlay:checkForUpdates()
                 UIManager:show(InfoMessage:new{ text = T(_("The update failed:\n%1"), tostring(e)) })
             end
         end)
-    end)
+    end, "check for updates")
 end
 
 -- Menu ---------------------------------------------------------------------

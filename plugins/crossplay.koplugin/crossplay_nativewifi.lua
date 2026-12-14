@@ -117,17 +117,29 @@ function NativeWifi.finish()
 end
 
 -- runWhenOnline doesn't say whether a tap or a timer asked. Only explicit menu actions use this helper.
-function NativeWifi.runManual(callback)
+-- `what` names the caller for the device log: when this box turns up unasked, the log says
+-- which action raised it instead of leaving it a mystery.
+function NativeWifi.runManual(callback, what)
     local mgr = require("ui/network/manager")
+    what = what or "an action"
     if not NativeWifi.applies(require("device")) then return mgr:runWhenOnline(callback) end
     if mgr:isOnline() then return callback() end
-    if mgr.pending_connection then return false end
+    if mgr.pending_connection then
+        logger.info("CrossPlay WIFI guard: " .. what .. " needs the network; a connection is already pending, so no box")
+        return false
+    end
+    logger.info("CrossPlay WIFI guard: " .. what .. " needs the network; asking")
     UIManager:show(require("ui/widget/confirmbox"):new{
         text = _("This action needs an internet connection. Turn on Wi-Fi?"),
         ok_text = _("Turn on Wi-Fi"),
+        cancel_callback = function()
+            logger.info("CrossPlay WIFI guard: " .. what .. " cancelled")
+        end,
         ok_callback = function()
+            logger.info("CrossPlay WIFI guard: Wi-Fi asked for " .. what)
             local function ready()
                 if mgr:isOnline() then return callback() end
+                logger.info("CrossPlay WIFI guard: still offline after the Wi-Fi attempt for " .. what)
                 UIManager:show(require("ui/widget/infomessage"):new{ text = _("No internet connection."), timeout = 3 })
             end
             if mgr:isOnline() then return callback() end

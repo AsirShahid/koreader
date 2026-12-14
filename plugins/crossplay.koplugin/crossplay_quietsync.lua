@@ -205,7 +205,7 @@ function Quiet.install(kosync, Device)
         local NetworkMgr = Quiet.deps().NetworkMgr
         if manual_only and ensure_networking then
             if interactive then
-                return require("crossplay_nativewifi").runManual(function() orig_get(self, false, true) end)
+                return require("crossplay_nativewifi").runManual(function() orig_get(self, false, true) end, "progress sync pull")
             end
             if not NetworkMgr:isOnline() then return end -- KOSync pulls on NetworkConnected
             -- The library can connect before KOSync (a reader-only plugin) exists. In that case
@@ -227,7 +227,7 @@ function Quiet.install(kosync, Device)
         local NetworkMgr = Quiet.deps().NetworkMgr
         if manual_only and ensure_networking then
             if interactive then
-                return require("crossplay_nativewifi").runManual(function() orig_update(self, false, true, on_suspend) end)
+                return require("crossplay_nativewifi").runManual(function() orig_update(self, false, true, on_suspend) end, "progress sync push")
             end
             if not NetworkMgr:isOnline() then
                 if self.settings.username and self.settings.userkey then Quiet.queue(self) end
