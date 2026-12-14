@@ -769,8 +769,9 @@ function Core.toggleTouch()
         return false
     end
     Core.touch_user_off = not turn_on
-    logger.info(turn_on and "ButtonShortcuts TOUCH on: turned on with the buttons"
+    logger.info((turn_on and "ButtonShortcuts TOUCH on: turned on with the buttons"
         or "ButtonShortcuts TOUCH off: turned off with the buttons (stays off through lock and wake)")
+        .. " via " .. tostring(api.how or "?"))
     if turn_on then
         Core.touchNotice(_("Touch screen on."))
     else

@@ -444,9 +444,27 @@ function Lock:touchSwitch()
         local ok, api = pcall(function()
             local ffi = require('ffi')
             local inkview = require('ffi/inkview')
+            pcall(ffi.cdef, 'int hw_touch_enable(int);')
             pcall(ffi.cdef, 'int TouchScreenEnable(bool onOff); bool IsTouchScreenEnabled(void);')
-            local set, get = inkview.TouchScreenEnable, inkview.IsTouchScreenEnabled
-            return { set = function(on) return set(on) end, get = function() return get() end }
+            local get = inkview.IsTouchScreenEnabled
+            -- The firmware's own switch first: PocketBook's keylock uses it (hw_set_keylock -> hw_touch_enable),
+            -- and it is the one the lock's own touch-off already goes through. TouchScreenEnable took the reader
+            -- down once with a book open (Dec 14, 15:14:06: the log ends at "TOUCH off" and the launcher started
+            -- KOReader again in the same second, no Lua traceback), so it stays only as the fallback.
+            -- A symbol this firmware does not have errors when it is looked up, so each is looked up on its own.
+            local hw, ts
+            pcall(function() hw = inkview.hw_touch_enable end)
+            pcall(function() ts = inkview.TouchScreenEnable end)
+            local set, how
+            if hw then
+                set = function(on) return hw(on and 1 or 0) end
+                how = 'hw_touch_enable'
+            elseif ts then
+                set = function(on) return ts(on) end
+                how = 'TouchScreenEnable'
+            end
+            if not set then return nil end
+            return { set = set, get = function() return get() end, how = how }
         end)
         self.touch_api = ok and api or false
     end
