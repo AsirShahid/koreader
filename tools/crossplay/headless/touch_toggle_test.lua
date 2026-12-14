@@ -274,6 +274,18 @@ step(0.6, function()
     conf().actions.hold_combo = saved
 end)
 
+-- B2a: both held for a while, but not the full time: not a hold yet.
+step(0.6, function()
+    clear()
+    p0, fulls, touch_calls = page(), 0, {}
+    down(FWD); down(BACK)
+end)
+step(0.45, function()
+    check("both held 0.45 s: nothing has run yet (no refresh, no toggle)", fulls == 0 and #touch_calls == 0)
+    up(BACK); up(FWD)
+    check("... released before the hold time: the quick both-press refresh", fulls > 0 and #touch_calls == 0 and page() == p0)
+end)
+
 -- B2b: no quick both-press action at all (set to None): holding both still toggles; a quick press does nothing.
 step(0.6, function()
     clear()
@@ -434,6 +446,17 @@ step(0.3, function()
     for trig, v in pairs(saved) do conf().actions[trig] = v end
     clear()
 
+    -- The panel itself decides, not what was remembered: off for some other reason (the firmware), the toggle turns it on.
+    touch_on, Core.touch_user_off = false, false
+    ok = Core.toggleTouch()
+    check("a panel found off (not by the user) is turned on by the toggle", ok == true and touch_on == true and Core.touch_user_off == false)
+    touch_on, Core.touch_user_off = true, true
+    ok = Core.toggleTouch()
+    check("a panel found on while the flag says off: the toggle turns it off", ok == true and touch_on == false and Core.touch_user_off == true)
+    ok = Core.toggleTouch()
+    check("... and the next one back on", touch_on == true and Core.touch_user_off == false)
+    clear()
+
     -- A failing switch: nothing is remembered, the notice says so.
     local good = Lock.touch_api
     Lock.touch_api = { set = function() error("no panel") end, get = function() return true end }
@@ -462,12 +485,12 @@ step(0.3, function()
     clear()
 
     -- Exit: a user-off panel is turned on again before KOReader goes.
-    Core.touch_user_off, touch_on = true, false
     local exited_with
     Core.touch_installed = nil
     local real_exit = Device.exit
     Device.exit = function() exited_with = touch_on end
     Core.installTouchToggle(Device)
+    Core.touch_user_off, touch_on = true, false
     Device:exit()
     check("exit: touch is turned on before KOReader leaves", exited_with == true, tostring(exited_with))
     Device.exit = real_exit
