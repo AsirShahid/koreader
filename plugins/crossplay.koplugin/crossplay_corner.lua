@@ -120,11 +120,47 @@ local function rotationMenu(apply)
         width = dialog_w,
         rows,
     }
-    holder = CenterContainer:new{
-        dimen = Geom:new{ w = Screen:getWidth(), h = Screen:getHeight() },
-        dialog,
+    -- The full-screen layer that centres the box is the window, so it must also be the way out: a tap
+    -- outside the box, Back, or Home (ButtonShortcuts turns Home into this Close on the Verta, which has
+    -- no Back key) closes it without turning anything, and so does a turn from elsewhere (the
+    -- accelerometer). In 0.3.22 nothing closed it: it took every tap and key over the book and was drawn
+    -- again after each turn (Asir, Dec 13: "trapping me on the book ... moved around after I rotated").
+    holder = InputContainer:new{
+        dimen = Geom:new{ x = 0, y = 0, w = Screen:getWidth(), h = Screen:getHeight() },
+        CenterContainer:new{
+            dimen = Geom:new{ w = Screen:getWidth(), h = Screen:getHeight() },
+            dialog,
+        },
     }
+    local function close()
+        UIManager:close(holder, "ui", dialog.dimen)
+    end
+    holder.ges_events = {
+        TapClose = { GestureRange:new{ ges = "tap", range = function() return holder.dimen end } },
+    }
+    local Device = require("device")
+    if Device.input and Device.input.group and Device.input.group.Back then
+        holder.key_events = { Close = { { Device.input.group.Back } } }
+    end
+    function holder:onTapClose(_arg, ges)
+        if ges and ges.pos and dialog.dimen and ges.pos:intersectWith(dialog.dimen) then return true end
+        close()
+        logger.info("CrossPlay CORNER: rotation menu closed (tap outside)")
+        return true
+    end
+    function holder:onClose()
+        close()
+        logger.info("CrossPlay CORNER: rotation menu closed (key)")
+        return true
+    end
+    function holder:onSetRotationMode(mode)
+        close()
+        UIManager:nextTick(function() UIManager:sendEvent(Event:new("SetRotationMode", mode)) end)
+        return true
+    end
     UIManager:show(holder)
+    -- For tests and callers: the box and its rows, wherever the layout nests them.
+    holder.box, holder.rows = dialog, rows
     logger.info(string.format("CrossPlay CORNER: rotation menu (%d rows, %d px icons)", #TURNS, icon_size))
     return holder
 end

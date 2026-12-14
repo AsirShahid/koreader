@@ -180,7 +180,7 @@ elseif phase == "b" then
         step(0.4, function() tapAt(screen:getWidth() - 40, 30) end)
         step(0.7, function()
             local dialog = top()
-            local rows = dialog and dialog[1] and dialog[1][1]
+            local rows = dialog and dialog.rows
             local row = rows and rows[turn[1]]
             check(turn[3] .. ": right tap opens rotation on Bookshelf", row and row.onTapRow ~= nil, stack())
             if not row or not row.onTapRow then
@@ -188,7 +188,7 @@ elseif phase == "b" then
                 return
             end
             check("rotation labels have an opaque background over book covers",
-                dialog[1].background and dialog[1].background == require("ffi/blitbuffer").COLOR_WHITE)
+                dialog.box.background and dialog.box.background == require("ffi/blitbuffer").COLOR_WHITE)
             shot("shelf-turn-" .. turn[3])
             local d = row.dimen
             tapAt(d.x + math.floor(d.w / 2), d.y + math.floor(d.h / 2))
@@ -200,6 +200,22 @@ elseif phase == "b" then
             shot("shelf-after-" .. turn[3])
         end)
     end
+    -- Leaving the menu without a turn: a tap outside it (over a book cover, which must not open) or Home.
+    local rot_kept
+    step(0.4, function() rot_kept = screen:getRotationMode(); tapAt(screen:getWidth() - 40, 30) end)
+    step(0.7, function()
+        check("library: menu open to dismiss", top() and top().rows ~= nil, stack())
+        tapAt(40, math.floor(screen:getHeight() / 2))
+    end)
+    step(0.8, function()
+        check("library: a tap outside closes it, opens no book, keeps the rotation",
+            top() == shelf and not ReaderUI.instance and screen:getRotationMode() == rot_kept, stack())
+        tapAt(screen:getWidth() - 40, 30)
+    end)
+    step(0.7, function() tapKey("Home") end)
+    step(0.6, function()
+        check("library: Home closes it and stays on the shelf", top() == shelf, stack())
+    end)
     local night = G_reader_settings:isTrue("night_mode")
     for _, expected in ipairs({ not night, night }) do
         step(0.2, function() tapAt(screen:getWidth() - 40, 30) end)

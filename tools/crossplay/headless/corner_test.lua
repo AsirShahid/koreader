@@ -237,6 +237,112 @@ step(0.7, function()
     UIManager:onRotation()
 end)
 
+-- Picking a turn, or leaving the menu without one, leaves nothing over the book. 0.3.22 closed only
+-- the inner box: an invisible full-screen layer stayed on top, sized to the old orientation, took
+-- every tap and key (Back, Home, Menu, sleep and wake) and drew the menu again after each turn
+-- (Asir, Dec 13: "trapping me on the book ... never left the screen and moved around after I rotated").
+local function rowNamed(label)
+    local found
+    local function walk(x, depth)
+        if found or type(x) ~= "table" or depth > 8 then return end
+        if x.onTapRow then
+            local function text(n, d)
+                if type(n) ~= "table" or d > 4 then return end
+                if n.text then return n.text end
+                for i = 1, #n do local t = text(n[i], d + 1); if t then return t end end
+            end
+            if text(x, 0) == label then found = x; return end
+        end
+        for i = 1, #x do walk(x[i], depth + 1) end
+    end
+    walk(top(), 0)
+    return found
+end
+local function onlyBook()
+    return top() == ReaderUI.instance
+end
+local function key(name)
+    local Key = require("device/key")
+    UIManager:sendEvent(Event:new("KeyPress", Key:new(name, {})))
+    UIManager:sendEvent(Event:new("KeyRelease", Key:new(name, {})))
+end
+local rot_before, page_before
+step(0.3, function()
+    rot_before = Device.screen:getRotationMode()
+    tapAt(corner())
+end)
+step(0.7, function()
+    local row = rowNamed("Rotate left")
+    check("turn: the menu has a Rotate left row", row ~= nil, topName())
+    if row then
+        local d = row.dimen
+        tapAt(d.x + math.floor(d.w / 2), d.y + math.floor(d.h / 2))
+    end
+end)
+step(1.2, function()
+    check("turn: a real tap on Rotate left turns the book", Device.screen:getRotationMode() ~= rot_before,
+        "rotation " .. Device.screen:getRotationMode())
+    check("turn: nothing is left over the book", onlyBook(), topName())
+    shot("corner-after-turn")
+    tapAt(corner())
+end)
+step(0.7, function()
+    check("turn: the corner works again in the new orientation", rotationMenuOpen(), topName())
+    local row = rowNamed("Rotate right")
+    if row then
+        local d = row.dimen
+        tapAt(d.x + math.floor(d.w / 2), d.y + math.floor(d.h / 2))
+    end
+end)
+step(1.2, function()
+    check("turn: back upright", Device.screen:getRotationMode() == rot_before, "rotation " .. Device.screen:getRotationMode())
+    check("turn: nothing left after the second turn", onlyBook(), topName())
+    page_before = ReaderUI.instance.view.state.page
+    tapAt(corner())
+end)
+step(0.7, function()
+    check("dismiss: menu open", rotationMenuOpen(), topName())
+    -- Left edge, middle height: a page-turn zone if the tap went through.
+    tapAt(40, math.floor(Device.screen:getHeight() / 2))
+end)
+step(0.5, function()
+    check("dismiss: a tap outside the box closes the menu", onlyBook(), topName())
+    check("dismiss: ... without turning the screen", Device.screen:getRotationMode() == rot_before)
+    check("dismiss: ... or the page", ReaderUI.instance.view.state.page == page_before,
+        tostring(ReaderUI.instance.view.state.page) .. " vs " .. tostring(page_before))
+    tapAt(corner())
+end)
+step(0.7, function()
+    check("dismiss: menu open again", rotationMenuOpen(), topName())
+    key("Back")
+end)
+step(0.4, function()
+    check("dismiss: Back closes the menu", onlyBook(), topName())
+    tapAt(corner())
+end)
+step(0.7, function()
+    check("dismiss: menu open for Home", rotationMenuOpen(), topName())
+    key("Home")
+end)
+step(0.6, function()
+    -- The Verta has no Back key: ButtonShortcuts turns Home into Back over a window that takes Back.
+    check("dismiss: Home closes the menu and stays in the book", onlyBook(), topName())
+    tapAt(corner())
+end)
+step(0.7, function()
+    check("accelerometer: menu open", rotationMenuOpen(), topName())
+    -- What the G-sensor sends (Input:handleMiscGyroEv): SetRotationMode to the window on top.
+    UIManager:sendEvent(Event:new("SetRotationMode", 1))
+end)
+step(1.2, function()
+    check("accelerometer: a turn from the device closes the menu", onlyBook(), topName())
+    check("accelerometer: ... and still turns the book", Device.screen:getRotationMode() == 1, "rotation " .. Device.screen:getRotationMode())
+    UIManager:sendEvent(Event:new("SetRotationMode", rot_before))
+end)
+step(1.0, function()
+    check("accelerometer: back upright", Device.screen:getRotationMode() == rot_before)
+end)
+
 -- Installing again (a second ReaderReady on the same UI) must not duplicate zones.
 step(0.3, function()
     require("crossplay_corner").install(ReaderUI.instance)

@@ -1,9 +1,10 @@
--- Bookshelf's start menu animation is turned off once on the Verta (crossplay_shelf_tweaks.lua), headless.
--- Run: tools/crossplay/headless/run.sh tools/crossplay/headless/shelf_tweaks_test.lua SHOTS 60
+-- Bookshelf's start menu animation is turned off once on the Verta (crossplay_shelf_tweaks.lua), headless,
+-- with Bookshelf itself loaded (its settings store is what has to change):
+--   KO_EXTRA_PLUGINS=~/.cache/crossplay-headless/thirdparty/bookshelf.koplugin \
+--     tools/crossplay/headless/run.sh tools/crossplay/headless/shelf_tweaks_test.lua SHOTS 60
 local UIManager = require("ui/uimanager")
-local DataStorage = require("datastorage")
 local LuaSettings = require("luasettings")
-local lfs = require("libs/libkoreader-lfs")
+local DataStorage = require("datastorage")
 local failed = 0
 local function check(name, ok, extra)
     io.stderr:write(string.format("CHECK %-62s %s %s\n", name, ok and "PASS" or "FAIL", extra or ""))
@@ -12,40 +13,50 @@ end
 
 UIManager:scheduleIn(1.5, function()
     local ShelfTweaks = require("crossplay_shelf_tweaks")
-    local path = ShelfTweaks.settingsPath()
-    local dir = path:match("^(.*)/[^/]+$")
-    lfs.mkdir(dir)
-    local function writeSettings(t)
-        local s = LuaSettings:open(path)
-        for k, v in pairs(t) do s:saveSetting(k, v) end
-        s:flush()
+    local Store = ShelfTweaks.store()
+    check("Bookshelf's settings store is reachable", Store ~= nil)
+    if not Store then
+        io.stderr:write("SHELF TWEAKS FAIL no Bookshelf (set KO_EXTRA_PLUGINS)\n")
+        return UIManager:quit()
     end
-    local function read(key)
-        return LuaSettings:open(path):readSetting(key)
+    local path = DataStorage:getSettingsDir() .. "/bookshelf/settings.lua"
+    local function onDisk(key) return LuaSettings:open(path):readSetting(key) end
+    local function reset(rev)
+        Store.save("start_menu_animation", nil)
+        G_reader_settings:saveSetting("crossplay_shelf_tweaks_rev", rev)
     end
 
     -- Not on this reader, nothing happens.
-    writeSettings({ chip_font_scale = 120 })
+    reset(0)
     check("other devices are left alone", ShelfTweaks.install({ model = "KindlePW5" }) == false)
+    check("... and the animation is untouched", Store.read("start_menu_animation") == nil)
 
-    -- No setting chosen yet: it is turned off, once.
-    check("the Verta gets it", ShelfTweaks.install({ model = "PB635" }) == true)
-    check("start menu animation off", read("start_menu_animation") == "off", tostring(read("start_menu_animation")))
-    check("Bookshelf's other settings are untouched", read("chip_font_scale") == 120, tostring(read("chip_font_scale")))
+    -- The Verta as 0.3.22 left it: revision 1 recorded, the key nowhere (Bookshelf wrote it away).
+    reset(1)
+    Store.save("chip_font_scale", 120)
+    check("a Verta on revision 1 gets it again", ShelfTweaks.install({ model = "PB635" }) == true)
+    check("Bookshelf's running value is off", Store.read("start_menu_animation") == "off", tostring(Store.read("start_menu_animation")))
+    local PageWipe = require("lib/bookshelf_page_wipe")
+    check("Bookshelf's start menu wipe is off", PageWipe.speedOf("start_menu_animation") == "off", tostring(PageWipe.speedOf("start_menu_animation")))
+    check("the file says off", onDisk("start_menu_animation") == "off", tostring(onDisk("start_menu_animation")))
+    -- What broke revision 1: Bookshelf's next save writes its whole table back.
+    Store.save("chip_font_scale", 121)
+    check("still off on disk after Bookshelf saves again", onDisk("start_menu_animation") == "off", tostring(onDisk("start_menu_animation")))
+    check("Bookshelf's other settings are untouched", onDisk("chip_font_scale") == 121, tostring(onDisk("chip_font_scale")))
     check("written once", ShelfTweaks.install({ model = "PB635" }) == false)
-    check("still off after the second call", read("start_menu_animation") == "off")
+    check("still off after the second call", Store.read("start_menu_animation") == "off")
 
     -- He chose a speed himself: it is never overwritten.
-    os.remove(path)
-    G_reader_settings:saveSetting("crossplay_shelf_tweaks_rev", 0)
-    writeSettings({ start_menu_animation = "slow" })
+    reset(0)
+    Store.save("start_menu_animation", "slow")
     check("a chosen speed is not replaced", ShelfTweaks.install({ model = "PB635" }) == false)
-    check("his choice is kept", read("start_menu_animation") == "slow", tostring(read("start_menu_animation")))
+    check("his choice is kept", Store.read("start_menu_animation") == "slow", tostring(Store.read("start_menu_animation")))
 
-    -- No Bookshelf settings file at all: nothing to edit, and the revision stays open for a later start.
-    os.remove(path)
-    G_reader_settings:saveSetting("crossplay_shelf_tweaks_rev", 0)
-    check("no settings file: nothing written", ShelfTweaks.install({ model = "PB635" }) == false)
+    -- No Bookshelf: nothing written, and the revision stays open for a later start.
+    reset(0)
+    check("no Bookshelf: nothing written", ShelfTweaks.install({ model = "PB635" }, false) == false)
+    check("no Bookshelf: revision left open", (G_reader_settings:readSetting("crossplay_shelf_tweaks_rev") or 0) == 0)
+    reset(0)
 
     io.stderr:write(failed == 0 and "SHELF TWEAKS PASS\n" or ("SHELF TWEAKS FAIL " .. failed .. "\n"))
     UIManager:quit()
