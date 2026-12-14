@@ -71,6 +71,10 @@ local PocketBook = Generic:extend{
     -- See https://github.com/koreader/koreader/issues/11033 for details.
     needs_orientation_sync_after_resume = false,
 
+    -- For how long after a Wi-Fi turn-on the hide events of the firmware's network UI are still expected,
+    -- counted from when the event loop runs again (see initNetworkManager).
+    network_ui_guard_s = 2,
+
     -- Will be set appropriately at init
     isB288SoC = no,
 
@@ -211,13 +215,23 @@ function PocketBook:init()
             local ui = require("ui/uimanager")
             if ev.code == C.EVT_HIDE or ev.code == C.EVT_BACKGROUND then
                 ui:flushSettings()
-                if not quasiSuspended then
+                if self:wasHiddenByNetworkUI() then
+                    -- The firmware's network UI ran over us while NetConnect() blocked (see initNetworkManager).
+                    -- It is gone by the time we get to see its hide event: this is not a suspend.
+                    self.network_ui_seen = true
+                elseif not quasiSuspended then
                     quasiSuspended = true
                     return "Suspend"
                 end
             elseif ev.code == C.EVT_FOREGROUND or ev.code == C.EVT_SHOW then
                 tryOpenBook()
-                ui:setDirty('all', 'ui')
+                if self.network_ui_seen then
+                    -- Another app painted over us: clean up after it with a flashing refresh.
+                    self.network_ui_seen = nil
+                    ui:setDirty('all', 'full')
+                else
+                    ui:setDirty('all', 'ui')
+                end
                 if quasiSuspended then
                     quasiSuspended = false
                     return "Resume"
@@ -361,6 +375,20 @@ function PocketBook:reboot()
     inkview.iv_ipc_request(C.MSG_REBOOT, 1, nil, 0, 0)
 end
 
+--- Whether a hide event belongs to the network UI the firmware ran over us during NetConnect().
+-- Only ever true around a Wi-Fi turn-on (see initNetworkManager), and only when we are in front again:
+-- if something else covers us by then (another app, the lock screen), the hide is a real one.
+function PocketBook:wasHiddenByNetworkUI()
+    if not self.network_ui_guard then
+        return false
+    end
+    local ok, active = pcall(function() return inkview.IsTaskActive() end)
+    local in_front = ok and active ~= 0
+    logger.info("PocketBook: hide event after NetConnect,",
+        in_front and "the network UI is gone and we are in front: not a suspend" or "we are not in front: suspend")
+    return in_front
+end
+
 function PocketBook:initNetworkManager(NetworkMgr)
     local function keepWifiAlive()
         -- Make sure only one wifiKeepAlive is scheduled
@@ -379,9 +407,28 @@ function PocketBook:initNetworkManager(NetworkMgr)
         end
     end
 
+    -- NetConnect() blocks. When no known network answers, the firmware runs its own network UI on top of us
+    -- for as long as it takes, and we only get to see the hide & show events of that once we are back,
+    -- when nothing hides us anymore. handleMiscEv must not take those for a suspend and a resume,
+    -- so they are expected from the call until shortly after the event loop runs again.
+    local device = self
+    local function networkUIGuardOff()
+        device.network_ui_guard = nil
+    end
+    local function networkUIGuardExpire()
+        -- First tick after the blocking call (and after complete_callback, which may block for long, too):
+        -- whatever was queued meanwhile is delivered within moments from now.
+        UIManager:scheduleIn(device.network_ui_guard_s, networkUIGuardOff)
+    end
+
     function NetworkMgr:turnOnWifi(complete_callback)
         inkview.WiFiPower(1)
-        if inkview.NetConnect(nil) == C.NET_OK then
+        UIManager:unschedule(networkUIGuardExpire)
+        UIManager:unschedule(networkUIGuardOff)
+        device.network_ui_guard = true
+        local connected = inkview.NetConnect(nil) == C.NET_OK
+        UIManager:nextTick(networkUIGuardExpire)
+        if connected then
             keepWifiAlive()
         else
             logger.info("NetConnect failed")
