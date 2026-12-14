@@ -12,6 +12,7 @@ reader; closing the book comes back to the list and page it was opened from.
 ]]
 
 local DataStorage = require("datastorage")
+local Event = require("ui/event")
 local InfoMessage = require("ui/widget/infomessage")
 local LuaSettings = require("luasettings")
 local TextBoxWidget = require("ui/widget/textboxwidget")
@@ -407,7 +408,8 @@ end
 
 function NewsScreen:openPost(post)
     markRead({ post.rel })
-    NewsApp.pending_return = { group = self.group, folder = self.folder, page = self.page, path = post.path }
+    NewsApp.pending_return = { group = self.group, folder = self.folder, page = self.page, path = post.path,
+        origin = self.origin or NewsApp.origin() }
     logger.info("CrossPlay NEWS open " .. self.title .. ": " .. post.rel)
     self:leave()
     require("apps/reader/readerui"):showReader(post.path)
@@ -419,10 +421,55 @@ function NewsScreen:openFolder()
     if nd and nd.openDownloadsFolder then nd:openDownloadsFolder() end
 end
 
+local function bookshelfShown()
+    for _i, e in ipairs(UIManager._window_stack or {}) do
+        if e.widget and e.widget.name == "bookshelf" then return true end
+    end
+    return false
+end
+
+--- What the list was opened over: the file browser's folder, and whether Bookshelf (the home screen) was
+-- showing. A post's reader closes to KOReader's file browser in the post's own folder (Bookshelf comes back
+-- only after books it opened itself), so the return to the list puts both back first, and X or Back on the
+-- list then lands where it did before the post (Asir, Dec 14: "Pressing x on the hoops page brought me
+-- here", the file browser in News/@joshlloyd.bsky.social - Josh Lloyd).
+function NewsApp.origin()
+    local FileManager = package.loaded["apps/filemanager/filemanager"]
+    local fm = FileManager and FileManager.instance
+    local fc = fm and fm.file_chooser
+    return { path = fc and fc.path, bookshelf = bookshelfShown() }
+end
+
+--- Puts back what `origin` (NewsApp.origin) recorded, under where the list will open. Returns what it did.
+function NewsApp.restoreOrigin(origin)
+    if type(origin) ~= "table" then return "nothing recorded" end
+    local FileManager = package.loaded["apps/filemanager/filemanager"]
+    local fm = FileManager and FileManager.instance
+    local fc = fm and fm.file_chooser
+    local did = {}
+    if fc and origin.path and fc.path ~= origin.path and lfs.attributes(origin.path, "mode") == "directory" then
+        -- Before Bookshelf shows: it follows the file browser's folder changes only while it is up.
+        local from = fc.path
+        fc:changeToPath(origin.path)
+        did[#did + 1] = string.format("file browser %s -> %s", tostring(from), origin.path)
+    end
+    if origin.bookshelf and not bookshelfShown() then
+        local bs = fm and fm.bookshelf
+        if type(bs) == "table" and bs.handleEvent then
+            bs:handleEvent(Event:new("SetBookshelf", true))
+            did[#did + 1] = bookshelfShown() and "Bookshelf back" or "Bookshelf did not come back"
+        else
+            did[#did + 1] = "Bookshelf not loaded"
+        end
+    end
+    return #did > 0 and table.concat(did, "; ") or "already in place"
+end
+
 --- Opens HOOPS ("hoops") or RSS ("rss"). shelf: the Shelf plugin instance. folder, page: where to start.
-function NewsApp.open(shelf, group, folder, page)
+-- origin: what the list was first opened over (NewsApp.origin), carried from post to post.
+function NewsApp.open(shelf, group, folder, page, origin)
     local screen = NewsScreen:new{ shelf = shelf, ui = shelf.ui, group = group, folder = folder, page = page or 0,
-        item_id = "news_" .. group }
+        item_id = "news_" .. group, origin = origin }
     screen:show()
     return screen
 end

@@ -64,8 +64,13 @@ function Shelf:init()
         -- ret.closed: the post's reader just closed (CloseDocument below). Posts do not stay in the reading
         -- history (crossplay_books.lua), so "lastfile" is no longer the post and cannot say that.
         if ret.closed or G_reader_settings:readSetting("lastfile") == ret.path then
-            logger.info("Shelf: back to " .. tostring(ret.group) .. " after reading a post")
-            UIManager:scheduleIn(0.3, function() NewsApp.open(self, ret.group, ret.folder, ret.page) end)
+            UIManager:scheduleIn(0.3, function()
+                -- Under the list, what it was opened over (the post left the file browser in its folder).
+                local ok, did = pcall(NewsApp.restoreOrigin, ret.origin)
+                logger.info("Shelf: back to " .. tostring(ret.group) .. " after reading a post ("
+                    .. (ok and tostring(did) or ("could not restore: " .. tostring(did))) .. ")")
+                NewsApp.open(self, ret.group, ret.folder, ret.page, ret.origin)
+            end)
         end
     end
 end
