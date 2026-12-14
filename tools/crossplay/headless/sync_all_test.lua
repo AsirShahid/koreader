@@ -488,7 +488,8 @@ UIManager:scheduleIn(2, function()
                     local digest = rui.kosync:getDocumentDigest()
                     os.remove(calls_path)
                     SyncAll.last = nil
-                    rui.crossplay:syncEverything()
+                    local after_calls = 0
+                    rui.crossplay:syncEverything(function() after_calls = after_calls + 1 end)
                     waitFor(function() return SyncAll.last ~= nil and not SyncAll.running end, 120, function(done4)
                         local c4 = calls()
                         io.stderr:write("CALLS (book)\n  " .. table.concat(c4, "\n  ") .. "\n")
@@ -500,6 +501,73 @@ UIManager:scheduleIn(2, function()
                         local by4 = {}
                         for _i, l in ipairs(SyncAll.last and SyncAll.last.lines or {}) do by4[l.id] = l end
                         check("... progress stage done", by4.progress and by4.progress.state == "ok", by4.progress and by4.progress.text)
+                        check("... the caller's 'when done' ran once, after the summary", after_calls == 1, tostring(after_calls))
+
+                        -- The menu stays open for the three sync rows (Asir, Dec 14: Sync books "kicked me out" of the menu
+                        -- back to the book page). Real taps through TouchMenu:onMenuSelect; the jobs themselves are stubbed.
+                        local cpi = rui.crossplay
+                        local ran = {}
+                        local real_start, real_books, real_news = SyncAll.start, cpi.syncBooks, cpi.refreshNews
+                        SyncAll.start = function(p, CP, after)
+                            ran[#ran + 1] = "all"
+                            p.settings.sync_all_last = os.time() - 86400 * 400 -- a year ago: a label that must change
+                            if after then after() end
+                        end
+                        cpi.syncBooks = function(_s, auto) ran[#ran + 1] = "books:" .. tostring(auto) end
+                        cpi.refreshNews = function(_s, scope, auto) ran[#ran + 1] = "news:" .. tostring(scope) .. ":" .. tostring(auto) end
+                        local okm, errm = pcall(function()
+                            rui.menu:onShowMenu()
+                            local container = rui.menu.menu_container
+                            local tm = container and container[1]
+                            local cp_item
+                            for _t, tab in ipairs(tm and tm.tab_item_table or {}) do
+                                for _k, it in ipairs(tab) do if it.text == "CrossPlay" then cp_item = it end end
+                            end
+                            check("reader menu has Tools > CrossPlay", cp_item ~= nil)
+                            local function row(list, prefix)
+                                for _k, it in ipairs(list or {}) do
+                                    local t = it.text_func and it.text_func() or it.text or ""
+                                    if t:find(prefix, 1, true) == 1 then return it, t end
+                                end
+                            end
+                            tm:onMenuSelect(cp_item)
+                            -- The text the menu drew for a row (TouchMenuItem builds its TextWidget once, at layout).
+                            local function drawn(item)
+                                local function walk(w, depth)
+                                    if type(w) ~= "table" or depth > 10 then return end
+                                    if type(w.text) == "string" and w.text:find("Sync everything now", 1, true) == 1 then return w.text end
+                                    for _i, c in ipairs(w) do local t = walk(c, depth + 1) if t then return t end end
+                                end
+                                for _k, w in ipairs(tm.item_group or {}) do
+                                    if w.item == item then return walk(w, 0) end
+                                end
+                            end
+                            local all_row = row(tm.item_table, "Sync everything now")
+                            local before_text = drawn(all_row)
+                            tm:onMenuSelect(all_row)
+                            check("tap Sync everything now: it runs", ran[1] == "all", table.concat(ran, ","))
+                            check("... and the menu stays open", UIManager:isWidgetShown(container))
+                            local now_text = drawn(all_row)
+                            check("... and its 'last' time is redrawn when the run ends",
+                                before_text ~= nil and now_text ~= nil and now_text ~= before_text, tostring(before_text) .. " -> " .. tostring(now_text))
+                            local one = row(tm.item_table, "Sync just one")
+                            tm:onMenuSelect(one)
+                            tm:onMenuSelect((row(tm.item_table, "Sync books now")))
+                            check("tap Sync just one > Sync books now: it runs by hand", ran[2] == "books:false", table.concat(ran, ","))
+                            check("... and the menu stays open", UIManager:isWidgetShown(container))
+                            tm:onMenuSelect((row(tm.item_table, "Refresh news")))
+                            check("tap Refresh news: it runs, the feeds due, by hand", ran[3] == "news:due:false", table.concat(ran, ","))
+                            check("... and the menu stays open", UIManager:isWidgetShown(container))
+                            tm:backToUpperMenu()
+                            tm:onMenuSelect((row(tm.item_table, "Books and news")))
+                            tm:onMenuSelect((row(tm.item_table, "Refresh all news")))
+                            check("tap Books and news > Refresh all news: it runs every feed, by hand", ran[4] == "news:all:false", table.concat(ran, ","))
+                            check("... and the menu stays open", UIManager:isWidgetShown(container))
+                            rui.menu:onCloseReaderMenu()
+                            check("closing the menu still closes it", not UIManager:isWidgetShown(container))
+                        end)
+                        if not okm then check("menu taps ran", false, tostring(errm)) end
+                        SyncAll.start, cpi.syncBooks, cpi.refreshNews = real_start, real_books, real_news
                         rui:onClose()
                         finish()
                     end)

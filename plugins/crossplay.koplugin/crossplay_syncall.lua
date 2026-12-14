@@ -358,7 +358,7 @@ end
 
 --- Runs the stages; call where the network is up (NativeWifi.runManual's callback). CP is the CrossPlay class,
 -- whose syncing / news_running flags keep the single actions from starting meanwhile.
-function SyncAll.run(cp, CP, creds, wifi_off_before)
+function SyncAll.run(cp, CP, creds, wifi_off_before, after)
     local MeterUI = require("crossplay_meterui")
     local WifiSaver = require("crossplay_wifisaver")
     local NetworkMgr = require("ui/network/manager")
@@ -404,11 +404,12 @@ function SyncAll.run(cp, CP, creds, wifi_off_before)
         logger.info(string.format("CrossPlay SYNCALL: done in %d s%s", SyncAll.last.seconds,
             wifi_by_us and "; offering to turn Wi-Fi off" or ""))
         SyncAll.showSummary(SyncAll.last)
+        if after then pcall(after) end
     end)
 end
 
 --- The tap (menu row, start-menu row, Hold Home): one Wi-Fi question, then the run.
-function SyncAll.start(cp, CP)
+function SyncAll.start(cp, CP, after)
     local InfoMessage = require("ui/widget/infomessage")
     if SyncAll.running then
         UIManager:show(InfoMessage:new{ text = _("Sync everything is already running."), timeout = 2 })
@@ -428,7 +429,7 @@ function SyncAll.start(cp, CP)
     SyncAll.pending_until = os.time() + SyncAll.PENDING_S
     logger.info("CrossPlay SYNCALL: tap; Wi-Fi " .. (wifi_off_before and "off" or "on"))
     require("crossplay_nativewifi").runManual(function()
-        SyncAll.run(cp, CP, creds, wifi_off_before)
+        SyncAll.run(cp, CP, creds, wifi_off_before, after)
     end, "sync everything")
 end
 

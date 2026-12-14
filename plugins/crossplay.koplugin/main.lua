@@ -441,8 +441,17 @@ function CrossPlay:onCrossPlaySyncAll()
 end
 
 --- Sync everything now (crossplay_syncall.lua): one Wi-Fi question, every sync in turn, one summary.
-function CrossPlay:syncEverything()
-    SyncAll.start(self, CrossPlay)
+function CrossPlay:syncEverything(after)
+    SyncAll.start(self, CrossPlay, after)
+end
+
+--- A menu row that keeps the menu open redraws its own text (a "last" time) once its job is over, unless the
+-- menu was closed in the meantime.
+local function refreshMenuIfShown(touchmenu_instance)
+    if touchmenu_instance and touchmenu_instance.show_parent
+            and UIManager:isWidgetShown(touchmenu_instance.show_parent) then
+        touchmenu_instance:updateItems()
+    end
 end
 
 --- Entry point for both the menu (interactive) and the Wi-Fi check (auto). `after` runs when it is over,
@@ -1521,7 +1530,12 @@ function CrossPlay:addToMainMenu(menu_items)
                         or _("Sync everything now")
                 end,
                 help_text = _("One tap, one Wi-Fi question: reading positions up and the open book's newer one down, new and changed books, AMBOSS highlights, answers and plan, reading time both ways with the sync server (the X4's in, this reader's up), news when included, and the device log. One summary at the end; if this turned Wi-Fi on, it offers to turn it off. Also in Bookshelf's start menu, and as the action \"CrossPlay: sync everything now\" for Hold Home in Button shortcuts."),
-                callback = function() self:syncEverything() end,
+                -- The menu stays open, as for the log and the update check: the run shows its own box and summary over
+                -- it (Asir, Dec 14: Sync books "kicked me out" of the menu back to the book page).
+                callback = function(touchmenu_instance)
+                    self:syncEverything(function() refreshMenuIfShown(touchmenu_instance) end)
+                end,
+                keep_menu_open = true,
             },
             self:syncAllProfileMenu(),
             {
@@ -1539,11 +1553,13 @@ function CrossPlay:addToMainMenu(menu_items)
                     {
                         text = _("Sync books now"),
                         callback = function() self:syncBooks(false) end,
+                        keep_menu_open = true,
                     },
                     {
                         text = _("Refresh news (feeds due)"),
                         help_text = _("Reads the news feeds (HOOPS and the rest of News downloader's list) not read in the last 30 minutes, the one read longest ago first, 45 seconds each, with a download meter, Skip and Stop. A stopped refresh carries on where it stopped next time."),
                         callback = function() self:refreshNews("due", false) end,
+                        keep_menu_open = true,
                     },
                     {
                         text_func = function()
@@ -1595,6 +1611,7 @@ function CrossPlay:addToMainMenu(menu_items)
                         text = _("Refresh all news"),
                         help_text = _("Reads every news feed again, however recently it was read, the one read longest ago first."),
                         callback = function() self:refreshNews("all", false) end,
+                        keep_menu_open = true,
                     },
                     {
                         text_func = function()
