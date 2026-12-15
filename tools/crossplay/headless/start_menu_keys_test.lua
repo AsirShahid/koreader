@@ -63,6 +63,27 @@ UIManager:scheduleIn(2.0, function()
     local single = fakeMenu()
     check("a one-page menu takes nothing", Core.shelfMenuPage(single, "fwd") == false)
 
+    -- Wrapping: forward on the last page goes back to the top; back on page 1 asks for the last page the way
+    -- Bookshelf's init does (a page past the end, which its _build clamps to the last page).
+    local rw = fakeMenu()
+    rw._items = { 1, 2, 3, 4, 5, 6 }
+    rw._page = 3
+    rw.reloads = 0
+    rw._reload = function(self) self.reloads = self.reloads + 1 end
+    rw._root_pager = { has_prev = true, has_next = false,
+        on_prev = function() rw._page = rw._page - 1 end,
+        on_next = function() rw._page = rw._page + 1 end }
+    check("forward on the last page wraps to page 1", Core.shelfMenuPage(rw, "fwd") == true
+        and rw._page == 1 and rw.reloads == 1, tostring(rw._page))
+    rw._root_pager.has_prev, rw._root_pager.has_next = false, true
+    rw._page = 1
+    check("back on page 1 wraps to the last page (past the end, which the menu clamps)", Core.shelfMenuPage(rw, "back") == true
+        and rw._page == #rw._items + 1 and rw.reloads == 2, tostring(rw._page))
+    rw._root_pager.has_prev, rw._root_pager.has_next = true, true
+    rw._page = 2
+    check("with a next page it still uses the menu's own on_next", Core.shelfMenuPage(rw, "fwd") == true
+        and rw._page == 3 and rw.reloads == 2, tostring(rw._page))
+
     -- An open folder pages its own flyout.
     local f = fakeMenu()
     f._flyout_for = "tools"
@@ -70,7 +91,9 @@ UIManager:scheduleIn(2.0, function()
     f._reload = function(self) reloads = reloads + 1; self.page = self._fly_page end
     check("forward pages the open folder", Core.shelfMenuPage(f, "fwd") == true and f._fly_page == 2 and reloads == 1)
     check("back returns", Core.shelfMenuPage(f, "back") == true and f._fly_page == 1 and reloads == 2)
-    check("before the first page: nothing", Core.shelfMenuPage(f, "back") == false and f._fly_page == 1)
+    check("back on the first folder page wraps to the last (past the end; the menu clamps it)",
+        Core.shelfMenuPage(f, "back") == true and f._fly_page == Core.START_MENU_LAST and reloads == 3, tostring(f._fly_page))
+    f._fly_page = 1 -- the fake's back took it past the end; start the next check from page 1 again
 
     -- Routing: a page-button press with the menu on top is swallowed, and pages on release.
     local conf = Core.getConf()

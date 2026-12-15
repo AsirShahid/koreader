@@ -45,6 +45,22 @@ end
 local function shows(ids, id)
     return ("," .. ids .. ","):find("," .. id .. ",", 1, true) ~= nil
 end
+-- The pager arrows are InputContainers holding a TextWidget ↑ or ↓.
+local UP, DOWN = "\xE2\x86\x91", "\xE2\x86\x93"
+local function hasText(w, txt, depth)
+    if type(w) ~= "table" or (depth or 0) > 10 then return false end
+    if w.text == txt then return true end
+    for k = 1, #w do if hasText(w[k], txt, (depth or 0) + 1) then return true end end
+    return false
+end
+local function findTap(w, txt, depth)
+    if type(w) ~= "table" or (depth or 0) > 10 then return nil end
+    if type(w.onTap) == "function" and hasText(w, txt, 0) then return w end
+    for k = 1, #w do
+        local r = findTap(w[k], txt, (depth or 0) + 1)
+        if r then return r end
+    end
+end
 
 local steps = {}
 local function step(d, fn) steps[#steps + 1] = { d, fn } end
@@ -87,7 +103,7 @@ step(2, function()
     check("portrait: opens on page 1, the top of the list", live._page == 1, "page " .. tostring(live._page))
     check("... page 1 shows the first shortcuts, not the last rows",
         shows(ids, "cp_syncall") and not shows(ids, "cp_pagetest_16"), ids)
-    check("... the pager offers a next page and no previous one",
+    check("... its pager state has a next page and no previous one (the arrows themselves wrap)",
         live._root_pager and live._root_pager.has_next == true and live._root_pager.has_prev ~= true)
     shot("portrait-page1")
     -- Page forward with the menu's own pager closure, as the pager arrow does.
@@ -109,6 +125,36 @@ step(1.5, function()
     ids = visibleIds(live)
     check("... paged forward to the last page: the last test row is there", live ~= nil
         and live._root_pager and live._root_pager.has_next ~= true and shows(ids, "cp_pagetest_16"), ids)
+    -- Wrap with the pager arrows: the arrow past an end jumps to the other end (Asir, Dec 15).
+    local down = findTap(live, DOWN)
+    check("... the last-page arrow is there and live (both arrows wrap)", down ~= nil)
+    if down then down:onTap(nil, nil) end
+    local wrapped = SM._live
+    ids = visibleIds(wrapped)
+    check("... down arrow on the last page wraps back to page 1", wrapped ~= nil
+        and wrapped._page == 1 and shows(ids, "cp_syncall") and not shows(ids, "cp_pagetest_16"),
+        "page " .. tostring(wrapped and wrapped._page))
+    local up = findTap(wrapped, UP)
+    check("... the first-page arrow is there too", up ~= nil)
+    if up then up:onTap(nil, nil) end
+    local back = SM._live
+    ids = visibleIds(back)
+    check("... up arrow on page 1 wraps to the last page", back ~= nil
+        and back._root_pager and back._root_pager.has_next ~= true and shows(ids, "cp_pagetest_16"), ids)
+    -- Wrap with the Verta's page buttons (buttonshortcuts Core.shelfMenuPage, what the buttons call).
+    local Core = FM.instance.buttonshortcuts and FM.instance.buttonshortcuts.Core
+    check("Bookshelf page button paging is there", Core ~= nil and type(Core.shelfMenuPage) == "function")
+    if Core then
+        local okf = Core.shelfMenuPage(back, "fwd")
+        local p1 = SM._live
+        check("page button forward on the last page wraps to page 1", okf == true and p1 ~= nil
+            and p1._page == 1 and shows(visibleIds(p1), "cp_syncall"), "page " .. tostring(p1 and p1._page))
+        local okb = Core.shelfMenuPage(p1, "back")
+        local last = SM._live
+        check("page button back on page 1 wraps to the last page", okb == true and last ~= nil
+            and last._root_pager and last._root_pager.has_next ~= true and shows(visibleIds(last), "cp_pagetest_16"),
+            "page " .. tostring(last and last._page))
+    end
     closeMenu(SM)
 end)
 step(1.5, function()

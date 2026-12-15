@@ -150,12 +150,15 @@ function ShelfTweaks.installPark(Device, Park)
     return true
 end
 
---- Bookshelf's start menu opens on its first page (the top of the list), not its last.
+--- Bookshelf's start menu: opens on its first page (the top of the list), not its last, and its pager arrows
+-- wrap around at both ends.
 -- StartMenu:init seeds `_page` past the end ("open on the LAST page ... so the final rows sit by the thumb"), so
 -- a menu of two pages opened on its second page every time (Asir, Dec 15: "the menu that opens after I click
 -- the hamburger has 2 pages and for some reason it opens in the bottom half by default. this happens for both
 -- landscape and portrait"). Wraps StartMenu.init and _build once: the first build of an open seeds page 1.
--- Bookshelf's own pager row, the page buttons' paging and the folder flyout (already page 1) are untouched.
+-- Wraps _pagerRow too: the arrows are always live and the one past an end jumps to the other end (Asir, later
+-- Dec 15: "If I'm on the last page of that hamburger menu, then the next page button or whatever should bring me
+-- back to the start"). The folder flyout opens at page 1 and wraps the same way.
 -- `SM` is for tests (a stand-in class); nil = the real module through the hook registry.
 function ShelfTweaks.installStartMenuFirstPage(Device, SM)
     local reported = SM == nil
@@ -185,9 +188,36 @@ function ShelfTweaks.installStartMenuFirstPage(Device, SM)
         end
         return orig_build(self, ...)
     end
+    -- The pager arrows wrap around (Asir, Dec 15: "If I'm on the last page of that hamburger menu, then the next
+    -- page button or whatever should bring me back to the start"). Both arrows are drawn live, and the arrow
+    -- past either end jumps to the other end: forward on the last page goes to page 1; back on page 1 asks for
+    -- the last page the way Bookshelf's own init does, with a page past the end that _build clamps (the root's
+    -- to the real count, the flyout's in its own clamp in _build). The Verta page buttons wrap in
+    -- buttonshortcuts Core.shelfMenuPage.
+    local orig_pager_row = SM._pagerRow
+    if type(orig_pager_row) == "function" then
+        function SM:_pagerRow(wd, has_prev, has_next, on_prev, on_next, is_root)
+            local sm = self
+            local function go_next()
+                if has_next then return on_next() end
+                if sm._reload then
+                    if is_root then sm._page = 1 else sm._fly_page = 1 end
+                    sm:_reload()
+                end
+            end
+            local function go_prev()
+                if has_prev then return on_prev() end
+                if sm._reload then
+                    if is_root then sm._page = #(sm._items or {}) + 1 else sm._fly_page = 9999 end
+                    sm:_reload()
+                end
+            end
+            return orig_pager_row(self, wd, true, true, go_prev, go_next, is_root)
+        end
+    end
     SM._crossplay_first_page = true
     if reported then Hooks.confirm("bookshelf.start_menu_first_page") end
-    logger.info("CrossPlay SHELF tweaks: the start menu opens on its first page")
+    logger.info("CrossPlay SHELF tweaks: the start menu opens on its first page, and its pager arrows wrap around")
     return true
 end
 

@@ -547,16 +547,22 @@ local function shelfStartMenu(w)
 end
 Core.shelfStartMenu = shelfStartMenu
 
+Core.START_MENU_LAST = 9999 -- a flyout page past the end: Bookshelf's _build clamps it to the last page
+
 --- One page forward or back in the open start menu. `dir` is the key direction ("fwd"/"back", see
---- PAGE_DIR) or a signed step. True when the menu took it; false when it is already at that end or fits
---- on one page, so the readout stays honest in the log.
+--- PAGE_DIR) or a signed step. True when the menu took it; false when it fits on one page or has no pager, so
+--- the readout stays honest in the log. Paging wraps (Asir, Dec 15: "If I'm on the last page of that hamburger
+--- menu, then the next page button or whatever should bring me back to the start"): forward on the last page
+--- goes to page 1, back on page 1 goes to the last page, for the root list and for an open folder's flyout.
+--- The menu's own pager arrows wrap the same way (crossplay_shelf_tweaks.lua wraps _pagerRow). "Past the end" is
+--- Bookshelf's own way of asking for the last page: its init seeds _page that way.
 function Core.shelfMenuPage(w, dir)
     if not w or not dir then return false end
     local step = (dir == "fwd" or dir == "forward") and 1 or (dir == "back") and -1 or tonumber(dir)
     if not step or step == 0 then return false end
     if w._flyout_for then
         local page = (w._fly_page or 1) + step
-        if page < 1 then return false end
+        if page < 1 then page = Core.START_MENU_LAST end -- past the end: _build clamps the flyout to its last page
         w._fly_page = page
         if w._reload then w:_reload() end
         logger.info(string.format("ButtonShortcuts NAV start menu: folder page %d", page))
@@ -564,14 +570,25 @@ function Core.shelfMenuPage(w, dir)
     end
     local pager = w._root_pager
     if not pager then return false end
-    local has, fn
     if step > 0 then
-        has, fn = pager.has_next, pager.on_next
+        if pager.has_next and pager.on_next then
+            pager.on_next()
+        elseif w._reload and w._items then
+            w._page = 1
+            w:_reload()
+        else
+            return false
+        end
     else
-        has, fn = pager.has_prev, pager.on_prev
+        if pager.has_prev and pager.on_prev then
+            pager.on_prev()
+        elseif w._reload and w._items then
+            w._page = #w._items + 1 -- past the end: the last page
+            w:_reload()
+        else
+            return false
+        end
     end
-    if not (has and fn) then return false end
-    fn()
     logger.info(string.format("ButtonShortcuts NAV start menu: page %s", step > 0 and "forward" or "back"))
     return true
 end
