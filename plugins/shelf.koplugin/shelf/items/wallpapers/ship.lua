@@ -23,7 +23,8 @@ local Ship = {}
 -- 6: reposition Abra and restore Pikachu ears; populate .sleep-wide on older installs.
 -- 7: Pikachu landscape re-cropped from the high-resolution source, ears kept, no painted extension.
 -- 8: Pikachu is the full portrait scaled down and centred in landscape (ears and hands kept, no painted parts).
-Ship.VERSION = 8
+-- 9: the drawn tail extension returns at the scaled size.
+Ship.VERSION = 9
 
 Ship.files = {
     "Pokemon 1 Bulbasaur.png",

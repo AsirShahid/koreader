@@ -163,6 +163,9 @@ UIManager:scheduleIn(1.5, function()
         if c.alpha > 127 and c.r < 100 then first[i] = math.min(first[i],y) end
     end end
     check("Pikachu: full portrait scaled down, both ears headroom", math.min(unpack(first)) >= 200 and math.max(unpack(first)) < 350, table.concat(first, ","))
+    local tail = 0
+    for y=250,1071 do for x=0,326 do if pika:getPixel(x,y):getColorRGB32().alpha > 127 then tail = tail + 1 end end end
+    check("Pikachu: tail extends left of the portrait edge", tail > 200, tostring(tail))
     pika:free()
     os.execute("rm -rf '" .. base .. "'")
     if failed == 0 then
