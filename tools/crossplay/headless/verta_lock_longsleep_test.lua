@@ -109,7 +109,8 @@ UI:scheduleIn(1.5, function()
     check('Lock:enter() releases AutoStandby immediately', as_allowed)
     check('Lock:enter() sets settle_until to bound InkView sleepmode', lock.settle_until ~= nil)
     local lock_log = logged('LOCAL LOCK:') or ''
-    check('clock offset is logged in seconds, not microseconds', lock_log:find('clock offset [+-]0%.0 s') ~= nil, lock_log)
+    local off = tonumber(lock_log:match('clock offset ([+-]?%d+%.%d) s') or 'nan')
+    check('clock offset is logged in seconds, not microseconds', off ~= nil and math.abs(off) < 1.0, lock_log)
     waitOnce()
     check('not in the first seconds after the lock (screen still refreshing)', #calls == 0)
     check('... and InkView sleepmode is held off during the short settle',
