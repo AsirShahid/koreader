@@ -36,6 +36,8 @@ Button navigation (nav_keys, on by default), for readers whose only keys are Hom
     stock KOReader (close the book / go to the home screen).
   Page buttons on Kinda's Home screen: forward opens the book you are reading, back opens the Library.
     They act on release, so both page buttons together still do the combo.
+  Double press Home (two presses within 0.4 s): opens the book read last (KOReader's Open previous document),
+    from the home screen, an app, a menu or a dialog; the first press still does what it does there.
 
 Settings are stored in G_reader_settings under "buttonshortcuts":
   { hold_time = 0.7, undo_first_turn = true, nav_keys = true, defaults_rev = 2,
@@ -45,11 +47,16 @@ The dispatcher tables are the same format gestures and profiles use.
 Defaults: both page buttons = full refresh; hold forward = next chapter, hold back = previous chapter;
 hold both page buttons = Toggle touch screen where the reader has a touch switch (capability touch_toggle).
 
-Toggle touch screen (action "crossplay_toggle_touch"): switches the touch panel off or on through InkView's
-TouchScreenEnable. The choice is the user's and outlives the lock and a wake (Core.touch_user_off). It is kept in
-memory only, so a restart of KOReader always starts with touch on, and it is turned on again whenever KOReader
-exits or goes to the background (the firmware's own screens need it). The buttons are never affected. Turning
-touch off is refused while no button trigger holds the action, so it can always be turned back on.
+Toggle touch screen (action "crossplay_toggle_touch"): while on, touch gestures (taps, holds, swipes, pins,
+two-finger gestures) are dropped in CrossPlay's input router before any widget or corner shortcut sees them;
+keys, and the gestures the keys synthesise for widget navigation, pass. The choice is the user's and outlives
+the lock and a wake (Core.touch_user_off). It is kept in memory only, so a restart of KOReader always starts
+with touch on. Turning touch off is refused while no button trigger holds the action, so it can always be turned
+back on.
+It used to switch the panel off in the firmware (InkView's TouchScreenEnable, then the firmware's own
+hw_touch_enable): on the Verta either call kills KOReader outright within a second, in a book (Dec 14, 15:14
+and 22:41: the log ends at "TOUCH off" and the launcher starts KOReader again; the panel was found off at the
+next start). The lock's own panel switch at sleep (Lock:enter) is a different path and is untouched.
 ]]
 
 local Dispatcher = require("dispatcher")
@@ -334,12 +341,19 @@ local function fire(owner, name, seq, key)
     owner:handleEvent(Event:new(seq.event or name, seq.args, key))
 end
 
--- Bookshelf as the home screen (start_with = bookshelf, plugin loaded): its module in the file browser.
+-- Bookshelf as the home screen (start_with = bookshelf, plugin loaded): its plugin module. Usually it hangs off
+-- the file browser instance; with the shelf widget as its own window and no file browser instance (a parked
+-- reader under the shelf, or after the raw file browser was closed) the plugin loader still has it.
 local function bookshelfHome()
     if G_reader_settings:readSetting("start_with") ~= "bookshelf" then return end
     local FileManager = package.loaded["apps/filemanager/filemanager"]
     local fm = FileManager and FileManager.instance
     local bs = fm and fm.bookshelf
+    if not (type(bs) == "table" and bs.onBookshelfGoHome ~= nil) then
+        local ok, PL = pcall(require, "pluginloader")
+        bs = ok and type(PL) == "table" and type(PL.getPluginInstance) == "function"
+            and PL:getPluginInstance("bookshelf") or nil
+    end
     if type(bs) == "table" and bs.onBookshelfGoHome ~= nil then return bs, fm end -- a callable table in v6.9
 end
 
@@ -353,6 +367,51 @@ end
 -- Bindings are looked up rather than judged by handleEvent's return value: TouchMenu:onBack returns nil.
 -- With Bookshelf as the home screen, Home on the shelf or in the file browser goes to its top shelf (its
 -- own "go to home screen"); in a book Bookshelf already handles Home.
+-- Double press of Home: opens the book he was reading last, from the home screen, an app, a menu or a dialog
+-- (Asir, Dec 15: "if I'm on the home screen or an app or something. And I double tap. It goes to the recently
+-- reading book"). The first press does what Home does there (close an app to the library, go to the top shelf);
+-- a second press within DOUBLE_HOME_MS opens the last book instead. In a book Home is KOReader's own and closes
+-- the book; it does not start a double press, so a quick second press on the home screen goes to the top shelf
+-- and does not bounce straight back into the book.
+Core.DOUBLE_HOME_MS = 400 -- two Home presses closer together than this are a double press
+Core.home_last_ms = nil
+
+--- Open the book he was reading last: the "lastfile" ReadHistory keeps (the most recently opened document),
+-- the same file KOReader's own "Open previous document" opens. With Bookshelf showing it goes through
+-- Bookshelf's reader launch, so a reader Bookshelf still has parked under the shelf is spliced back on top
+-- instead of the file loaded again, and Home returns to the shelf; otherwise through the file browser.
+function Core.openLastBook()
+    local lfs = require("libs/libkoreader-lfs")
+    local last_file = G_reader_settings:readSetting("lastfile")
+    if not (last_file and lfs.attributes(last_file, "mode") == "file") then
+        logger.info("ButtonShortcuts NAV Home x2: no last book on record")
+        UIManager:show(require("ui/widget/infomessage"):new{ text = _("No book has been opened yet.") })
+        return true
+    end
+    Core.home_nav = true -- the release of this press is swallowed like every other Home this plugin acts on
+    logger.info("ButtonShortcuts NAV Home x2: open the last book read (" .. last_file .. ")")
+    UIManager:nextTick(function()
+        local w = topWidget()
+        if w and w.name == "bookshelf" and type(w._launchReader) == "function" then
+            local ok, err = pcall(w._launchReader, w, last_file)
+            if ok then return end
+            logger.warn("ButtonShortcuts NAV Home x2: Bookshelf's launch failed, opening through the file browser:", err)
+        end
+        local FileManager = package.loaded["apps/filemanager/filemanager"]
+        local fm = FileManager and FileManager.instance
+        if fm and fm.onOpenLastDoc then
+            fm:onOpenLastDoc()
+            return
+        end
+        local ReaderUI = package.loaded["apps/reader/readerui"]
+        if ReaderUI then
+            local ok, err = pcall(ReaderUI.showReader, ReaderUI, last_file)
+            if not ok then logger.warn("ButtonShortcuts NAV Home x2: opening the last book failed:", err) end
+        end
+    end)
+    return true
+end
+
 function Core.navHome(handler, event)
     if handler ~= "onKeyPress" then
         if Core.home_nav then
@@ -363,6 +422,15 @@ function Core.navHome(handler, event)
     end
     Core.home_nav = nil
     local w = topWidget()
+    local ReaderUI = package.loaded["apps/reader/readerui"]
+    if ReaderUI and w == ReaderUI.instance then
+        Core.home_last_ms = nil
+    elseif Core.home_last_ms and nowMs() - Core.home_last_ms <= Core.DOUBLE_HOME_MS then
+        Core.home_last_ms = nil
+        if Core.openLastBook() then return true end
+    else
+        Core.home_last_ms = nowMs()
+    end
     local bs, fm = bookshelfHome()
     if bs and w and (w.name == "bookshelf" or w == fm) then
         Core.home_nav = true
@@ -542,16 +610,22 @@ local function shelfStartMenu(w)
 end
 Core.shelfStartMenu = shelfStartMenu
 
+Core.START_MENU_LAST = 9999 -- a flyout page past the end: Bookshelf's _build clamps it to the last page
+
 --- One page forward or back in the open start menu. `dir` is the key direction ("fwd"/"back", see
---- PAGE_DIR) or a signed step. True when the menu took it; false when it is already at that end or fits
---- on one page, so the readout stays honest in the log.
+--- PAGE_DIR) or a signed step. True when the menu took it; false when it fits on one page or has no pager, so
+--- the readout stays honest in the log. Paging wraps (Asir, Dec 15: "If I'm on the last page of that hamburger
+--- menu, then the next page button or whatever should bring me back to the start"): forward on the last page
+--- goes to page 1, back on page 1 goes to the last page, for the root list and for an open folder's flyout.
+--- The menu's own pager arrows wrap the same way (crossplay_shelf_tweaks.lua wraps _pagerRow). "Past the end" is
+--- Bookshelf's own way of asking for the last page: its init seeds _page that way.
 function Core.shelfMenuPage(w, dir)
     if not w or not dir then return false end
     local step = (dir == "fwd" or dir == "forward") and 1 or (dir == "back") and -1 or tonumber(dir)
     if not step or step == 0 then return false end
     if w._flyout_for then
         local page = (w._fly_page or 1) + step
-        if page < 1 then return false end
+        if page < 1 then page = Core.START_MENU_LAST end -- past the end: _build clamps the flyout to its last page
         w._fly_page = page
         if w._reload then w:_reload() end
         logger.info(string.format("ButtonShortcuts NAV start menu: folder page %d", page))
@@ -559,14 +633,25 @@ function Core.shelfMenuPage(w, dir)
     end
     local pager = w._root_pager
     if not pager then return false end
-    local has, fn
     if step > 0 then
-        has, fn = pager.has_next, pager.on_next
+        if pager.has_next and pager.on_next then
+            pager.on_next()
+        elseif w._reload and w._items then
+            w._page = 1
+            w:_reload()
+        else
+            return false
+        end
     else
-        has, fn = pager.has_prev, pager.on_prev
+        if pager.has_prev and pager.on_prev then
+            pager.on_prev()
+        elseif w._reload and w._items then
+            w._page = #w._items + 1 -- past the end: the last page
+            w:_reload()
+        else
+            return false
+        end
     end
-    if not (has and fn) then return false end
-    fn()
     logger.info(string.format("ButtonShortcuts NAV start menu: page %s", step > 0 and "forward" or "back"))
     return true
 end
@@ -709,7 +794,26 @@ end
 -- Toggle touch screen
 ----------------------------------------------------------------------------------------------------
 
-Core.touch_user_off = false -- the user turned the touch panel off (kept in memory: a restart starts with touch on)
+Core.touch_user_off = false -- the user turned touch gestures off with the buttons (in memory: a restart starts with touch on)
+
+--- Can the buttons toggle touch on this reader? The Verta capability (touch_toggle); the switch itself is a
+-- gesture filter here, so the firmware's touch symbol is not needed.
+function Core.touchAvailable()
+    local okd, Device = pcall(require, "device")
+    return okd and Device ~= nil and hasCap("touch_toggle", Device) or false
+end
+
+--- Stage "touch" of CrossPlay's input router (crossplay_input.lua): with touch off, drops every touch gesture
+-- here, before any widget or corner shortcut gets it. Keys pass, and so do the gestures the keys synthesise
+-- for focus navigation (from_focus_navigation). The firmware panel is left alone: switching it in the firmware
+-- took the reader down in a book (see the header).
+function Core.stageTouch(event, handler)
+    if Core.tester_open or Core.bypass then return false end
+    if not Core.touch_user_off or handler ~= "onGesture" then return false end
+    local ges = event and event.args and event.args[1]
+    if type(ges) == "table" and ges.from_focus_navigation then return false end
+    return true
+end
 
 --- The touch panel switch, or nil: needs the touch_toggle capability (the Verta) and InkView's switch.
 function Core.touchSwitch()
@@ -745,33 +849,24 @@ function Core.touchKeyBound()
     return false
 end
 
---- The Toggle touch screen action. Returns true when the panel was switched.
+--- The Toggle touch screen action. Returns true when touch was switched. Nothing in the firmware is called:
+-- the gestures are dropped by Core.stageTouch while Core.touch_user_off is set.
 function Core.toggleTouch()
-    local api = Core.touchSwitch()
-    if not api then
-        logger.info("ButtonShortcuts TOUCH toggle: this reader has no touch switch, nothing done")
+    if not Core.touchAvailable() then
+        logger.info("ButtonShortcuts TOUCH toggle: this reader has no touch toggle, nothing done")
         Core.touchNotice(_("Touch screen switch is not available on this device."))
         return false
     end
-    -- What the panel really is decides; the remembered choice only stands in when it cannot be read.
-    local on = touchState(api)
-    local turn_on
-    if on ~= nil then turn_on = not on else turn_on = Core.touch_user_off end
+    local turn_on = Core.touch_user_off
     if not turn_on and not Core.touchKeyBound() then
         logger.info("ButtonShortcuts TOUCH off refused: no button holds Toggle touch screen to turn it back on")
         Core.touchNotice(_("Assign Toggle touch screen to a button first, or touch could not be turned back on."), 4)
         return false
     end
-    local ok, err = pcall(api.set, turn_on)
-    if not ok then
-        logger.warn("ButtonShortcuts TOUCH switch failed:", err)
-        Core.touchNotice(_("The touch screen could not be switched."))
-        return false
-    end
     Core.touch_user_off = not turn_on
-    logger.info((turn_on and "ButtonShortcuts TOUCH on: turned on with the buttons"
-        or "ButtonShortcuts TOUCH off: turned off with the buttons (stays off through lock and wake)")
-        .. " via " .. tostring(api.how or "?"))
+    logger.info(turn_on
+        and "ButtonShortcuts TOUCH on: touch gestures accepted again"
+        or "ButtonShortcuts TOUCH off: touch gestures dropped until both page buttons are held again")
     if turn_on then
         Core.touchNotice(_("Touch screen on."))
     else
@@ -780,21 +875,12 @@ function Core.toggleTouch()
     return true
 end
 
---- Touch on for whoever needs it (exit, the firmware's own screens); the user's choice is remembered.
+--- Touch on for whoever needs it (exit, the firmware's own screens): the panel is switched on if it is off
+-- (the lock at sleep turns it off; a crash can leave it off). The user's choice is untouched.
 function Core.touchRestore(why)
-    if not Core.touch_user_off then return end
     local api = Core.touchSwitch()
     if api and touchState(api) ~= true and pcall(api.set, true) then
-        logger.info("ButtonShortcuts TOUCH on for " .. tostring(why) .. " (turned off by you; comes back off after a wake)")
-    end
-end
-
---- After a wake: the firmware's unlock turns the panel on by itself, so the user's choice is put back.
-function Core.touchReapply()
-    if not Core.touch_user_off then return end
-    local api = Core.touchSwitch()
-    if api and touchState(api) ~= false and pcall(api.set, false) then
-        logger.info("ButtonShortcuts TOUCH kept off after the wake (you turned it off)")
+        logger.info("ButtonShortcuts TOUCH panel on for " .. tostring(why))
     end
 end
 
@@ -1182,10 +1268,11 @@ function Core.install()
         Input.register("lock", Core.stageLock)
         Input.observe("trace", Core.stageTrace)
         Input.register("power", Core.stagePower)
+        Input.register("touch", Core.stageTouch)
         Input.register("keys", Core.stageKeys)
         -- The short press replay below goes around every stage, to what UIManager.sendEvent was before.
         Core.orig_sendEvent = function(...) return Input.original(...) end
-        logger.info("ButtonShortcuts INPUT stages registered with the CrossPlay router: lock, trace, power, keys")
+        logger.info("ButtonShortcuts INPUT stages registered with the CrossPlay router: lock, trace, power, touch, keys")
         return
     end
     -- CrossPlay is not there: one wrapper of our own, the stages in the same order.
@@ -1196,6 +1283,7 @@ function Core.install()
         if Core.stageLock(event, handler) then return end
         Core.stageTrace(event, handler)
         if Core.stagePower(event, handler) then return end
+        if Core.stageTouch(event, handler) then return end
         if Core.stageKeys(event, handler) then return end
         return orig(self, event)
     end
@@ -1255,7 +1343,6 @@ end
 
 function ButtonShortcuts:onResume()
     Core.onResumed()
-    pcall(Core.touchReapply)
     -- Closing the firmware's Wi-Fi menu arrives as a wake: CrossPlay reads the G-sensor once the menu is over.
     local NW = nativeWifi()
     if NW and NW.active() then return end
@@ -1349,7 +1436,7 @@ function ButtonShortcuts:genMenu()
     })
     table.insert(items, {
         text = _("Home and page buttons navigate"),
-        help_text = _("Home closes the menu, dialog or toolbar on top one step at a time (it acts as Back); with nothing on top it does what KOReader does: from a book it goes to the home screen. On Kinda's Home screen the forward button opens the book you are reading and the back button opens the Library. With Bookshelf as the home screen, Home goes to its top shelf.\n\nOn PocketBook, Home reaches KOReader only after its single press is set to None in Settings > Personalize > Key mapping."),
+        help_text = _("Home closes the menu, dialog or toolbar on top one step at a time (it acts as Back); with nothing on top it does what KOReader does: from a book it goes to the home screen. On Kinda's Home screen the forward button opens the book you are reading and the back button opens the Library. With Bookshelf as the home screen, Home goes to its top shelf. Double press Home, on the home screen or in an app, to open the book you were reading last.\n\nOn PocketBook, Home reaches KOReader only after its single press is set to None in Settings > Personalize > Key mapping."),
         checked_func = function() return self.conf.nav_keys end,
         callback = function()
             self.conf.nav_keys = not self.conf.nav_keys

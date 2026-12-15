@@ -683,6 +683,19 @@ function Amboss:onAmbossDownloadAll()
     return true
 end
 
+--- The message when a bulk download found nothing to fetch. "All 0 are already offline" read as a lie when
+-- the scope held planned articles the server has not built yet (delivered == false), so those are named.
+local function bulkNothingText(have_n, pending_n)
+    if pending_n > 0 and have_n == 0 then
+        return T(_("Nothing to download yet: %1 planned article(s) here are still waiting for the server to prepare them."), pending_n), 5
+    elseif pending_n > 0 then
+        return T(_("All %1 AMBOSS article(s) here are already offline; %2 more are still waiting for the server to prepare them."), have_n, pending_n), 5
+    elseif have_n > 0 then
+        return T(_("All %1 AMBOSS articles are already downloaded offline."), have_n), 3
+    end
+    return _("Nothing to download here."), 3
+end
+
 function Amboss:runBulkDownload(opts)
     opts = opts or {}
     local creds, cerr = Store.getCredentials(self.ui)
@@ -702,10 +715,9 @@ function Amboss:runBulkDownload(opts)
                 local res = Store.downloadMissingBooks(creds, { filter_ids_map = opts.filter_ids_map })
                 BS.notifyChanged()
                 if res.total == 0 then
-                    UIManager:show(InfoMessage:new{
-                        text = T(_("All %1 AMBOSS articles in this scope are already downloaded offline."), res.already_have or 0),
-                        timeout = 3,
-                    })
+                    local text, secs = bulkNothingText(res.already_have or 0,
+                        #Store.listPendingPlannedItems(opts.filter_ids_map))
+                    UIManager:show(InfoMessage:new{ text = text, timeout = secs })
                 elseif res.failed == 0 then
                     UIManager:show(InfoMessage:new{
                         text = T(_("Downloaded %1 AMBOSS article(s) offline (%2)."), res.downloaded, humanSize(res.bytes)),
@@ -735,10 +747,9 @@ function Amboss:runBulkDownload(opts)
             if #missing == 0 then
                 Trapper:reset()
                 BS.notifyChanged()
-                UIManager:show(InfoMessage:new{
-                    text = T(_("All %1 AMBOSS articles are already downloaded offline."), prep.have_n or 0),
-                    timeout = 3,
-                })
+                local text, secs = bulkNothingText(prep.have_n or 0,
+                    #Store.listPendingPlannedItems(opts.filter_ids_map))
+                UIManager:show(InfoMessage:new{ text = text, timeout = secs })
                 return
             end
 

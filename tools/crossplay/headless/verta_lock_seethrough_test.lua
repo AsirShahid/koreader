@@ -1,7 +1,9 @@
 -- Direct boot: a Wallpapers picture with see-through areas is drawn over the page, like PocketBook
 -- drew the Pokemon pack: transparent PNG pixels, or the firmware's key colour #808040, show the page.
 -- The picture stays upright in the orientation the reader is held in (never turned), as large as its art
--- allows without cutting it (Lock.artPlacement), and the page comes back untouched on wake. An opaque picture still goes through KOReader's sleep screen.
+-- allows without cutting it (Lock.artPlacement), and the page comes back untouched on wake. An opaque picture
+-- goes through KOReader's sleep screen in portrait; in landscape the lock draws it itself, filling the screen
+-- upright (KOReader's sleep screen would turn the device to portrait and leave the picture on its side).
 -- Kinda's time/date/quote overlay is off by default on the Verta (only while never set).
 -- Run: tools/crossplay/headless/run.sh tools/crossplay/headless/verta_lock_seethrough_test.lua SHOTS 90
 local Device = require('device')
@@ -241,8 +243,9 @@ UI:scheduleIn(1.5, function()
     wake()
     check('landscape: wake keeps landscape', not lock.locked and Screen:getRotationMode() == 1)
 
-    -- Snorlax, a tall scene: as wide as its ears-to-flowers allow (1127 of 1448), its corner of leaves trimmed,
-    -- the page beside it.
+    -- Snorlax, now a see-through cutout resting on the bottom (its old painted meadow made it the one picture
+    -- that still looked opaque): in landscape it grows to the full height with its whole art on screen, the
+    -- page either side.
     assert(Sleep.copyFile(Ship.dir() .. '/Pokemon 4 Snorlax.png', paths.library .. '/snorlax.png'))
     choose('snorlax.png')
     Screen:setRotationMode(1)
@@ -250,11 +253,11 @@ UI:scheduleIn(1.5, function()
     sleepTap()
     P = VertaLock.last_place or {}
     check('landscape Snorlax: see-through', lock.visual_kind == 'seethrough', tostring(lock.visual_kind))
-    check('landscape Snorlax: 1127 wide (was 794), full height', P.w and math.abs(P.w - 1127) <= 3 and P.h == H,
+    check('landscape Snorlax: full height, as wide as its art allows (1360)', P.w and math.abs(P.w - 1360) <= 3 and P.h == H,
         string.format('%sx%s', tostring(P.w), tostring(P.h)))
-    check('... its ears (row 428) to the bottom are on screen, the leaves trimmed', P.first and P.first <= 428 and P.first > 150
-        and P.first + P.n == 1448, string.format('rows %s-%s', tostring(P.first), tostring(P.first and P.first + P.n)))
-    check('... the page shows beside it', gray(40, math.floor(H / 2)) == side and gray(W - 40, math.floor(H / 2)) == side)
+    check('... its whole art (rows 603-1447) is on screen', P.first == 603 and P.first + P.n == 1448,
+        string.format('rows %s-%s', tostring(P.first), tostring(P.first and P.first + P.n)))
+    check('... the page shows beside it', gray(20, math.floor(H / 2)) == side and gray(W - 20, math.floor(H / 2)) == side)
     Screen:shot(shots .. '/landscape-snorlax.png')
     wake()
     Screen:setRotationMode(0)
@@ -264,6 +267,23 @@ UI:scheduleIn(1.5, function()
     check('portrait Snorlax: unchanged, the whole screen', P.w == 1072 and P.h == 1448 and P.axis == nil,
         string.format('%sx%s %s', tostring(P.w), tostring(P.h), tostring(P.axis)))
     wake()
+    -- The framed print, opaque until Dec 15: now ink on clear paper, so in landscape it is upright with the
+    -- page showing in its paper (it used to fall back to KOReader's sleep screen and lie on its side).
+    assert(Sleep.copyFile(Ship.dir() .. '/Pokemon 14 Charizard vs Blastoise.png', paths.library .. '/charizard.png'))
+    choose('charizard.png')
+    Screen:setRotationMode(1)
+    UI:setDirty('all', 'full'); UI:forceRePaint()
+    sleepTap()
+    P = VertaLock.last_place or {}
+    check('landscape Charizard: see-through, rotation kept', lock.visual_kind == 'seethrough' and Screen:getRotationMode() == 1,
+        tostring(lock.visual_kind) .. ' rotation ' .. Screen:getRotationMode())
+    check('landscape Charizard: the whole print, 803 wide of 1448', P.w and math.abs(P.w - 803) <= 3 and P.h == H,
+        string.format('%sx%s', tostring(P.w), tostring(P.h)))
+    check('... the page shows beside it', gray(40, math.floor(H / 2)) == side and gray(W - 40, math.floor(H / 2)) == side)
+    Screen:shot(shots .. '/landscape-charizard.png')
+    wake()
+    Screen:setRotationMode(0)
+    UI:setDirty('all', 'full'); UI:forceRePaint()
     choose('bulbasaur.png')
     UI:setDirty('all', 'full'); UI:forceRePaint()
 
@@ -289,5 +309,72 @@ UI:scheduleIn(1.5, function()
         tostring(lock.visual_kind))
     wake()
     check('opaque picture: wake closes it', not lock.locked and not Device.screen_saver_mode)
+
+    -- 5. An opaque picture in landscape: drawn by the lock itself, upright, filling the screen. KOReader's own
+    -- sleep screen turns the screen to portrait first, which left the picture on its side (Asir, Dec 15: the
+    -- framed print in landscape).
+    Screen:setRotationMode(1)
+    UI:setDirty('all', 'full'); UI:forceRePaint()
+    sleepTap()
+    top = UI:getTopmostVisibleWidget()
+    check('opaque in landscape: drawn by the lock, rotation kept', lock.visual_kind == 'filled'
+        and Screen:getRotationMode() == 1 and top ~= nil and top.name ~= 'ScreenSaver',
+        tostring(lock.visual_kind) .. ' ' .. tostring(top and top.name))
+    local LW, LH = Screen:getWidth(), Screen:getHeight()
+    check('... filling the screen upright: dark on the left, light on the right (not turned)',
+        gray(math.floor(LW / 4), math.floor(LH / 2)) < 80 and gray(math.floor(3 * LW / 4), math.floor(LH / 2)) > 170,
+        gray(math.floor(LW / 4), math.floor(LH / 2)) .. ' ' .. gray(math.floor(3 * LW / 4), math.floor(LH / 2)))
+    Screen:shot(shots .. '/landscape-opaque.png')
+    wake()
+    Screen:setRotationMode(0)
+
+    -- 6. Landscape copies (.sleep-wide): the shipped landscape file is drawn as it is (1448x1072, 1:1), and a
+    -- supplied picture made for portrait only (listed in .wide/.portrait-only) has no landscape copy, so the
+    -- page is left alone while the reader holds the Verta in landscape.
+    assert(Sleep.mkdirs(env, paths.wide))
+    local wide_path = Ship.dir() .. '/wide/Pokemon 1 Bulbasaur.png'
+    assert(Sleep.copyFile(wide_path, paths.wide .. '/bulbasaur.png'))
+    choose('bulbasaur.png')
+    -- a clear point and an ink point of the landscape file itself, as the lock will draw it 1:1
+    local wsrc = RenderImage:renderImageFile(wide_path, false)
+    local inkw, clearw
+    for y = 0, wsrc:getHeight() - 1, 5 do
+        for x = 0, wsrc:getWidth() - 1, 5 do
+            local c = wsrc:getPixel(x, y):getColorRGB32()
+            if not inkw and c.alpha == 255 and c.r < 40 then inkw = { x, y } end
+            if not clearw and c.alpha == 0 then clearw = { x, y } end
+        end
+    end
+    wsrc:free()
+    Screen:setRotationMode(1)
+    UI:setDirty('all', 'full'); UI:forceRePaint()
+    local page_before = gray(math.floor(Screen:getWidth() / 2), math.floor(Screen:getHeight() / 2))
+    sleepTap()
+    P = VertaLock.last_place or {}
+    check('landscape uses the wide file as it is (1448x1072, 1:1)', lock.visual_kind == 'seethrough'
+        and P.w == W and P.h == H, string.format('%sx%s %s', tostring(P.w), tostring(P.h), tostring(lock.visual_kind)))
+    check('... and the landscape art, not the portrait, is drawn: page in the clear part, ink where the file has it',
+        inkw and clearw and gray(inkw[1], inkw[2]) < 90 and gray(clearw[1], clearw[2]) == page_before,
+        tostring(inkw and gray(inkw[1], inkw[2])) .. ' ink, ' .. tostring(clearw and gray(clearw[1], clearw[2]))
+            .. ' vs ' .. page_before)
+    Screen:shot(shots .. '/landscape-wide-file.png')
+    wake()
+    -- portrait-only supplied picture: no copy in .sleep-wide, the page stays as it is
+    local pf = io.open(paths.wide .. '/.portrait-only', 'w')
+    pf:write('charizard.png\n')
+    pf:close()
+    choose('charizard.png')
+    UI:setDirty('all', 'full'); UI:forceRePaint()
+    local page_gray = gray(40, 40)
+    sleepTap()
+    check('portrait-only in landscape: the page is left alone', lock.locked and lock.visual_kind == 'kept'
+        and Screen:getRotationMode() == 1, tostring(lock.visual_kind))
+    check('... nothing drawn over it', gray(40, 40) == page_gray and gray(math.floor(W / 2), math.floor(H / 2)) == page_gray,
+        gray(40, 40) .. ' vs ' .. page_gray)
+    check('... and the log says why', (logged('LOCAL LOCK: POWER') or ''):find('no landscape copy', 1, true) ~= nil,
+        logged('LOCAL LOCK: POWER'))
+    wake()
+    os.remove(paths.wide .. '/.portrait-only')
+    Screen:setRotationMode(0)
     finish()
 end)

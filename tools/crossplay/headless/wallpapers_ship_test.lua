@@ -28,6 +28,46 @@ UIManager:scheduleIn(1.5, function()
     local total = #Ship.files
     check("every picture in the set is there and real", n == total, tostring(n) .. " of " .. total)
 
+    -- Every picture is see-through: clear pixels around the art. The Verta's lock only draws a picture over
+    -- the page (and keeps the reader's rotation) when it has clear areas; an opaque one used to fall back to
+    -- KOReader's sleep screen, which showed it on its side in landscape and hid the page.
+    local RI = require("ui/renderimage")
+    local thin = {}
+    for _i, f in ipairs(Ship.files) do
+        local im = RI:renderImageFile(src .. "/" .. f, false)
+        local w, h = im:getWidth(), im:getHeight()
+        local ns, clear = 0, 0
+        for y = 0, h - 1, 23 do
+            for x = 0, w - 1, 23 do
+                ns = ns + 1
+                if im:getPixel(x, y):getColorRGB32().alpha < 128 then clear = clear + 1 end
+            end
+        end
+        im:free()
+        if clear / ns < 0.02 then thin[#thin + 1] = string.format("%s %.3f", f, clear / ns) end
+    end
+    check("every shipped picture has clear areas (see-through)", #thin == 0, table.concat(thin, "; "))
+
+    -- Landscape copies: crossplay/wide holds one 1448x1072 file for every supplied picture made for
+    -- landscape; the three made for portrait only are named in Ship.PORTRAIT_ONLY and have none.
+    local wide_n, wide_bad = 0, {}
+    for _i, f in ipairs(Ship.files) do
+        local wp = src .. "/wide/" .. f
+        local po = false
+        for _j, n in ipairs(Ship.PORTRAIT_ONLY) do if n == f then po = true end end
+        if lfs.attributes(wp, "mode") == "file" then
+            wide_n = wide_n + 1
+            local im = RI:renderImageFile(wp, false)
+            if not im or im:getWidth() ~= 1448 or im:getHeight() ~= 1072 then wide_bad[#wide_bad + 1] = f .. " (size)" end
+            if po then wide_bad[#wide_bad + 1] = f .. " should be portrait only" end
+            if im then im:free() end
+        elseif not po then
+            wide_bad[#wide_bad + 1] = f .. " (no landscape copy)"
+        end
+    end
+    check("a 1448x1072 landscape copy for every picture made for landscape", #wide_bad == 0
+        and wide_n == total - #Ship.PORTRAIT_ONLY, tostring(wide_n) .. " copies, " .. table.concat(wide_bad, "; "))
+
     check("first open copies them", Ship.install(env, paths) == total)
     local got = Sleep.listLibrary(env, paths)
     check("the library lists them all", #got == total, table.concat(got, ", "))
@@ -46,6 +86,18 @@ UIManager:scheduleIn(1.5, function()
 
     check("a second open copies nothing", Ship.install(env, paths) == 0)
 
+    -- the landscape copies reached .wide; the portrait-only names are listed there
+    local nwide = 0
+    for f in lfs.dir(paths.wide) do if f:sub(-4) == ".png" then nwide = nwide + 1 end end
+    check("the landscape copies are in .wide", nwide == total - #Ship.PORTRAIT_ONLY, tostring(nwide))
+    local plist = {}
+    local pfl = io.open(paths.wide .. "/.portrait-only", "r")
+    if pfl then
+        for line in pfl:lines() do if line ~= "" then plist[#plist + 1] = line end end
+        pfl:close()
+    end
+    check("the portrait-only names are listed", #plist == #Ship.PORTRAIT_ONLY, table.concat(plist, ", "))
+
     -- Deleted on the device stays deleted while the set is the same.
     os.remove(paths.library .. "/" .. got[2])
     check("a deleted picture is not forced back", Ship.install(env, paths) == 0)
@@ -56,6 +108,25 @@ UIManager:scheduleIn(1.5, function()
     local added = Ship.install(env, paths)
     check("a newer set fills the gap", added == 1, tostring(added))
     check("... and the library is whole again", #Sleep.listLibrary(env, paths) == total)
+
+    -- A picture whose bytes changed since it was copied (given a new treatment) is replaced on a new version.
+    local again_dst = paths.library .. "/" .. got[1]
+    local fo = io.open(again_dst, "wb") fo:write("old picture") fo:close()
+    Ship.VERSION = Ship.VERSION + 1
+    local replaced = Ship.install(env, paths)
+    check("a picture made again is copied again", replaced == 1, tostring(replaced))
+    check("... with the shipped bytes", (lfs.attributes(again_dst).size)
+        == (lfs.attributes(src .. "/" .. got[1]).size))
+
+    -- At reader start the set is brought up to date even if Wallpapers is never opened: the sleep screen reads
+    -- copies, and the reader may go straight to a book after an update.
+    local Update = require("shelf/lib/wallpaperupdate")
+    check("nothing to do while the set is current", Update.refresh(root) == 0, "set " .. tostring(Ship.installed(paths)))
+    Ship.VERSION = Ship.VERSION + 1
+    local fo2 = io.open(paths.library .. "/" .. got[2], "wb") fo2:write("old picture") fo2:close()
+    local refreshed = Update.refresh(root)
+    check("at start, a changed set is copied in", refreshed == 1, tostring(refreshed))
+    check("... and the set marker follows", Ship.installed(paths) == Ship.VERSION, tostring(Ship.installed(paths)))
 
     os.execute("rm -rf '" .. base .. "'")
     if failed == 0 then

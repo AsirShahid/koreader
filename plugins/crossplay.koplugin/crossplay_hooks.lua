@@ -48,6 +48,10 @@ Hooks.SPECS = {
                   "DEFAULTS.same_layout:any", "DEFAULTS.store_zlibrary:any", "DEFAULTS.store_annas:any",
                   "DEFAULTS.auto_update_check:any" } },
     ["kinda.home_nav"] = { plugin = "kinda", module = "kinda/home", needs = { "is_shown", "close" }, lazy = true },
+    -- Kinda's same_layout mark (crossplay_kinda.lua installLayoutKeep): wraps Layout.check; needs check/enabled and
+    -- the CUSTOM / copt_ names its comparison rests on.
+    ["kinda.layout"] = { plugin = "kinda", module = "kinda/layout",
+        needs = { "check", "install", "enabled", "is_custom" }, text = { "kinda_custom_layout", "copt_font_size" } },
     ["bookshelf.image_fallback"] = { plugin = "bookshelf", module = "lib/bookshelf_book_repository",
         needs = { "currentFilepath", "isBookFile" } },
     ["bookshelf.cache_drop"] = { plugin = "bookshelf", module = "lib/bookshelf_book_repository", lazy = true,
@@ -61,6 +65,8 @@ Hooks.SPECS = {
     ["bookshelf.start_menu_shortcuts"] = { plugin = "bookshelf", module = "lib/bookshelf_start_menu_model", needs = { "load", "save" } },
     ["bookshelf.start_menu_shortcuts_2"] = { plugin = "bookshelf", module = "lib/bookshelf_start_menu_model", needs = { "load", "save" } },
     ["bookshelf.start_menu_shortcuts_3"] = { plugin = "bookshelf", module = "lib/bookshelf_start_menu_model", needs = { "load", "save" } },
+    ["bookshelf.start_menu_shortcuts_4"] = { plugin = "bookshelf", module = "lib/bookshelf_start_menu_model", needs = { "load", "save" } },
+    ["bookshelf.start_menu_shortcuts_5"] = { plugin = "bookshelf", module = "lib/bookshelf_start_menu_model", needs = { "load", "save" } },
     -- The library corners (crossplay_corner.lua libraryOnTop) know Bookshelf's home by its widget's name and its
     -- rotation handler, and leave its row of tabs alone by the row's rectangle (`_chip_bar`, Corner.onShelfTabs);
     -- probed at their first use after Bookshelf has made its widget.
@@ -68,6 +74,12 @@ Hooks.SPECS = {
         needs = { "onSetRotationMode", "name=bookshelf" }, text = { "self._chip_bar = " } },
     ["bookshelf.start_menu_paging"] = { plugin = "bookshelf", module = "lib/bookshelf_start_menu", needs = { "_reload" }, lazy = true,
         text = { "_root_pager", "_fly_page", "_flyout_for", "has_next", "has_prev", "on_next", "on_prev" } },
+    -- The start menu opens on its first page and its pager arrows wrap (crossplay_shelf_tweaks.lua wraps init,
+    -- _build and _pagerRow): init seeds the page past the end ("open on the LAST page"), so the wrapper puts
+    -- page 1 in its place on the first build of an open, and the arrows past an end jump to the other end.
+    -- Checked here because that seeding line and the three functions are what it rests on.
+    ["bookshelf.start_menu_first_page"] = { plugin = "bookshelf", module = "lib/bookshelf_start_menu",
+        needs = { "init", "_build", "_pagerRow" }, text = { "self._page     = #self._items", "self:_build()" } },
     ["amboss.tab_model"] = { plugin = "bookshelf", module = "lib/bookshelf_tab_model", needs = { "load", "save" } },
     ["amboss.start_menu"] = { plugin = "bookshelf", module = "lib/bookshelf_start_menu_model", needs = { "load", "save" } },
     ["amboss.module_kit"] = { plugin = "bookshelf", module = "lib/bookshelf_module_kit", needs = { "valueCard" } },

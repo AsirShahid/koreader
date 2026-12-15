@@ -1,6 +1,8 @@
 -- Toggle touch screen (buttonshortcuts), headless, with a book open and the Verta's capabilities on.
--- Touch is switched by a fake InkView switch (Lock.touch_api); keys go through UIManager:sendEvent, the router and
--- the button shortcuts as on the reader. Sections:
+-- Touch off is a gesture filter now (Core.stageTouch, the router's "touch" stage): the firmware touch panel is
+-- never switched by the buttons (either InkView call took the reader down in a book, Dec 14), only the lock at
+-- sleep still uses it, through a fake InkView switch (Lock.touch_api). Keys go through UIManager:sendEvent, the
+-- router and the button shortcuts as on the reader. Sections:
 --   A  single page presses: no waiting, no timer, no combo code. The page changes on the same dispatch as before the
 --      change (checks marked [same as before] pass on the base commit too: run this file against it to compare).
 --   B  both buttons: the quick press still refreshes, holding both toggles touch, one button still jumps chapter.
@@ -15,6 +17,8 @@ local InfoMessage = require("ui/widget/infomessage")
 local Dispatcher = require("dispatcher")
 local ReaderUI = require("apps/reader/readerui")
 local FM = require("apps/filemanager/filemanager")
+local Geom = require("ui/geometry")
+local Screen = Device.screen
 local failed, checks = 0, 0
 local function check(name, ok, extra)
     checks = checks + 1
@@ -138,7 +142,7 @@ step(4, function()
     local ok = Core.toggleTouch()
     check("not a Verta: the action does nothing and says so", ok == false and #touch_calls == c0 and #notices == n0 + 1
         and lastNotice().text:find("not available", 1, true) ~= nil, lastNotice() and lastNotice().text)
-    check("... and the log says so", logged("ButtonShortcuts TOUCH toggle: this reader has no touch switch") ~= nil)
+    check("... and the log says so", logged("ButtonShortcuts TOUCH toggle: this reader has no touch toggle") ~= nil)
     check("not a Verta: the plugin touched no panel and installed nothing", Core.touch_installed == nil)
 end)
 
@@ -298,12 +302,29 @@ step(0.3, function()
     down(FWD); down(BACK)
 end)
 step(1.4, function()
-    check("both buttons set to None: holding both still toggles touch", touch_on == false and #touch_calls == 1 and fulls == 0, tostring(touch_on))
+    check("both buttons set to None: holding both still turns touch off", Core.touch_user_off == true and fulls == 0, tostring(Core.touch_user_off))
+    check("... by the gesture filter only: the firmware panel is never touched", #touch_calls == 0 and touch_on == true, table.concat(touch_calls, ","))
     up(BACK); up(FWD)
     Core.toggleTouch() -- back on
-    check("... and back on for the next part", touch_on == true and Core.touch_user_off == false)
+    check("... and back on for the next part", Core.touch_user_off == false and touch_on == true)
     conf().actions.combo = { full_refresh = true }
     clear()
+end)
+
+-- B2c: with touch on, a tap in the book's bottom-right corner reaches the reader (the rotation menu); the same
+-- tap is the control for the dropped gesture below.
+local Corner = require("crossplay_corner")
+local function cornerTap()
+    local x = math.floor(tonumber(Screen:getWidth()) * 0.92)
+    local y = math.floor(tonumber(Screen:getHeight()) * 0.92)
+    UI:sendEvent(Event:new("Gesture", { ges = "tap", pos = Geom:new{ x = x, y = y, w = 0, h = 0 }, time = require("ui/time").realtime() }))
+end
+step(0.3, function()
+    clear()
+    Corner.cancel()
+    cornerTap()
+    check("touch on: a tap in the bottom-right corner reaches its target (rotation menu pending)", Corner.pending ~= nil)
+    Corner.cancel()
 end)
 
 -- B3: holding both toggles touch off.
@@ -316,21 +337,32 @@ step(0.6, function()
     down(BACK)
 end)
 step(1.4, function()
-    check("holding both for a second: touch goes off", touch_on == false and touch_calls[1] == false and #touch_calls == 1, tostring(touch_on))
+    check("holding both for a second: touch goes off", Core.touch_user_off == true, tostring(Core.touch_user_off))
+    check("... the firmware panel is not touched (switching it took the reader down in a book)", #touch_calls == 0 and touch_on == true,
+        table.concat(touch_calls, ","))
     check("... no refresh flash first, no page turn", fulls == 0 and page() == p0, "fulls " .. fulls)
-    check("... the user's choice is remembered", Core.touch_user_off == true)
     local n = lastNotice()
     check("notice: Touch screen off. Hold both page buttons to turn it on.", n and n.text == "Touch screen off. Hold both page buttons to turn it on.", n and n.text)
     check("... a toast, so it closes by itself (4 s)", n and n.widget.toast == true and n.timeout == 4, n and tostring(n.timeout))
-    check("log line: ButtonShortcuts TOUCH off", logged("ButtonShortcuts TOUCH off: turned off with the buttons", log_from) ~= nil)
+    check("log line: ButtonShortcuts TOUCH off", logged("ButtonShortcuts TOUCH off: touch gestures dropped", log_from) ~= nil)
     up(BACK)
     up(FWD)
-    check("releasing after the hold: no refresh, no page turn, touch stays off", fulls == 0 and page() == p0 and touch_on == false and #touch_calls == 1)
+    check("releasing after the hold: no refresh, no page turn, touch stays off", fulls == 0 and page() == p0 and Core.touch_user_off == true and #touch_calls == 0)
     check("the buttons still turn pages with touch off", (function()
         local b = page()
         down(FWD); up(FWD)
         return page() == b + 1
     end)())
+    -- The gesture is dropped by the router's touch stage: a tap in the bottom-right corner opens nothing.
+    check("touch off: the touch stage drops a tap gesture", Core.stageTouch(Event:new("Gesture", { ges = "tap" }), "onGesture") == true)
+    check("... a key is not dropped", Core.stageTouch(Event:new("KeyPress", Key:new(FWD, {})), "onKeyPress") == false)
+    check("... nor a gesture the keys synthesise for focus navigation",
+        Core.stageTouch(Event:new("Gesture", { ges = "tap", from_focus_navigation = true }), "onGesture") == false)
+    Corner.cancel()
+    local from = #logs + 1
+    cornerTap()
+    check("touch off: a tap in the bottom-right corner reaches nothing (no rotation menu)", Corner.pending == nil
+        and logged("CrossPlay CORNER: rotation menu", from) == nil)
 end)
 step(4.6, function()
     local n = lastNotice()
@@ -346,28 +378,25 @@ step(0.3, function()
     G_reader_settings:saveSetting("screensaver_type", "disable")
     G_reader_settings:saveSetting("screensaver_show_message", false)
     check("the lock is installed", Core.verta_lock ~= nil)
-    check("touch is off by the user", Core.touch_user_off == true and touch_on == false)
+    check("touch is off by the user (the gesture filter)", Core.touch_user_off == true and touch_on == true)
     Core.sleep_guard_until = 0
     touch_calls, log_from = {}, #logs + 1
     down("Menu"); up("Menu")
-    check("power locks the reader (touch stays off)", Core.verta_lock.locked == true and touch_on == false)
+    check("power locks the reader: the lock turns the panel off as always", Core.verta_lock.locked == true and touch_on == false)
     down("Menu"); up("Menu")
     check("power wakes it", Core.verta_lock.locked == false)
-    check("wake does not turn touch back on", touch_on == false)
-    check("... no call turned it on", (function() for _, c in ipairs(touch_calls) do if c == true then return false end end return true end)(), table.concat((function() local t = {} for i, c in ipairs(touch_calls) do t[i] = tostring(c) end return t end)(), ","))
-    check("... the wake log says it stays off", logged("touch panel stays off (you turned it off)", log_from) ~= nil, logged("LOCAL WAKE", log_from))
-    check("...and the user's choice is still remembered", Core.touch_user_off == true)
-    -- The firmware's own unlock (stock desktop) turns the panel on by itself: Resume puts the choice back.
-    touch_on = true
-    plugin:onResume()
-    check("a wake that turned the panel on: Resume puts it back off", touch_on == false)
-    check("... and logs it", logged("ButtonShortcuts TOUCH kept off after the wake") ~= nil)
-    -- Going to the background: touch back for the firmware's own screens, off again on return.
+    check("wake turns the panel back on, though the user turned touch off", touch_on == true and touch_calls[#touch_calls] == true,
+        table.concat((function() local t = {} for i, c in ipairs(touch_calls) do t[i] = tostring(c) end return t end)(), ","))
+    check("... the wake log says so", logged("touch panel on", log_from) ~= nil, logged("LOCAL WAKE", log_from))
+    check("... and the user's choice is still remembered", Core.touch_user_off == true)
+    check("... so gestures are still dropped after the wake", Core.stageTouch(Event:new("Gesture", { ges = "tap" }), "onGesture") == true)
+    -- Going to the background: the firmware's own screens need the panel; it is on already and nothing changes.
+    touch_calls = {}
     plugin:onSuspend()
-    check("KOReader to the background: touch on for the firmware", touch_on == true)
+    check("KOReader to the background: the panel stays on and is not switched", touch_on == true and #touch_calls == 0,
+        table.concat(touch_calls, ","))
     plugin:onResume()
-    check("... back in the foreground: off again", touch_on == false)
-    -- Exit: touch on, whatever the user chose.
+    check("... back in the foreground: the choice is kept", Core.touch_user_off == true and touch_on == true and #touch_calls == 0)
 end)
 
 -- B5: a lock while touch was NOT turned off by the user behaves as before: off while locked, on after.
@@ -380,8 +409,7 @@ step(0.3, function()
     check("[same as before] lock without a user choice: the panel goes off", Core.verta_lock.locked and touch_on == false)
     down("Menu"); up("Menu")
     check("[same as before] ... and the wake turns it on", not Core.verta_lock.locked and touch_on == true)
-    Core.touch_user_off = true
-    touch_on = false
+    Core.touch_user_off, touch_on = true, true
 end)
 
 -- B6: toggling back on.
@@ -392,9 +420,11 @@ step(0.3, function()
     down(BACK)
 end)
 step(1.4, function()
-    check("holding both again: touch comes back on", touch_on == true and touch_calls[1] == true and Core.touch_user_off == false)
+    check("holding both again: touch comes back on", Core.touch_user_off == false and touch_on == true, tostring(Core.touch_user_off))
+    check("... with no firmware call at all", #touch_calls == 0, table.concat(touch_calls, ","))
+    check("... and a tap is accepted again", Core.stageTouch(Event:new("Gesture", { ges = "tap" }), "onGesture") == false)
     check("notice: Touch screen on.", lastNotice() and lastNotice().text == "Touch screen on.", lastNotice() and lastNotice().text)
-    check("log line: ButtonShortcuts TOUCH on", logged("ButtonShortcuts TOUCH on: turned on with the buttons", log_from) ~= nil)
+    check("log line: ButtonShortcuts TOUCH on", logged("ButtonShortcuts TOUCH on: touch gestures accepted again", log_from) ~= nil)
     up(BACK)
     up(FWD)
     clear()
@@ -436,40 +466,25 @@ step(0.3, function()
     touch_calls = {}
     local n0 = #notices
     local ok = Core.toggleTouch()
-    check("no button holds the action: touch is not turned off", ok == false and touch_on == true and #touch_calls == 0)
+    check("no button holds the action: touch is not turned off", ok == false and Core.touch_user_off == false
+        and touch_on == true and #touch_calls == 0)
     check("... and the notice says to assign it first", #notices == n0 + 1 and lastNotice().text:find("Assign Toggle touch screen to a button first", 1, true) ~= nil, lastNotice() and lastNotice().text)
     -- but turning it ON is always allowed
-    touch_on = false
     Core.touch_user_off = true
     ok = Core.toggleTouch()
-    check("... turning touch on is always allowed", ok == true and touch_on == true and Core.touch_user_off == false)
+    check("... turning touch on is always allowed", ok == true and Core.touch_user_off == false)
     for trig, v in pairs(saved) do conf().actions[trig] = v end
     clear()
 
-    -- The panel itself decides, not what was remembered: off for some other reason (the firmware), the toggle turns it on.
-    touch_on, Core.touch_user_off = false, false
-    ok = Core.toggleTouch()
-    check("a panel found off (not by the user) is turned on by the toggle", ok == true and touch_on == true and Core.touch_user_off == false)
-    touch_on, Core.touch_user_off = true, true
-    ok = Core.toggleTouch()
-    check("a panel found on while the flag says off: the toggle turns it off", ok == true and touch_on == false and Core.touch_user_off == true)
-    ok = Core.toggleTouch()
-    check("... and the next one back on", touch_on == true and Core.touch_user_off == false)
-    clear()
-
-    -- A failing switch: nothing is remembered, the notice says so.
+    -- The firmware switch is never called by the toggle, and the toggle does not need it: a Verta whose
+    -- firmware lacks the touch symbols (Lock.touch_api false) still toggles.
     local good = Lock.touch_api
-    Lock.touch_api = { set = function() error("no panel") end, get = function() return true end }
-    local n1 = #notices
-    ok = Core.toggleTouch()
-    check("a failing switch: nothing changes and the notice says so", ok == false and Core.touch_user_off == false
-        and #notices == n1 + 1 and lastNotice().text:find("could not be switched", 1, true) ~= nil, lastNotice() and lastNotice().text)
-    -- No switch (older firmware): not available.
     Lock.touch_api = false
-    local n2 = #notices
+    touch_calls = {}
     ok = Core.toggleTouch()
-    check("the Verta without the switch: not available, nothing done", ok == false and #notices == n2 + 1
-        and lastNotice().text == "Touch screen switch is not available on this device.", lastNotice() and lastNotice().text)
+    check("the Verta without the firmware touch symbol: the toggle still turns touch off", ok == true and Core.touch_user_off == true)
+    ok = Core.toggleTouch()
+    check("... and back on", ok == true and Core.touch_user_off == false and #touch_calls == 0)
     Lock.touch_api = good
     clear()
 
@@ -478,13 +493,13 @@ step(0.3, function()
     UI:show(msg)
     touch_calls, touch_on = {}, true
     Dispatcher:execute({ crossplay_toggle_touch = true })
-    check("Dispatcher runs the action with a window on top", touch_on == false and #touch_calls == 1 and Core.touch_user_off == true)
+    check("Dispatcher runs the action with a window on top", Core.touch_user_off == true and #touch_calls == 0 and touch_on == true)
     Dispatcher:execute({ crossplay_toggle_touch = true })
-    check("... and again turns it on", touch_on == true and Core.touch_user_off == false)
+    check("... and again turns it on", Core.touch_user_off == false and touch_on == true and #touch_calls == 0)
     UI:close(msg)
     clear()
 
-    -- Exit: a user-off panel is turned on again before KOReader goes.
+    -- Exit: a panel left off (the lock at sleep, a crash) is turned on again before KOReader goes.
     local exited_with
     Core.touch_installed = nil
     local real_exit = Device.exit
@@ -492,7 +507,7 @@ step(0.3, function()
     Core.installTouchToggle(Device)
     Core.touch_user_off, touch_on = true, false
     Device:exit()
-    check("exit: touch is turned on before KOReader leaves", exited_with == true, tostring(exited_with))
+    check("exit: an off panel is turned on before KOReader leaves", exited_with == true, tostring(exited_with))
     Device.exit = real_exit
     Core.touch_user_off, touch_on = false, true
 

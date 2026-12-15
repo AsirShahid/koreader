@@ -146,6 +146,9 @@ function CrossPlay:init()
     pcall(Books.installBeforeYouGo)
     -- Kinda's control centre: opening it with a swipe down no longer sets the brightness slider (crossplay_kinda.lua).
     pcall(KindaFix.installControlCentre)
+    -- Kinda's "one layout for every book" must not drop a font size, spacing, margin or boldness changed while
+    -- reading (crossplay_kinda.lua installLayoutKeep).
+    pcall(KindaFix.installLayoutKeep)
     -- Kinda's Settings list gets CrossPlay as its first row (crossplay_kinda.lua).
     pcall(KindaFix.installSettingsRow)
     -- Kinda's time/date/quote over the sleep screen: off on the Verta while never set (crossplay_kinda.lua).
@@ -167,6 +170,8 @@ function CrossPlay:init()
     -- Leaving a book read in another orientation: the shelf takes that orientation so the book parks
     -- instead of closing (crossplay_shelf_tweaks.lua).
     pcall(ShelfTweaks.installPark, require("device"))
+    -- Bookshelf's start menu opens on its first page, not its last (crossplay_shelf_tweaks.lua).
+    pcall(ShelfTweaks.installStartMenuFirstPage, require("device"))
     -- A steady tap on the Verta passed KOReader's 500 ms hold line and opened the shelf editor or a book's
     -- details (crossplay_touch.lua). 900 ms, once, before any viewer reads it.
     pcall(Touch.install, require("device"))
@@ -231,6 +236,16 @@ function CrossPlay:init()
         if not okb3 then
             logger.warn("CrossPlay HOME Bookshelf shortcuts (3) failed:", errb3)
             Hooks.note("bookshelf.start_menu_shortcuts_3", "skipped", "raised: " .. tostring(errb3):sub(1, 100))
+        end
+        local okb4, errb4 = pcall(Home.addBookshelfShortcuts4)
+        if not okb4 then
+            logger.warn("CrossPlay HOME Bookshelf shortcuts (4) failed:", errb4)
+            Hooks.note("bookshelf.start_menu_shortcuts_4", "skipped", "raised: " .. tostring(errb4):sub(1, 100))
+        end
+        local okb5, errb5 = pcall(Home.addBookshelfShortcuts5)
+        if not okb5 then
+            logger.warn("CrossPlay HOME Bookshelf shortcuts (5) failed:", errb5)
+            Hooks.note("bookshelf.start_menu_shortcuts_5", "skipped", "raised: " .. tostring(errb5):sub(1, 100))
         end
     end
     if start_log then start_log() end

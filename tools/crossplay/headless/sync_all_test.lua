@@ -290,6 +290,9 @@ UIManager:scheduleIn(2, function()
         Model.removeById(list, "cp_syncall")
         Model.save(list)
         check("... once: removing it later is respected", Home.addBookshelfShortcuts3() == false)
+        -- Rev 4: nothing to fold once there is no old Sync books row (the test menu never had one).
+        check("rev 4: no Sync books row, nothing to change", Home.addBookshelfShortcuts4() == false
+            and Model.findById(Model.load(), "cp_syncall") == nil)
     else
         check("Bookshelf start menu model available", false, tostring(Model))
     end

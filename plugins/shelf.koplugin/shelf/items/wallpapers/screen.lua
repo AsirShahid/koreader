@@ -107,7 +107,7 @@ Your own pictures: put PNG, JPG, BMP or GIF files in the wallpapers folder, or t
 
 The built-in set is 21 pictures. They download once (about 1 MB over Wi-Fi) and are kept, so a deleted one comes back with Get missing, without Wi-Fi.
 
-Four Pokémon pictures come with CrossPlay and are copied into the folder the first time the app opens. REFRESH, at the bottom left of the grid, looks at the folder again.
+Seventeen pictures come with CrossPlay (Pokémon 1 to 14, Peeking Cat, Humpback Whale, Starry Night). They are copied into the folder the first time the app opens, and all of them are see-through: the page shows around and through them, in either orientation. REFRESH, at the bottom left of the grid, looks at the folder again.
 
 Choosing a picture sets the sleep screen to "random image from a folder" and turns the sleep message off. Stop using wallpapers (in the menu) puts your old settings back.
 
@@ -115,7 +115,9 @@ The chosen pictures are copies in the folder .sleep inside wallpapers, so deleti
 
 Picture size: Fill the screen (the default) covers the whole screen with no margin; the top and bottom of the built-in art lose a strip, except that a picture whose subject would be cut (Dragonflies, Adam and Eve) keeps it and may leave a thin margin. Sharp doubles each pixel of the built-in art exactly (the top and bottom lose a thin strip, the sides get a white margin). Smooth shows the whole picture a little smaller, filtered.
 
-Your own pictures are cropped to fill the screen too, and see-through pictures (like the Pokémon ones) are drawn over the page as large as they go without cutting off the picture itself, in either orientation.]])
+Your own pictures are cropped to fill the screen too, and see-through pictures (like the Pokémon ones) are drawn over the page as large as they go without cutting off the picture itself, in either orientation.
+
+Held in landscape, the sleep screen uses the landscape copy of a supplied picture (a character at the foot of the wide screen; Pikachu across its width; the cat peeking in from the left). Charizard vs Blastoise, Humpback Whale and Starry Night are made for the portrait page only: in landscape they are skipped and the page stays as it is.]])
 
 local function storageRoot()
     return Device.home_dir or G_reader_settings:readSetting("home_dir") or DataStorage:getDataDir()
@@ -177,6 +179,12 @@ function Wallpapers:setup()
     self.shipped = Ship.install(self.env, self.paths)
     self:computeWarning()
     self:scan()
+    -- The sleep screen holds copies: a picture copied in again (the shipped set changed, or a picture was
+    -- made again) has to reach them, or the lock keeps showing what was there before.
+    if self.shipped > 0 and #self.chosen > 0 then
+        local okr, n = pcall(Sleep.refreshChosen, self.env, self.paths)
+        if okr and n > 0 then logger.info("wallpapers: refreshed " .. n .. " chosen picture(s) for the sleep screen") end
+    end
     self.view = #self.names == 0 and "offer" or "grid"
     self:refreshStatus()
     -- The sleep screen was already ours: bring its settings up to date (crop to fill, Core.choiceFor).
@@ -302,7 +310,7 @@ function Wallpapers:rescanAll()
     self:scan()
     self:rebuild()
     if added > 0 then
-        self.flash = string.format(_("%d new pictures added."), added)
+        self.flash = string.format(_("%d pictures added or updated."), added)
     else
         self.flash = _("List refreshed.")
     end
@@ -885,6 +893,11 @@ function Wallpapers:showPreview()
         self:showNotice(_("CANNOT PREVIEW"), _("This file could not be found. It may have been removed."), _("OK"))
         return
     end
+    -- Held in landscape the sleep screen draws the landscape copy, when there is one: preview that.
+    if Screen:getRotationMode() % 2 == 1 then
+        local wide = self.paths.wide .. "/" .. sh.file
+        if lfs.attributes(wide, "mode") == "file" then path = wide end
+    end
     UIManager:show(Preview:new{ file = path }, "full")
 end
 
@@ -973,7 +986,7 @@ function Wallpapers:press(id)
         local added = Ship.install(self.env, self.paths)
         self:scan()
         self:setView(#self.names == 0 and "add" or "grid")
-        if added > 0 then self.flash = string.format(_("%d new pictures added."), added) end
+        if added > 0 then self.flash = string.format(_("%d pictures added or updated."), added) end
     end
 end
 

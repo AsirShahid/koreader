@@ -54,6 +54,9 @@ function Shelf:init()
     -- Sign keeps its screen while the reader sleeps: KOReader's own sleep screen leaves a kept screen alone
     -- (shelf/lib/sleepstatus.lua; CrossPlay's Verta lock reads the same status).
     pcall(function() require("shelf/lib/sleepstatus").installScreensaverHook() end)
+    -- A Wallpapers set changed by this update reaches the sleep screen at start, not only when the app is
+    -- opened (the lock reads copies, and the reader may go straight to a book).
+    pcall(function() require("shelf/lib/wallpaperupdate").refresh() end)
     self:onDispatcherRegisterActions()
     self.ui.menu:registerToMainMenu(self)
     -- A post opened from HOOPS or RSS was just closed: back to the list it came from.

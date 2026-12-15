@@ -61,7 +61,9 @@ local function makeBulkDownloadItem(records, scope_key, min_missing, custom_titl
         local bid = r.book_id
         local rel = r.relpath
         local is_missing = (r.is_cloud == true) or (rel and not Store.resolveLocalPath(rel))
-        if not r.is_bulk_download and is_missing and bid and rel and not ids_map[bid] then
+        -- A pending record (delivered == false) has no ebook on the server yet: it is not downloadable, so it
+        -- is not counted here. The old count included it and the download then found nothing (Asir, Dec 15).
+        if not r.is_bulk_download and not r.pending and is_missing and bid and rel and not ids_map[bid] then
             ids_map[bid] = true
             count = count + 1
             total_bytes = total_bytes + (tonumber(r.bytes) or 0)
@@ -74,7 +76,9 @@ local function makeBulkDownloadItem(records, scope_key, min_missing, custom_titl
         filepath = BS.REMOTE_PREFIX .. "bulk/" .. tostring(scope_key or "all"),
         title = custom_title or T(_("Download all %1 missing here"), count),
         author = _("AMBOSS Bulk Download"),
-        series_name = _("Tap once to save offline"),
+        -- No series_name: Bookshelf draws it as a SERIES pill that opens a series view. It held the hint "Tap
+        -- once to save offline" until Dec 15 and made a pill that opened a meaningless series; the title says
+        -- what the row does.
         status = "new",
         percent_finished = 0,
         book_pct = 0,
@@ -197,8 +201,12 @@ local function makeBookRecord(meta, lecture_ctx)
     if lecture_ctx and lecture_ctx.tentative then
         display_t = display_t .. " [tentative]"
     end
+    -- delivered == false: a planned article the server has not captured and built into an ebook yet (it sits
+    -- in the capture queue there). Nothing to download for it until it is delivered, so it must not read as
+    -- "tap to download" nor be counted in a bulk download.
+    local pending = meta.delivered == false and not on_disk
     if not on_disk then
-        display_t = display_t .. " [tap to download]"
+        display_t = display_t .. (pending and " [not ready yet]" or " [tap to download]")
     end
 
     return {
@@ -207,6 +215,7 @@ local function makeBookRecord(meta, lecture_ctx)
         relpath = rel,
         book_id = meta.book_id,
         eid = meta.eid,
+        pending = pending,
         lecture_id = lecture_ctx and lecture_ctx.lecture_id or nil,
         tentative = lecture_ctx and lecture_ctx.tentative or false,
         exam_weight = lecture_ctx and tonumber(lecture_ctx.exam_weight) or 0,
@@ -266,6 +275,7 @@ local function buildLevelItems(drill)
                 relpath = art.relpath,
                 bytes = art.bytes,
                 revision = art.revision,
+                delivered = art.delivered,
             })
             all_records[#all_records + 1] = rec
             if art.relpath then all_records_by_rel[art.relpath] = rec end
@@ -298,6 +308,7 @@ local function buildLevelItems(drill)
                     book_id = bid,
                     relpath = rel,
                     bytes = m.bytes or art.bytes,
+                    delivered = (m.delivered ~= nil) and m.delivered or art.delivered,
                     read_status = m.read_status,
                     percent_read = m.percent_read,
                 }, {
@@ -395,7 +406,6 @@ local function buildLevelItems(drill)
                 filepath = BS.REMOTE_PREFIX .. "bulk/all",
                 title = T(_("Download all missing (%1)"), #missing_planned),
                 author = _("AMBOSS Bulk Download"),
-                series_name = _("Tap once to save offline"),
                 status = "new",
                 percent_finished = 0,
                 book_pct = 0,
@@ -572,7 +582,8 @@ function BS.nextDueSummary()
         local items = buildLevelItems({ kind = "lecture", lecture_id = sess.lecture_id })
         local real_items = {}
         for _j, r in ipairs(items) do
-            if not r.is_bulk_download then real_items[#real_items + 1] = r end
+            -- Pending (not yet built by the server) articles cannot be read, so they do not count as unread.
+            if not r.is_bulk_download and not r.pending then real_items[#real_items + 1] = r end
         end
         if #real_items > 0 then
             local fin = 0
@@ -649,6 +660,14 @@ BS.Spec = {
         end
         if book.local_path and lfs.attributes(book.local_path, "mode") == "file" then
             return book.local_path
+        end
+        if book.pending then
+            -- delivered == false in the plan: the server has not captured this article or built its ebook yet.
+            UIManager:show(InfoMessage:new{
+                text = T(_("%1 is not ready yet.\n\nAMBOSS ebooks are prepared on the server first; this planned article is still waiting there, so there is nothing to download until it is."), tostring(book.title)),
+                timeout = 5,
+            })
+            return true
         end
         if not (book.book_id and book.relpath) then
             UIManager:show(InfoMessage:new{ text = _("This planned article has not been captured on the server yet.") })

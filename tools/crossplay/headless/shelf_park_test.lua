@@ -119,6 +119,8 @@ step(3, function()
     local sw = shelf()
     check("fixed: the shelf is laid out for 1448x1072", sw and sw.dimen and sw.dimen.w == 1448 and sw.dimen.h == 1072,
         tostring(sw and sw.dimen))
+    check("fixed: the library's own saved rotation follows (next start is landscape too, not the old one)",
+        G_reader_settings:readSetting("fm_rotation_mode") == 1, tostring(G_reader_settings:readSetting("fm_rotation_mode")))
     shot("shelf-landscape-after-exit")
     shelf():_launchReader(book)
 end)
@@ -145,6 +147,8 @@ step(3, function()
     check("portrait exit from a landscape shelf parks", Park.isParked() and closes == 0 and #msgs == 0, stack())
     local sw = shelf()
     check("... and the shelf is upright, 1072x1448", Screen:getRotationMode() == 0 and sw and sw.dimen.w == 1072, tostring(sw and sw.dimen))
+    check("... and the library's saved rotation is upright again", G_reader_settings:readSetting("fm_rotation_mode") == 0,
+        tostring(G_reader_settings:readSetting("fm_rotation_mode")))
     shot("shelf-portrait-after-exit")
 end)
 run()

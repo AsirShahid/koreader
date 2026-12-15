@@ -227,6 +227,34 @@ function Lock.overlayPicture(path, w, h, keyed)
     return canvas, how
 end
 
+--- An opaque picture filling a w x h screen in the orientation the reader is held in (centre-cropped):
+-- a canvas for showOverlay, or nil. KOReader's own sleep screen turns the screen upright before it draws
+-- a picture, so a reader holding the Verta in landscape saw the picture on its side (Asir, Dec 15: the
+-- framed print in landscape). Every picture drawn here keeps the rotation.
+function Lock.fillPicture(path, w, h)
+    local RenderImage = require('ui/renderimage')
+    local ok, src = pcall(RenderImage.renderImageFile, RenderImage, path, false)
+    if not ok or not src then return nil end
+    if src:getType() ~= BB.TYPE_BBRGB32 then
+        local rgb = BB.new(src:getWidth(), src:getHeight(), BB.TYPE_BBRGB32)
+        rgb:blitFrom(src, 0, 0, 0, 0, src:getWidth(), src:getHeight())
+        src:free()
+        src = rgb
+    end
+    local sw, sh = src:getWidth(), src:getHeight()
+    local s = math.max(w / sw, h / sh)
+    local fw, fh = math.max(1, math.floor(sw * s + 0.5)), math.max(1, math.floor(sh * s + 0.5))
+    if fw ~= sw or fh ~= sh then
+        local scaled = RenderImage:scaleBlitBuffer(src, fw, fh, true)
+        src:free()
+        src = scaled
+    end
+    local canvas = BB.new(w, h, BB.TYPE_BBRGB32)
+    canvas:blitFrom(src, 0, 0, math.floor((fw - w) / 2), math.floor((fh - h) / 2), w, h)
+    src:free()
+    return canvas
+end
+
 local function step(fn, ...)
     local ok, result = pcall(fn, ...)
     if not ok then logger.warn('ButtonShortcuts LOCAL LOCK:', result); return end
@@ -447,11 +475,12 @@ function Lock:touchSwitch()
             pcall(ffi.cdef, 'int hw_touch_enable(int);')
             pcall(ffi.cdef, 'int TouchScreenEnable(bool onOff); bool IsTouchScreenEnabled(void);')
             local get = inkview.IsTouchScreenEnabled
-            -- The firmware's own switch first: PocketBook's keylock uses it (hw_set_keylock -> hw_touch_enable),
-            -- and it is the one the lock's own touch-off already goes through. TouchScreenEnable took the reader
-            -- down once with a book open (Dec 14, 15:14:06: the log ends at "TOUCH off" and the launcher started
-            -- KOReader again in the same second, no Lua traceback), so it stays only as the fallback.
-            -- A symbol this firmware does not have errors when it is looked up, so each is looked up on its own.
+            -- The firmware's own switch first: PocketBook's keylock uses it (hw_set_keylock -> hw_touch_enable).
+            -- Both it and TouchScreenEnable took KOReader down within a second when the button toggle called
+            -- them in a book (Dec 14, 15:14 and 22:41: the log ends at "TOUCH off", no traceback), so the toggle
+            -- no longer switches the panel at all (buttonshortcuts Core.stageTouch drops the gestures). This
+            -- switch stays for the lock, where it has worked at every sleep for weeks. A symbol this firmware
+            -- does not have errors when it is looked up, so each is looked up on its own.
             local hw, ts
             pcall(function() hw = inkview.hw_touch_enable end)
             pcall(function() ts = inkview.TouchScreenEnable end)
@@ -494,11 +523,24 @@ function Lock:showScreen()
     local screen = self.device.screen
     local w, h = screen:getWidth(), screen:getHeight()
     if kind and kind ~= 'disable' then
-        Screensaver:setup()
         local dir = G_reader_settings:readSetting('screensaver_dir') or ''
         local app = kind == 'random_image' and dir:sub(-#'/wallpapers/.sleep') == '/wallpapers/.sleep'
+        -- Held in landscape the sleep screen reads the landscape copies (.sleep-wide): a supplied picture
+        -- made for landscape is drawn from its own file, a picture of the reader's own was copied there as it
+        -- is (placed below), and a supplied picture made for portrait only has no copy: the page stays.
+        local wide_dir = app and (dir .. '-wide') or nil
+        local use_wide = wide_dir ~= nil and w > h and lfs.attributes(wide_dir, 'mode') == 'directory'
+        if use_wide then G_reader_settings:saveSetting('screensaver_dir', wide_dir) end
+        local okS, errS = pcall(Screensaver.setup, Screensaver)
+        if use_wide then G_reader_settings:saveSetting('screensaver_dir', dir) end
+        if not okS then logger.warn('ButtonShortcuts LOCAL LOCK: screensaver setup:', errS) end
         local label = app and 'wallpapers ' or ('KOReader sleep screen ' .. kind .. ' ')
         local file = Screensaver.image_file
+        if use_wide and not (file and file:find(wide_dir .. '/', 1, true) == 1) then
+            -- nothing of the chosen set has a landscape copy (portrait-only pictures): leave the page
+            pcall(Screensaver.cleanup, Screensaver)
+            return 'kept', label .. 'chosen set has no landscape copy; portrait only (the page stays)'
+        end
         if file and not Screensaver.image then
             local t0 = time.monotonic()
             local ok, image, how = pcall(Lock.overlayPicture, file, w, h, false)
@@ -510,6 +552,17 @@ function Lock:showScreen()
                     time.to_ms(time.monotonic() - t0))
             end
             if not ok then logger.warn('ButtonShortcuts LOCAL LOCK: could not read', file, image) end
+            -- Opaque, and the reader is holding the Verta in landscape: draw it here, filling the screen
+            -- upright, rather than let KOReader's sleep screen turn the device to portrait first (which
+            -- left the picture on its side). In portrait KOReader's own sleep screen still draws it.
+            if ok and not image and w > h then
+                local filled = Lock.fillPicture(file, w, h)
+                if filled then
+                    Screensaver:cleanup()
+                    self:showOverlay(filled, w, h)
+                    return 'filled', string.format('%s%s filling the screen (opaque, landscape)', label, file)
+                end
+            end
         end
         Screensaver:show()
         return 'screensaver', label .. tostring(Screensaver.image_file or '')
@@ -574,15 +627,12 @@ function Lock:wake(key_name)
     self.locked, self.down, self.last = false, nil, now()
     local pd = device:getPowerDevice()
     if self.light and self.light > 0 then step(pd.setIntensityHW, pd, self.light) end
-    local touch_back, touch_kept = false, false
+    local touch_back = false
     if self.touch_off then
-        if self.core and self.core.touch_user_off then
-            -- The user turned touch off with the buttons before the lock: the wake does not undo that.
-            touch_kept = true
-        else
-            local touch = self:touchSwitch()
-            touch_back = touch ~= nil and step(touch.set, true) ~= nil
-        end
+        -- The panel goes back on at every wake. Turning touch off with the buttons is a gesture filter now
+        -- (Core.stageTouch), not the panel: leaving the panel off here would leave the reader without touch.
+        local touch = self:touchSwitch()
+        touch_back = touch ~= nil and step(touch.set, true) ~= nil
         self.touch_off = false
     end
     step(device.input.resetState, device.input)
@@ -606,7 +656,7 @@ function Lock:wake(key_name)
     end
     logger.info(string.format('ButtonShortcuts LOCAL WAKE: %s; %.1f s locked, about %.1f s CPU standby; light %s restored%s%s',
         key_name or 'power', time.to_s(elapsed), math.max(0, time.to_s(elapsed - (time.monotonic() - self.mono))),
-        tostring(self.light), touch_back and '; touch panel on' or (touch_kept and '; touch panel stays off (you turned it off)' or ''), sleeps))
+        tostring(self.light), touch_back and '; touch panel on' or '', sleeps))
 end
 
 function Lock:consume(handler, event)

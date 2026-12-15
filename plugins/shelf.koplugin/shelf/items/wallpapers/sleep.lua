@@ -17,6 +17,8 @@ function Sleep.paths(root)
     return {
         library = lib,
         sleep = lib .. "/.sleep",
+        wide = lib .. "/.wide",
+        sleep_wide = lib .. "/.sleep-wide",
         pack = lib .. "/.pack",
         pack_file = lib .. "/.pack/wallpapers.dat",
         thumbs = lib .. "/.thumbs",
@@ -24,6 +26,35 @@ function Sleep.paths(root)
 end
 
 local function mode(lfs, path) return lfs.attributes(path, "mode") end
+
+local function readList(path)
+    local out = {}
+    local f = io.open(path, "r")
+    if not f then return out end
+    for line in f:lines() do
+        if line ~= "" then out[line] = true end
+    end
+    f:close()
+    return out
+end
+
+--- Puts the landscape copy of one chosen picture in place (or takes it out):
+--  * a supplied picture with a landscape file: that file;
+--  * a picture of the reader's own: the picture itself (the lock places it in landscape);
+--  * a supplied picture made for portrait only (listed in .wide/.portrait-only): nothing, so the lock leaves
+--    the page alone in landscape.
+function Sleep.syncWide(env, paths, name, portrait_only)
+    local dst = paths.sleep_wide .. "/" .. name
+    local src = paths.wide .. "/" .. name
+    if mode(env.lfs, src) ~= "file" then
+        src = (not (portrait_only or {})[name]) and (paths.library .. "/" .. name) or nil
+    end
+    if not src or mode(env.lfs, src) ~= "file" then
+        os.remove(dst)
+        return true
+    end
+    return Sleep.copyFile(src, dst)
+end
 
 function Sleep.mkdirs(env, ...)
     for _i, p in ipairs({ ... }) do
@@ -103,7 +134,7 @@ end
 --- Removes leftover .part files from the folders this app writes to.
 function Sleep.sweepPartFiles(env, paths)
     local swept = 0
-    for _i, dir in ipairs({ paths.library, paths.sleep, paths.pack, paths.thumbs }) do
+    for _i, dir in ipairs({ paths.library, paths.sleep, paths.sleep_wide, paths.wide, paths.pack, paths.thumbs }) do
         if mode(env.lfs, dir) == "directory" then
             for name in env.lfs.dir(dir) do
                 if name:sub(-5) == ".part" and mode(env.lfs, dir .. "/" .. name) == "file" then
@@ -140,18 +171,31 @@ function Sleep.commit(env, paths, want)
     for _i, name in ipairs(remove) do
         os.remove(paths.sleep .. "/" .. name)
     end
+    -- the landscape copies the Verta lock reads when the reader is in landscape
+    local okw, errw = Sleep.mkdirs(env, paths.sleep_wide)
+    if not okw then return false, errw end
+    local portrait_only = readList(paths.wide .. "/.portrait-only")
+    local have_w = Sleep.listPictures(env, paths.sleep_wide)
+    local _add_w, remove_w = Core.diff(have_w, want)
+    for _i, name in ipairs(remove_w) do os.remove(paths.sleep_wide .. "/" .. name) end
+    for _i, name in ipairs(want) do
+        local okc, why = Sleep.syncWide(env, paths, name, portrait_only)
+        if not okc then return false, why end
+    end
     -- anything else in the folder that is not a picture we manage (stray .part files)
     Sleep.sweepPartFiles(env, paths)
     return true
 end
 
 --- Copies every chosen picture again from the library (when it is still there), so pictures made again at
--- another size reach the sleep screen. Returns how many were copied.
+-- another size reach the sleep screen, and puts the landscape copies in step. Returns how many were copied.
 function Sleep.refreshChosen(env, paths)
     local n = 0
+    local portrait_only = readList(paths.wide .. "/.portrait-only")
     for _i, name in ipairs(Sleep.listChosen(env, paths)) do
         local src = paths.library .. "/" .. name
         if mode(env.lfs, src) == "file" and Sleep.copyFile(src, paths.sleep .. "/" .. name) then n = n + 1 end
+        Sleep.syncWide(env, paths, name, portrait_only)
     end
     return n
 end
@@ -197,9 +241,14 @@ function Sleep.restoreSettings(env, prev)
     return true
 end
 
---- Removes every copy from the sleep folder.
+--- Removes every copy from the sleep folders (portrait and landscape).
 function Sleep.clearSleepFolder(env, paths)
     for _i, name in ipairs(Sleep.listChosen(env, paths)) do os.remove(paths.sleep .. "/" .. name) end
+    if mode(env.lfs, paths.sleep_wide) == "directory" then
+        for _i, name in ipairs(Sleep.listPictures(env, paths.sleep_wide)) do
+            os.remove(paths.sleep_wide .. "/" .. name)
+        end
+    end
 end
 
 --- Free bytes on the storage root, or nil when it cannot be told.
