@@ -107,7 +107,7 @@ Your own pictures: put PNG, JPG, BMP or GIF files in the wallpapers folder, or t
 
 The built-in set is 21 pictures. They download once (about 1 MB over Wi-Fi) and are kept, so a deleted one comes back with Get missing, without Wi-Fi.
 
-Four Pokémon pictures come with CrossPlay and are copied into the folder the first time the app opens. REFRESH, at the bottom left of the grid, looks at the folder again.
+Seventeen pictures come with CrossPlay (Pokémon 1 to 14, Peeking Cat, Humpback Whale, Starry Night). They are copied into the folder the first time the app opens, and all of them are see-through: the page shows around and through them, in either orientation. REFRESH, at the bottom left of the grid, looks at the folder again.
 
 Choosing a picture sets the sleep screen to "random image from a folder" and turns the sleep message off. Stop using wallpapers (in the menu) puts your old settings back.
 
@@ -177,6 +177,12 @@ function Wallpapers:setup()
     self.shipped = Ship.install(self.env, self.paths)
     self:computeWarning()
     self:scan()
+    -- The sleep screen holds copies: a picture copied in again (the shipped set changed, or a picture was
+    -- made again) has to reach them, or the lock keeps showing what was there before.
+    if self.shipped > 0 and #self.chosen > 0 then
+        local okr, n = pcall(Sleep.refreshChosen, self.env, self.paths)
+        if okr and n > 0 then logger.info("wallpapers: refreshed " .. n .. " chosen picture(s) for the sleep screen") end
+    end
     self.view = #self.names == 0 and "offer" or "grid"
     self:refreshStatus()
     -- The sleep screen was already ours: bring its settings up to date (crop to fill, Core.choiceFor).
@@ -302,7 +308,7 @@ function Wallpapers:rescanAll()
     self:scan()
     self:rebuild()
     if added > 0 then
-        self.flash = string.format(_("%d new pictures added."), added)
+        self.flash = string.format(_("%d pictures added or updated."), added)
     else
         self.flash = _("List refreshed.")
     end
@@ -973,7 +979,7 @@ function Wallpapers:press(id)
         local added = Ship.install(self.env, self.paths)
         self:scan()
         self:setView(#self.names == 0 and "add" or "grid")
-        if added > 0 then self.flash = string.format(_("%d new pictures added."), added) end
+        if added > 0 then self.flash = string.format(_("%d pictures added or updated."), added) end
     end
 end
 

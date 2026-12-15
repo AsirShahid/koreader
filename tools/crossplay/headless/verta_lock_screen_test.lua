@@ -1,5 +1,7 @@
 -- Direct boot: what the lock shows, headless at the Verta's size.
---   1. The Wallpapers app's choice (written through the app's own Sleep.commit/applySettings) is the sleep screen.
+--   1. The Wallpapers app's choice (written through the app's own Sleep.commit/applySettings) is the sleep screen:
+--      a see-through picture is drawn over the page in the reader's orientation; an opaque one is KOReader's
+--      sleep screen in portrait, and the lock draws it filling the screen when the reader is in landscape.
 --   2. With no KOReader picture set, the firmware's own lock picture (taskmgr_lock_background.bmp) is drawn over the
 --      page, #808040 transparent, like PocketBook draws it.
 --   3. With neither, KOReader's standard "Sleeping" message.
@@ -102,8 +104,9 @@ UI:scheduleIn(1.5, function()
     local env = { root = root, settings = G_reader_settings, lfs = lfs }
     local paths = Sleep.paths(root)
     assert(Sleep.mkdirs(env, paths.library))
-    -- An opaque picture (KOReader's logo is 20% transparent and would be drawn see-through over the page,
-    -- verta_lock_seethrough_test.lua): this case is KOReader's own sleep screen.
+    -- An opaque picture: in portrait it is KOReader's own sleep screen (above); held in landscape the lock
+    -- draws it itself, filling the screen upright. It used to fall back to KOReader's sleep screen, which
+    -- turned the device to portrait first, leaving the picture on its side (Asir, Dec 15).
     do
         local ffi = require('ffi')
         local Png = require('ffi/png')
@@ -119,18 +122,20 @@ UI:scheduleIn(1.5, function()
     -- A firmware picture is also present: the app's choice must win.
     writeBmp(fw .. '/taskmgr_lock_background.bmp', Screen:getWidth(), Screen:getHeight(), { x = 100, y = 100, w = 200, h = 200 })
 
-    Screen:setRotationMode(1) -- a landscape page: the picture turns upright, the page comes back turned
+    Screen:setRotationMode(1) -- a landscape page: the picture fills the screen upright, the rotation stays
     UI:setDirty('all', 'full'); UI:forceRePaint()
     tap('Menu')
     UI:forceRePaint()
-    local Screensaver = require('ui/screensaver')
     local top = UI:getTopmostVisibleWidget()
-    check('Wallpapers picture is the sleep screen', top and top.name == 'ScreenSaver' and lock.locked, top and top.name)
-    check('it is the picture from the app folder', (Screensaver.image_file or ''):find(paths.sleep, 1, true) == 1,
-        tostring(Screensaver.image_file))
-    check('log names the sleep screen it drew', (logged('LOCAL LOCK') or ''):find('screen: wallpapers', 1, true),
-        logged('LOCAL LOCK'))
-    check('portrait for the picture', Screen:getRotationMode() == 0)
+    check('Wallpapers picture is the sleep screen', top ~= nil and top ~= prior and lock.locked
+        and lock.visual_kind == 'filled', tostring(lock.visual_kind) .. ' ' .. tostring(top and top.name))
+    check('log names the sleep screen it drew', (logged('LOCAL LOCK') or ''):find('screen: wallpapers', 1, true)
+        and (logged('LOCAL LOCK') or ''):find('cat.png', 1, true), logged('LOCAL LOCK'))
+    check('landscape: the rotation is kept for the picture', Screen:getRotationMode() == 1, tostring(Screen:getRotationMode()))
+    local lw, lh = Screen:getWidth(), Screen:getHeight()
+    check('... the picture fills the screen upright: dark left, light right',
+        gray(math.floor(lw / 4), math.floor(lh / 2)) < 90 and gray(math.floor(3 * lw / 4), math.floor(lh / 2)) > 160,
+        gray(math.floor(lw / 4), math.floor(lh / 2)) .. ' ' .. gray(math.floor(3 * lw / 4), math.floor(lh / 2)))
     Screen:shot(shots .. '/wallpapers.png')
     tap('LPgFwd')
     check('page keys still ignored under the picture', lock.locked and UI:getTopmostVisibleWidget() == top)
@@ -138,10 +143,20 @@ UI:scheduleIn(1.5, function()
     UI:forceRePaint()
     check('wake closes the picture and the light returns', not lock.locked and light == 26
         and UI:getTopmostVisibleWidget() == prior)
-    check('the page turns back to landscape', Screen:getRotationMode() == 1, tostring(Screen:getRotationMode()))
+    check('the page is still landscape', Screen:getRotationMode() == 1, tostring(Screen:getRotationMode()))
     check('KOReader is out of screensaver mode', Device.screen_saver_mode == false)
     Screen:setRotationMode(0)
     UI:setDirty('all', 'full'); UI:forceRePaint()
+
+    -- An opaque picture in portrait is still KOReader's own sleep screen.
+    sleepTap()
+    UI:forceRePaint()
+    local ptop = UI:getTopmostVisibleWidget()
+    check('portrait: an opaque picture is KOReader sleep screen', lock.visual_kind == 'screensaver'
+        and ptop and ptop.name == 'ScreenSaver', tostring(lock.visual_kind) .. ' ' .. tostring(ptop and ptop.name))
+    tap('Menu')
+    UI:forceRePaint()
+    check('portrait: wake closes it', not lock.locked and not Device.screen_saver_mode)
 
     -- 2. No KOReader picture: the firmware's lock picture over the page.
     G_reader_settings:saveSetting('screensaver_type', 'disable')

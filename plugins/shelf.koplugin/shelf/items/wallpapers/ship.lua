@@ -18,7 +18,10 @@ local Sleep = require("shelf/items/wallpapers/sleep")
 local Ship = {}
 
 -- Bump when the set changes, so an installed app re-copies on the next open.
-Ship.VERSION = 3
+-- 4 (Dec 15): Charizard, the Humpback and Starry Night are ink on clear paper, Snorlax is a cutout; all
+-- seventeen are now see-through and so come up in landscape on the Verta lock (the opaque ones fell back to
+-- KOReader's sleep screen, which turned the device upright and showed them on their side).
+Ship.VERSION = 4
 
 Ship.files = {
     "Pokemon 1 Bulbasaur.png",
@@ -40,7 +43,25 @@ Ship.files = {
     "Starry Night.png",
 }
 
---- The folder next to this file.
+local function sameBytes(a, b)
+    local fa, fb = io.open(a, "rb"), io.open(b, "rb")
+    if not fa or not fb then
+        if fa then fa:close() end
+        if fb then fb:close() end
+        return false
+    end
+    local same = true
+    while true do
+        local ca, cb = fa:read(65536), fb:read(65536)
+        if ca ~= cb then same = false break end
+        if not ca then break end
+    end
+    fa:close()
+    fb:close()
+    return same
+end
+
+-- The folder next to this file.
 function Ship.dir()
     local here = debug.getinfo(1, "S").source:match("^@(.*)/[^/]+$")
     return (here or ".") .. "/crossplay"
@@ -64,7 +85,8 @@ local function writeMarker(path, version)
     return true
 end
 
---- Copies every shipped picture the library does not have. Returns the number written (0 when up to date).
+--- Copies every shipped picture the library does not have, and copies again one whose bytes changed
+-- since it was made (a picture given a new treatment). Returns the number written (0 when up to date).
 function Ship.install(env, paths)
     local src = Ship.dir()
     local marker = paths.library .. "/" .. MARKER
@@ -78,8 +100,9 @@ function Ship.install(env, paths)
     local written = 0
     for _i, name in ipairs(want) do
         local dst = paths.library .. "/" .. name
-        if lfs.attributes(dst, "mode") ~= "file" then
-            local copied, why = Sleep.copyFile(src .. "/" .. name, dst)
+        local srcf = src .. "/" .. name
+        if lfs.attributes(dst, "mode") ~= "file" or not sameBytes(srcf, dst) then
+            local copied, why = Sleep.copyFile(srcf, dst)
             if copied then
                 written = written + 1
             else

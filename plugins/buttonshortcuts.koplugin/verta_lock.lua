@@ -227,6 +227,34 @@ function Lock.overlayPicture(path, w, h, keyed)
     return canvas, how
 end
 
+--- An opaque picture filling a w x h screen in the orientation the reader is held in (centre-cropped):
+-- a canvas for showOverlay, or nil. KOReader's own sleep screen turns the screen upright before it draws
+-- a picture, so a reader holding the Verta in landscape saw the picture on its side (Asir, Dec 15: the
+-- framed print in landscape). Every picture drawn here keeps the rotation.
+function Lock.fillPicture(path, w, h)
+    local RenderImage = require('ui/renderimage')
+    local ok, src = pcall(RenderImage.renderImageFile, RenderImage, path, false)
+    if not ok or not src then return nil end
+    if src:getType() ~= BB.TYPE_BBRGB32 then
+        local rgb = BB.new(src:getWidth(), src:getHeight(), BB.TYPE_BBRGB32)
+        rgb:blitFrom(src, 0, 0, 0, 0, src:getWidth(), src:getHeight())
+        src:free()
+        src = rgb
+    end
+    local sw, sh = src:getWidth(), src:getHeight()
+    local s = math.max(w / sw, h / sh)
+    local fw, fh = math.max(1, math.floor(sw * s + 0.5)), math.max(1, math.floor(sh * s + 0.5))
+    if fw ~= sw or fh ~= sh then
+        local scaled = RenderImage:scaleBlitBuffer(src, fw, fh, true)
+        src:free()
+        src = scaled
+    end
+    local canvas = BB.new(w, h, BB.TYPE_BBRGB32)
+    canvas:blitFrom(src, 0, 0, math.floor((fw - w) / 2), math.floor((fh - h) / 2), w, h)
+    src:free()
+    return canvas
+end
+
 local function step(fn, ...)
     local ok, result = pcall(fn, ...)
     if not ok then logger.warn('ButtonShortcuts LOCAL LOCK:', result); return end
@@ -510,6 +538,17 @@ function Lock:showScreen()
                     time.to_ms(time.monotonic() - t0))
             end
             if not ok then logger.warn('ButtonShortcuts LOCAL LOCK: could not read', file, image) end
+            -- Opaque, and the reader is holding the Verta in landscape: draw it here, filling the screen
+            -- upright, rather than let KOReader's sleep screen turn the device to portrait first (which
+            -- left the picture on its side). In portrait KOReader's own sleep screen still draws it.
+            if ok and not image and w > h then
+                local filled = Lock.fillPicture(file, w, h)
+                if filled then
+                    Screensaver:cleanup()
+                    self:showOverlay(filled, w, h)
+                    return 'filled', string.format('%s%s filling the screen (opaque, landscape)', label, file)
+                end
+            end
         end
         Screensaver:show()
         return 'screensaver', label .. tostring(Screensaver.image_file or '')
