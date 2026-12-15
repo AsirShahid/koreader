@@ -179,12 +179,7 @@ function Wallpapers:setup()
     self.shipped = Ship.install(self.env, self.paths)
     self:computeWarning()
     self:scan()
-    -- The sleep screen holds copies: a picture copied in again (the shipped set changed, or a picture was
-    -- made again) has to reach them, or the lock keeps showing what was there before.
-    if self.shipped > 0 and #self.chosen > 0 then
-        local okr, n = pcall(Sleep.refreshChosen, self.env, self.paths)
-        if okr and n > 0 then logger.info("wallpapers: refreshed " .. n .. " chosen picture(s) for the sleep screen") end
-    end
+    -- Ship.install also refreshes the chosen files, even on landscape-only updates.
     self.view = #self.names == 0 and "offer" or "grid"
     self:refreshStatus()
     -- The sleep screen was already ours: bring its settings up to date (crop to fill, Core.choiceFor).

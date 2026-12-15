@@ -20,7 +20,8 @@ local Ship = {}
 -- Bump when the set changes, so an installed app re-copies on the next open.
 -- 5 (Dec 15): a landscape copy for fourteen of the seventeen (crossplay/wide); Charizard, the Humpback and
 -- Starry Night are portrait only.
-Ship.VERSION = 5
+-- 6: reposition Abra and restore Pikachu ears; populate .sleep-wide on older installs.
+Ship.VERSION = 6
 
 Ship.files = {
     "Pokemon 1 Bulbasaur.png",
@@ -121,6 +122,7 @@ function Ship.install(env, paths)
                 written = written + 1
             else
                 logger.warn("wallpapers: shipped picture not copied", name, why)
+                return written
             end
         end
     end
@@ -136,7 +138,10 @@ function Ship.install(env, paths)
             if not po[name] and lfs.attributes(wsrc, "mode") == "file" then
                 if lfs.attributes(wdst, "mode") ~= "file" or not sameBytes(wsrc, wdst) then
                     local copied, why = Sleep.copyFile(wsrc, wdst)
-                    if not copied then logger.warn("wallpapers: landscape picture not copied", name, why) end
+                    if not copied then
+                        logger.warn("wallpapers: landscape picture not copied", name, why)
+                        return written
+                    end
                 end
             elseif lfs.attributes(wdst, "mode") == "file" then
                 os.remove(wdst)
@@ -149,6 +154,14 @@ function Ship.install(env, paths)
         end
     else
         logger.warn("wallpapers: no landscape folder", errw)
+        return written
+    end
+    -- One upgrade path for startup and the app. Even if no portrait changed, the selected
+    -- wide copies may have changed. Only advance the marker after both folders are current.
+    local _, refresh_err = Sleep.refreshChosen(env, paths)
+    if refresh_err then
+        logger.warn("wallpapers: chosen copies not refreshed, retrying next start", refresh_err)
+        return written
     end
     writeMarker(marker, Ship.VERSION)
     if written > 0 then logger.info("wallpapers: added " .. written .. " shipped picture(s)") end

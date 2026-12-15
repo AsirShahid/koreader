@@ -32,8 +32,7 @@ function WallpaperUpdate.refresh(root)
     local lfs = require("libs/libkoreader-lfs")
     local env = { root = root, settings = G_reader_settings, lfs = lfs }
     local n = Ship.install(env, paths)
-    if n > 0 then
-        pcall(Sleep.refreshChosen, env, paths)
+    if Ship.installed(paths) == Ship.VERSION then
         logger.info(string.format("wallpapers: set %s to %s at start, %d picture(s) copied in",
             tostring(have), tostring(Ship.VERSION), n))
     end

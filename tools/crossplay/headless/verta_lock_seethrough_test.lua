@@ -359,6 +359,22 @@ UI:scheduleIn(1.5, function()
             .. ' vs ' .. page_before)
     Screen:shot(shots .. '/landscape-wide-file.png')
     wake()
+    -- The actual selected files, on both landscape rotations, through the lock and the renderer.
+    Ship.install(env, paths)
+    for _, item in ipairs({ {'Pokemon 3 Abra.png', 'abra'}, {'Pokemon 13 Pikachu.png', 'pikachu'} }) do
+        choose(item[1])
+        for _, rot in ipairs({3, 1}) do
+            Screen:setRotationMode(rot)
+            UI:setDirty('all', 'full'); UI:forceRePaint()
+            sleepTap()
+            local used = logged('LOCAL LOCK: POWER') or ''
+            check('landscape ' .. rot .. ': ' .. item[2] .. ' uses selected wide file at 1:1',
+                lock.visual_kind == 'seethrough' and used:find('/.sleep-wide/' .. item[1], 1, true)
+                and VertaLock.last_place.s == 1 and Screen:getRotationMode() == rot, used)
+            Screen:shot(shots .. '/' .. item[2] .. '-' .. rot .. '.png')
+            wake()
+        end
+    end
     -- portrait-only supplied picture: no copy in .sleep-wide, the page stays as it is
     local pf = io.open(paths.wide .. '/.portrait-only', 'w')
     pf:write('charizard.png\n')

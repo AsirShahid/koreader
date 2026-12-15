@@ -190,12 +190,20 @@ end
 --- Copies every chosen picture again from the library (when it is still there), so pictures made again at
 -- another size reach the sleep screen, and puts the landscape copies in step. Returns how many were copied.
 function Sleep.refreshChosen(env, paths)
+    -- Older installs only have .sleep. A startup upgrade does not go through Sleep.commit.
+    local ok, err = Sleep.mkdirs(env, paths.sleep_wide)
+    if not ok then return 0, err end
     local n = 0
     local portrait_only = readList(paths.wide .. "/.portrait-only")
     for _i, name in ipairs(Sleep.listChosen(env, paths)) do
         local src = paths.library .. "/" .. name
-        if mode(env.lfs, src) == "file" and Sleep.copyFile(src, paths.sleep .. "/" .. name) then n = n + 1 end
-        Sleep.syncWide(env, paths, name, portrait_only)
+        if mode(env.lfs, src) == "file" then
+            local copied, why = Sleep.copyFile(src, paths.sleep .. "/" .. name)
+            if not copied then return n, why end
+            n = n + 1
+        end
+        local synced, why = Sleep.syncWide(env, paths, name, portrait_only)
+        if not synced then return n, why end
     end
     return n
 end

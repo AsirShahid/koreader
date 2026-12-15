@@ -128,6 +128,42 @@ UIManager:scheduleIn(1.5, function()
     check("at start, a changed set is copied in", refreshed == 1, tostring(refreshed))
     check("... and the set marker follows", Ship.installed(paths) == Ship.VERSION, tostring(Ship.installed(paths)))
 
+    -- Legacy install: portrait chosen, no .sleep-wide directory. Only landscape art changed.
+    local a, p = "Pokemon 3 Abra.png", "Pokemon 13 Pikachu.png"
+    assert(Sleep.mkdirs(env, paths.sleep))
+    for _, name in ipairs({a, p}) do
+        assert(Sleep.copyFile(paths.library .. "/" .. name, paths.sleep .. "/" .. name))
+        assert(Sleep.copyFile(paths.library .. "/" .. name, paths.wide .. "/" .. name))
+    end
+    Ship.VERSION = Ship.VERSION + 1
+    Update.refresh(root)
+    for _, name in ipairs({a, p}) do
+        local dst = paths.sleep_wide .. "/" .. name
+        check("upgrade without opening Wallpapers: " .. name, lfs.attributes(dst, "size") == lfs.attributes(src .. "/wide/" .. name, "size"))
+    end
+    local before = Ship.installed(paths)
+    Ship.VERSION = Ship.VERSION + 1
+    local sync = Sleep.syncWide
+    Sleep.syncWide = function() return false, "simulated copy failure" end
+    Update.refresh(root)
+    check("failed landscape copy does not advance version", Ship.installed(paths) == before)
+    Sleep.syncWide = sync
+    Update.refresh(root)
+    check("next start retries the landscape copy", Ship.installed(paths) == Ship.VERSION)
+    local stack = RI:renderImageFile(src .. "/wide/" .. a, false)
+    local edge = 0
+    for y=0,1071 do if stack:getPixel(1447,y):getColorRGB32().alpha > 127 then edge = edge + 1 end end
+    check("Abra: stack flush with right edge", edge > 400, tostring(edge))
+    stack:free()
+    local pika = RI:renderImageFile(src .. "/wide/" .. p, false)
+    local first = {1072,1072}
+    for y=0,250 do for x=0,1447 do
+        local i = x < 724 and 1 or 2
+        local c = pika:getPixel(x,y):getColorRGB32()
+        if c.alpha > 127 and c.r < 100 then first[i] = math.min(first[i],y) end
+    end end
+    check("Pikachu: both ears with headroom", math.min(unpack(first)) >= 55 and math.max(unpack(first)) < 180, table.concat(first, ","))
+    pika:free()
     os.execute("rm -rf '" .. base .. "'")
     if failed == 0 then
         io.stderr:write("WALLPAPERS SHIP PASS\n")
