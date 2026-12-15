@@ -157,12 +157,12 @@ UIManager:scheduleIn(1.5, function()
     stack:free()
     local pika = RI:renderImageFile(src .. "/wide/" .. p, false)
     local first = {1072,1072}
-    for y=0,250 do for x=0,1447 do
+    for y=0,400 do for x=0,1447 do
         local i = x < 724 and 1 or 2
         local c = pika:getPixel(x,y):getColorRGB32()
         if c.alpha > 127 and c.r < 100 then first[i] = math.min(first[i],y) end
     end end
-    check("Pikachu: both ears with headroom", math.min(unpack(first)) >= 25 and math.max(unpack(first)) < 180, table.concat(first, ","))
+    check("Pikachu: full portrait scaled down, both ears headroom", math.min(unpack(first)) >= 200 and math.max(unpack(first)) < 350, table.concat(first, ","))
     pika:free()
     os.execute("rm -rf '" .. base .. "'")
     if failed == 0 then
