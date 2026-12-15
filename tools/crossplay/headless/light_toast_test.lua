@@ -253,6 +253,58 @@ clears("two toasts at once (stacked)", function()
     dispatch({ increase_frontlight_warmth = 5 })
 end)
 
+-- Timed InfoMessage also holds standby, clears on schedule, and flashes its box.
+sc("timed InfoMessage holds standby and clears", { act = function()
+    local InfoMessage = require("ui/widget/infomessage")
+    local im = InfoMessage:new{ text = "Saved bookmark", timeout = 1.5 }
+    UIManager:show(im)
+end, observe = function(o)
+    check("timed InfoMessage: held standby during show", o.held == 0 and o.hist[#o.hist] == true, histstr(o.hist))
+    local InfoMessage = require("ui/widget/infomessage")
+    local open_im = false
+    for _, e in ipairs(UIManager._window_stack) do
+        if getmetatable(e.widget) == InfoMessage then open_im = true end
+    end
+    check("timed InfoMessage: closed on schedule", not open_im)
+end })
+
+-- Light.installRegionalFlash routes monochrome flashui through inkview.PartialUpdateHQ.
+sc("regional flash routes flashui to PartialUpdateHQ", { act = function()
+    local Screen = Device.screen
+    local hq_calls = {}
+    local orig_load = ffi.load
+    local stub_iv = setmetatable({}, {
+        __index = function(_, k)
+            if k == "PartialUpdateHQ" then
+                return function(x, y, w, h) hq_calls[#hq_calls + 1] = { x, y, w, h } end
+            end
+            return function() end
+        end
+    })
+    ffi.load = function(name, ...)
+        if name == "inkview" then return stub_iv end
+        return orig_load(name, ...)
+    end
+    package.loaded["ffi/inkview"] = stub_iv
+    local orig_color = Device.hasColorScreen
+    local orig_rfui = Screen.refreshFlashUIImp
+    local orig_flag = Screen._crossplay_regional_flash
+    Device.hasColorScreen = function() return false end
+    Screen._crossplay_regional_flash = nil
+    Screen.refreshFlashUIImp = Screen.refreshFlashUIImp or function() end
+    local ok = Light.installRegionalFlash(Device)
+    check("Light.installRegionalFlash installs on monochrome PocketBook", ok == true)
+    local fb = { bb = Blitbuffer.new(1072, 1448) }
+    local ok_call, err_call = pcall(Screen.refreshFlashUIImp, fb, 10, 20, 200, 80, false)
+    check("regional flash called PartialUpdateHQ with rect", ok_call and #hq_calls == 1 and hq_calls[1][3] == 200 and hq_calls[1][4] == 80,
+        ok_call and (#hq_calls > 0 and table.concat(hq_calls[1], ",") or "0 calls") or tostring(err_call))
+    Screen.refreshFlashUIImp = orig_rfui
+    Screen._crossplay_regional_flash = orig_flag
+    Device.hasColorScreen = orig_color
+    ffi.load = orig_load
+    package.loaded["ffi/inkview"] = nil
+end, observe = function() end })
+
 -- A tap while the toast is up closes it at once (KOReader's own toast rule) and gives the hold back once.
 sc("a touch closes the toast early", { act = function()
     dispatch({ toggle_frontlight = true })

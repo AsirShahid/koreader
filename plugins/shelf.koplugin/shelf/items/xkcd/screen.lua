@@ -1113,7 +1113,7 @@ function XKCD:fetchComic(num)
 end
 
 function XKCD:online(label, fn)
-    NetworkMgr:runWhenOnline(function() self:think(fn, label) end)
+    require("shelf/lib/netmeter").runOnline(function() self:think(fn, label) end, label or "xkcd")
 end
 
 -- Update --------------------------------------------------------------------------------------------------------------------------------------------------------------

@@ -298,7 +298,7 @@ end
 
 function Connections:getPuzzles()
     if self.busy then return end
-    NetworkMgr:runWhenOnline(function() self:fetchArchive() end)
+    require("shelf/lib/netmeter").runOnline(function() self:fetchArchive() end, "Connections puzzle download")
 end
 
 function Connections:fetchArchive()

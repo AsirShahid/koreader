@@ -1020,12 +1020,11 @@ function Wallpapers:startFetch(opts)
     if Core.packCount(fileSize(self.paths.pack_file)) then
         return self:beginFetch(opts, true)
     end
-    local NetworkMgr = require("ui/network/manager")
-    NetworkMgr:runWhenOnline(function()
+    require("shelf/lib/netmeter").runOnline(function()
         -- the screen may have been closed while Wi-Fi came up
         if self._closed then return end
         self:beginFetch(opts, false)
-    end)
+    end, "Wallpaper fetch")
 end
 
 function Wallpapers:beginFetch(opts, have_pack)

@@ -283,7 +283,7 @@ end
 
 function Wordle:getPuzzles()
     if self.busy then return end
-    NetworkMgr:runWhenOnline(function() self:fetchPuzzles() end)
+    require("shelf/lib/netmeter").runOnline(function() self:fetchPuzzles() end, "Wordle puzzle download")
 end
 
 function Wordle:progress(text)

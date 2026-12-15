@@ -708,7 +708,12 @@ BS.Spec = {
         if os.getenv("AMBOSS_HEADLESS_DIRECT") == "1" then
             doDownload()
         else
-            NetworkMgr:runWhenOnline(doDownload)
+            local ok_nw, NW = pcall(require, "crossplay_nativewifi")
+            if ok_nw and type(NW) == "table" and type(NW.runManual) == "function" then
+                NW.runManual(doDownload, "AMBOSS article download")
+            else
+                NetworkMgr:runWhenOnline(doDownload)
+            end
         end
         return true
     end,

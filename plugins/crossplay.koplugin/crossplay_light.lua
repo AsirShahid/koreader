@@ -285,32 +285,95 @@ end
 function Light.installToasts(Device)
     Device = Device or require("device")
     local Notification = require("ui/widget/notification")
-    if Notification._crossplay_toasts then return false end
+    local InfoMessage = require("ui/widget/infomessage")
+    if Notification._crossplay_toasts and InfoMessage._crossplay_toasts then return false end
     if not Caps.has("pocketbook", Device) then return false end
     local UIManager = require("ui/uimanager")
-    Notification._crossplay_toasts = true
 
-    local show, close = Notification.onShow, Notification.onCloseWidget
-    Notification.onShow = function(self)
-        local r = show(self)
-        if self.timeout and not self._crossplay_standby_held then
-            self._crossplay_standby_held = true
-            UIManager:preventStandby()
+    if not Notification._crossplay_toasts then
+        Notification._crossplay_toasts = true
+        local show, close = Notification.onShow, Notification.onCloseWidget
+        Notification.onShow = function(self)
+            local r = show(self)
+            if self.timeout and not self._crossplay_standby_held then
+                self._crossplay_standby_held = true
+                UIManager:preventStandby()
+            end
+            return r
         end
-        return r
+        Notification.onCloseWidget = function(self)
+            close(self)
+            if self._crossplay_standby_held then
+                self._crossplay_standby_held = nil
+                pcall(UIManager.allowStandby, UIManager)
+            end
+            local dimen = self.frame and self.frame.dimen
+            if dimen then
+                UIManager:setDirty(nil, function() return "flashui", dimen end)
+            end
+        end
     end
-    Notification.onCloseWidget = function(self)
-        close(self)
-        if self._crossplay_standby_held then
-            self._crossplay_standby_held = nil
-            pcall(UIManager.allowStandby, UIManager)
+
+    if not InfoMessage._crossplay_toasts then
+        InfoMessage._crossplay_toasts = true
+        local im_show, im_close = InfoMessage.onShow, InfoMessage.onCloseWidget
+        InfoMessage.onShow = function(self)
+            local needs_hold = (self.timeout ~= nil) or (self.show_delay ~= nil and self.invisible)
+            local r = im_show(self)
+            if needs_hold and not self._crossplay_standby_held then
+                self._crossplay_standby_held = true
+                UIManager:preventStandby()
+            elseif not needs_hold and self._crossplay_standby_held then
+                self._crossplay_standby_held = nil
+                pcall(UIManager.allowStandby, UIManager)
+            end
+            return r
         end
-        local dimen = self.frame and self.frame.dimen
-        if dimen then
-            UIManager:setDirty(nil, function() return "flashui", dimen end)
+        InfoMessage.onCloseWidget = function(self)
+            local was_visible = not self.invisible and not self.no_refresh_on_close
+            local dimen = self.movable and self.movable.dimen
+            im_close(self)
+            if self._crossplay_standby_held then
+                self._crossplay_standby_held = nil
+                pcall(UIManager.allowStandby, UIManager)
+            end
+            if was_visible and dimen then
+                UIManager:setDirty(nil, function() return "flashui", dimen end)
+            end
         end
     end
-    logger.info("CrossPlay LIGHT toasts: standby is held while a toast is up, its strip is flashed on close")
+
+    logger.info("CrossPlay LIGHT toasts: standby is held while a toast or timed InfoMessage is up, its strip is flashed on close")
+    return true
+end
+
+--- Routes "flashui" refreshes through InkView's PartialUpdateHQ on monochrome PocketBook screens so
+--- closing toasts, InfoMessages, and menus do not leave ghosting behind without flashing the whole page.
+function Light.installRegionalFlash(Device)
+    Device = Device or require("device")
+    if not Caps.has("pocketbook", Device) then return false end
+    if Device.hasColorScreen and Device:hasColorScreen() then return false end
+    local screen = Device.screen
+    if not screen or screen._crossplay_regional_flash or not screen.refreshFlashUIImp then return false end
+
+    local orig = screen.refreshFlashUIImp
+    local function refreshFlashUI(fb, x, y, w, h, dither)
+        local iv = inkview()
+        local bb = fb and (fb.full_bb or fb.bb)
+        if iv and iv.PartialUpdateHQ and bb then
+            x, y, w, h = bb:getBoundedRect(x, y, w, h)
+            x, y, w, h = bb:getPhysicalRect(x, y, w, h)
+            if w > 0 and h > 0 then
+                iv.PartialUpdateHQ(x, y, w, h)
+                return
+            end
+        end
+        return orig(fb, x, y, w, h, dither)
+    end
+    if jit and jit.off then jit.off(refreshFlashUI) end
+    screen.refreshFlashUIImp = refreshFlashUI
+    screen._crossplay_regional_flash = true
+    logger.info("CrossPlay LIGHT regional flash: flashui uses PartialUpdateHQ")
     return true
 end
 

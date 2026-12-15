@@ -180,6 +180,7 @@ local function showGlossaryTargetPopup(ui, target_id, flag_qid)
     local FootnoteWidget = require("ui/widget/footnotewidget")
     local popup = FootnoteWidget:new{
         html = html,
+        dialog = ui,
         doc_font_name = ui.font and ui.font.font_face or nil,
         doc_font_size = Screen:scaleBySize(doc.configurable and doc.configurable.font_size or 20),
         doc_margins = doc:getPageMargins(),
@@ -508,13 +509,21 @@ function Amboss:promptRequestArticle()
     dlg:onShowKeyboard()
 end
 
+local function runOnlineInteractive(fn, label)
+    local ok, NativeWifi = pcall(require, "crossplay_nativewifi")
+    if ok and NativeWifi and NativeWifi.runManual then
+        return NativeWifi.runManual(fn, label)
+    end
+    return NetworkMgr:runWhenOnline(fn)
+end
+
 function Amboss:runInteractiveSync(after)
     local creds, err = Store.getCredentials(self.ui)
     if not creds then
         UIManager:show(InfoMessage:new{ text = err })
         return
     end
-    NetworkMgr:runWhenOnline(function()
+    runOnlineInteractive(function()
         Trapper:wrap(function()
             local res
             if os.getenv("AMBOSS_HEADLESS_DIRECT") == "1" then
@@ -548,7 +557,7 @@ function Amboss:runUpdateDictionary()
         UIManager:show(InfoMessage:new{ text = err })
         return
     end
-    NetworkMgr:runWhenOnline(function()
+    runOnlineInteractive(function()
         Trapper:wrap(function()
             local res = Store.updateDictionary(creds)
             if res and res.ok then
@@ -808,7 +817,7 @@ function Amboss:runBulkDownload(opts)
     if os.getenv("AMBOSS_HEADLESS_DIRECT") == "1" then
         doBulk()
     else
-        NetworkMgr:runWhenOnline(doBulk)
+        runOnlineInteractive(doBulk, "AMBOSS bulk download")
     end
 end
 

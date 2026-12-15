@@ -578,9 +578,9 @@ local NetworkMgr = require("ui/network/manager")
 
 --- Runs fn once online (raising KOReader's Wi-Fi prompt when needed), after painting `label`.
 function HackerNews:online(label, fn)
-    NetworkMgr:runWhenOnline(function()
+    require("shelf/lib/netmeter").runOnline(function()
         self:think(fn, label)
-    end)
+    end, label or "Hacker News")
 end
 
 function HackerNews:failNotice(headline, message, actions)

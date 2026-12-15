@@ -139,5 +139,22 @@ UIManager:scheduleIn(2, function()
     local text = lastText() or ""
     check("tapping a pending record explains it is not ready yet", handled == true
         and text:find("not ready yet", 1, true) ~= nil and text:find("Pending one", 1, true) ~= nil, text:sub(1, 90))
+
+    -- Multi-page FootnoteWidget PgFwd scroll (dialog = ui must be passed, no dialog = nil crash).
+    local FootnoteWidget = require("ui/widget/footnotewidget")
+    local Screen = require("device").screen
+    local long_html = "<p>" .. string.rep("Clinical synopsis paragraph for scroll check. ", 120) .. "</p>"
+    local fw = FootnoteWidget:new{
+        html = long_html,
+        dialog = { onMenuHold = function() end },
+        doc_margins = { left = 20, right = 20, top = 20, bottom = 20 },
+        doc_font_size = Screen:scaleBySize(20),
+    }
+    UIManager:show(fw)
+    local ok_scroll, err_scroll = pcall(function()
+        if fw.onGotoNextPage then fw:onGotoNextPage() end
+    end)
+    check("FootnoteWidget PgFwd scroll does not crash when dialog is set", ok_scroll, tostring(err_scroll))
+    UIManager:close(fw)
     finish()
 end)

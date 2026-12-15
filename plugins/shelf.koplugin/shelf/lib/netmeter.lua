@@ -35,4 +35,12 @@ else
     function NetMeter.speed() return "" end
 end
 
+function NetMeter.runOnline(callback, what)
+    local ok_nw, NW = pcall(require, "crossplay_nativewifi")
+    if ok_nw and type(NW) == "table" and type(NW.runManual) == "function" then
+        return NW.runManual(callback, what or "shelf download")
+    end
+    return require("ui/network/manager"):runWhenOnline(callback)
+end
+
 return NetMeter

@@ -400,7 +400,7 @@ end
 
 function Trivia:getPack()
     if self.busy then return end
-    NetworkMgr:runWhenOnline(function() self:fetchPack() end)
+    require("shelf/lib/netmeter").runOnline(function() self:fetchPack() end, "Trivia pack download")
 end
 
 function Trivia:fetchPack()
@@ -479,7 +479,7 @@ end
 --- Settings > check for a newer pack: fetches pack.json and says what it found.
 function Trivia:sync()
     if self.busy then return end
-    NetworkMgr:runWhenOnline(function()
+    require("shelf/lib/netmeter").runOnline(function()
         self.busy = true
         self:showNotice(_("Checking"), _("Checking for a newer pack."), {})
         UIManager:forceRePaint()

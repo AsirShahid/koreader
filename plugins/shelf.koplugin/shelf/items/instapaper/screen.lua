@@ -163,8 +163,7 @@ end
 
 --- Runs a network step once the device is online.
 function Instapaper:needNetwork(step, busy_msg)
-    local NetworkMgr = require("ui/network/manager")
-    NetworkMgr:runWhenOnline(function() self:request(step, busy_msg) end)
+    require("shelf/lib/netmeter").runOnline(function() self:request(step, busy_msg) end, "Instapaper")
 end
 
 -- Pairing --------------------------------------------------------------------
