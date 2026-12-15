@@ -799,6 +799,32 @@ function Store.listMissingPlannedItems(filter_ids_map)
     return out
 end
 
+--- Planned articles the server has not delivered yet: delivered == false in the plan. No ebook exists for
+-- them on the server yet (they wait in its capture queue), so they are nothing to download.
+-- @tparam[opt] table filter_ids_map Optional `{ [book_id] = true }` filter
+function Store.listPendingPlannedItems(filter_ids_map)
+    local plan = Store.loadPlan()
+    local out, seen = {}, {}
+    local function consider(m)
+        if type(m) ~= "table" or m.delivered ~= false then return end
+        local bid, rel = m.book_id, m.relpath
+        if not (bid and bid ~= "") or seen[bid] then return end
+        if filter_ids_map and not filter_ids_map[bid] then return end
+        seen[bid] = true
+        out[#out + 1] = { book_id = bid, relpath = rel, title = m.title or rel or bid }
+    end
+    for _i, sk in ipairs({ "this_week", "completed_sessions", "all_sessions" }) do
+        for _j, sess in ipairs(plan[sk] or {}) do
+            for _k, m in ipairs(sess.matches or {}) do consider(m) end
+        end
+    end
+    if type(plan.articles) == "table" then
+        for _eid, a in pairs(plan.articles) do consider(a) end
+    end
+    table.sort(out, function(a, b) return tostring(a.title) < tostring(b.title) end)
+    return out
+end
+
 --- Query `/inbox/manifest?amboss=1` + local `plan_cache.json` and return all missing AMBOSS files.
 function Store.listMissingFromManifest(creds, filter_ids_map, net_override)
     local BookSync = require("crossplay_booksync")
