@@ -13,6 +13,11 @@ pcall(ffi.cdef, "int memcmp(const void *a, const void *b, size_t n);")
 local ROOT = (os.getenv("TMPDIR") or "/tmp") .. "/wp-ui-" .. os.time()
 os.execute("mkdir -p '" .. ROOT .. "'")
 local Wallpapers = require("shelf/items/wallpapers/screen")
+-- An empty library is the premise of the offer screen below. The shipped Pokemon set would fill it (17 pictures
+-- since 0.4.3), so it is stubbed out here rather than the checks being weakened; wallpapers_ship_test covers the
+-- shipped set on its own.
+local Ship = require("shelf/items/wallpapers/ship")
+Ship.files = {}
 Wallpapers.TEST_ROOT = ROOT
 local PATHS = Sleep.paths(ROOT)
 
