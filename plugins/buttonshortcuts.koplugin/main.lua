@@ -110,7 +110,7 @@ local Core = {
     sleep_guard_until = nil,
 }
 
-Core.PAIR_GAP_S = 0.45 -- after releasing both, time to press the pair again on PB635
+Core.PAIR_GAP_S = 1.0  -- after a pair refreshes on PB635, a second pair within this toggles touch
 Core.COMBO_HOLD_S = 1.0     -- both page buttons held this long run the hold_combo action
 local POWER_HOLD_MS = 1500   -- a longer hold belongs to the firmware (its power-off screen)
 local AFTER_SLEEP_MS = 3000  -- presses this soon after asking for sleep are the wake press, not a new one
@@ -825,8 +825,9 @@ function Core.onResumed()
 end
 
 --- The second page button came down while the first was held. Without a usable hold_combo action this is the
---- quick both-press as always. With one, PB635 waits for a second pair after release; other devices
---- retain their original hold timer.
+--- quick both-press as always. With one, PB635 runs the first pair as its quick action at once and treats a
+--- second pair started within PAIR_GAP_S as hold_combo, with no timer and no hold. Other devices retain
+--- their original hold timer.
 function Core.startCombo(st, other)
     if not (hasAction("hold_combo") and usableHere("hold_combo")) then
         Core.execute("combo")
@@ -835,12 +836,10 @@ function Core.startCombo(st, other)
     -- Preserve existing actions, including a cleared or customized hold_combo. PB635 reserves the
     -- long chord for force-close; never start a hold timer here. Require two distinct press cycles.
     if Core.touchAvailable() then
-        local previous = Core.pending_pair
-        if previous then
-            UIManager:unschedule(previous)
-            Core.pending_pair = nil
-        end
-        local pair = { pending = true, releases = 0, second = previous ~= nil, started = nowMs() }
+        local now = nowMs()
+        local second = Core.pair_last_ms ~= nil and (now - Core.pair_last_ms) <= Core.PAIR_GAP_S * 1000
+        if second then Core.pair_last_ms = nil end
+        local pair = { pending = true, releases = 0, second = second, started = now }
         st.cs, other.cs = pair, pair
         return
     end
@@ -855,27 +854,20 @@ function Core.startCombo(st, other)
     UIManager:scheduleIn(Core.COMBO_HOLD_S, st.timer)
 end
 
---- PB635 commits a pair on the last release. Other readers resolve quick presses on the first.
+--- PB635 runs a pair when the first of its two keys is released. Other readers resolve quick presses on the first.
 function Core.comboReleased(cs)
     if not cs.pending then return end
     if cs.releases then
         cs.releases = cs.releases + 1
-        if cs.releases == 1 then
-            cs.long = nowMs() - cs.started >= Core.COMBO_HOLD_S * 1000
-            return
-        end
+        if cs.releases > 1 then return end
         cs.pending = false
-        if cs.long then return end
         if cs.second then
+            logger.info("ButtonShortcuts PAIR: second pair, toggle touch screen")
             Core.execute("hold_combo")
         else
-            local function single()
-                if Core.pending_pair ~= single then return end
-                Core.pending_pair = nil
-                Core.execute("combo")
-            end
-            Core.pending_pair = single
-            UIManager:scheduleIn(Core.PAIR_GAP_S, single)
+            Core.pair_last_ms = nowMs()
+            if hasAction("combo") then logger.info("ButtonShortcuts PAIR: full refresh") end
+            Core.execute("combo")
         end
         return
     end
@@ -1126,7 +1118,8 @@ function Core.onKey(handler, event)
         Core.down[name] = nil
         if not st then return false end
         cancelTimer(st)
-        if st.cs then Core.comboReleased(st.cs) end
+        if st.cs then Core.comboReleased(st.cs)
+        elseif PAGE_DIR[name] then Core.pair_last_ms = nil end
         if st.swallowed then
             if st.nav and not st.discard and not st.combo then
                 local dir = st.nav
@@ -1385,10 +1378,7 @@ function Core.install()
 end
 
 function Core.reset()
-    if Core.pending_pair then
-        UIManager:unschedule(Core.pending_pair)
-        Core.pending_pair = nil
-    end
+    Core.pair_last_ms = nil
     Core.page_logged_rota = nil
     for _name, st in pairs(Core.down) do cancelTimer(st) end
     Core.down = {}

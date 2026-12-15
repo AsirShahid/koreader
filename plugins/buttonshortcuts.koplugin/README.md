@@ -39,9 +39,11 @@ each rotation, and `tools/crossplay/headless/start_menu_keys_test.lua` for the m
 **Do not hold both page buttons.** The [Verta manual, page 121](https://support.pocketbook-int.com/fw/635/u/6.12.1004/manual/User_Manual_Verta_EN.pdf#page=121)
 reserves a simultaneous 1–2 second hold for force-closing the current application.
 
-- Press the two page buttons together and release both promptly. One pair refreshes the display after 450 ms.
-- Press the pair again within those 450 ms to toggle touch instead. Repeat to turn it back on. The Verta uses
+- Press the two page buttons together and release promptly. One pair refreshes the display at once, with no
+  timer and no wait.
+- Start the pair again within 1 second to toggle touch instead. Repeat to turn it back on. The Verta uses
   the saved `hold_combo` assignment for this double press, preserving custom actions and cleared assignments.
+  A pair that was held a little too long still refreshes when released (only the firmware enforces the force-close).
 - Ordinary page presses and single-button chapter holds are unchanged. With no second action, the first pair
   acts immediately. The button shortcut filters touch gestures inside KOReader, without turning the panel off.
   This choice persists across lock and wake, but resets on restart.
