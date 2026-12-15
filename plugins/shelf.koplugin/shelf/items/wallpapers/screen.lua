@@ -374,9 +374,7 @@ function Wallpapers:toggleChoosing()
 end
 
 function Wallpapers:turnPage(delta)
-    local pages = self:pageCount()
-    if pages <= 1 then return end
-    local page = ((self.page - 1 + delta) % pages) + 1
+    local page = Core.clampPage(self.page + delta, self:pageCount())
     if page ~= self.page then
         self.page = page
         self:refreshBody()
