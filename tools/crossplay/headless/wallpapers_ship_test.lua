@@ -167,6 +167,11 @@ UIManager:scheduleIn(1.5, function()
     for y=250,1071 do for x=0,326 do if pika:getPixel(x,y):getColorRGB32().alpha > 127 then tail = tail + 1 end end end
     check("Pikachu: tail extends left of the portrait edge", tail > 200, tostring(tail))
     pika:free()
+    local cat = RI:renderImageFile(src .. "/wide/Peeking Cat.png", false)
+    local edge = 0
+    for y=0,1071 do if cat:getPixel(0,y):getColorRGB32().alpha > 127 then edge = edge + 1 end end
+    check("Peeking Cat: enters flush at the left edge", edge > 600, tostring(edge))
+    cat:free()
     os.execute("rm -rf '" .. base .. "'")
     if failed == 0 then
         io.stderr:write("WALLPAPERS SHIP PASS\n")

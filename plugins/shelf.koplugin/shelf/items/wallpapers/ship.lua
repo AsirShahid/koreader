@@ -24,7 +24,8 @@ local Ship = {}
 -- 7: Pikachu landscape re-cropped from the high-resolution source, ears kept, no painted extension.
 -- 8: Pikachu is the full portrait scaled down and centred in landscape (ears and hands kept, no painted parts).
 -- 9: the drawn tail extension returns at the scaled size.
-Ship.VERSION = 9
+-- 10: Peeking Cat starts flush at the left edge (was 24 px in).
+Ship.VERSION = 10
 
 Ship.files = {
     "Pokemon 1 Bulbasaur.png",

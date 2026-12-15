@@ -361,7 +361,7 @@ UI:scheduleIn(1.5, function()
     wake()
     -- The actual selected files, on both landscape rotations, through the lock and the renderer.
     Ship.install(env, paths)
-    for _, item in ipairs({ {'Pokemon 3 Abra.png', 'abra'}, {'Pokemon 13 Pikachu.png', 'pikachu'} }) do
+    for _, item in ipairs({ {'Pokemon 3 Abra.png', 'abra'}, {'Pokemon 13 Pikachu.png', 'pikachu'}, {'Peeking Cat.png', 'cat'} }) do
         choose(item[1])
         for _, rot in ipairs({3, 1}) do
             Screen:setRotationMode(rot)
