@@ -79,7 +79,27 @@ end
 local SM
 step(4, function()
     check("Bookshelf loaded", FM.instance and FM.instance.bookshelf ~= nil)
-    -- More rows than fit one page at the Verta's size, so the menu has two pages as it does on the reader.
+    -- Before any test rows: the menu as the reader has it, as CrossPlay left it (rev 5: Night mode, Reading
+    -- calendar and Sync books gone), fits on one page in portrait.
+    SM = require("lib/bookshelf_start_menu")
+    local w = shelfWidget()
+    check("Bookshelf on top", w ~= nil)
+    if w then w:_openStartMenu(true) end
+end)
+step(2, function()
+    local live = SM and SM._live
+    local ids = visibleIds(live)
+    check("the menu as CrossPlay left it: one page in portrait, no pager", live ~= nil and live._root_pager == nil, ids)
+    check("... Night mode, Reading calendar and Sync books are gone", live ~= nil
+        and not shows(ids, "sm_night") and not shows(ids, "sm_cal") and not shows(ids, "cp_syncbooks"), ids)
+    check("... Sync everything stays, with the rest of the shortcuts",
+        shows(ids, "cp_syncall") and shows(ids, "sm_streak") and shows(ids, "cp_games") and shows(ids, "cp_apps")
+        and shows(ids, "cp_crossplay") and shows(ids, "cp_sendlog") and shows(ids, "sm_bookmarks")
+        and shows(ids, "sm_tools") and shows(ids, "sm_wifi") and shows(ids, "sm_sleep"), ids)
+    closeMenu(SM)
+end)
+step(1, function()
+    -- More rows than fit one page at the Verta's size, so the menu has pages for the paging checks below.
     local Model = require("lib/bookshelf_start_menu_model")
     local items = Model.load()
     for k = 1, 16 do
@@ -90,9 +110,7 @@ step(4, function()
     local ShelfTweaks = require("crossplay_shelf_tweaks")
     check("wrapper installs for the Verta", ShelfTweaks.installStartMenuFirstPage({ model = "PB635" }) == true)
     check("... once: a second call keeps the one wrapper", ShelfTweaks.installStartMenuFirstPage({ model = "PB635" }) == false)
-    SM = require("lib/bookshelf_start_menu")
     local w = shelfWidget()
-    check("Bookshelf on top", w ~= nil)
     if w then w:_openStartMenu(true) end
 end)
 step(2, function()
@@ -101,8 +119,8 @@ step(2, function()
     if not live then return end
     local ids = visibleIds(live)
     check("portrait: opens on page 1, the top of the list", live._page == 1, "page " .. tostring(live._page))
-    check("... page 1 shows the first shortcuts, not the last rows",
-        shows(ids, "cp_syncall") and not shows(ids, "cp_pagetest_16"), ids)
+    check("... page 1 shows the first shortcut, not the last rows",
+        shows(ids, "sm_streak") and not shows(ids, "cp_pagetest_16"), ids)
     check("... its pager state has a next page and no previous one (the arrows themselves wrap)",
         live._root_pager and live._root_pager.has_next == true and live._root_pager.has_prev ~= true)
     shot("portrait-page1")
@@ -113,7 +131,7 @@ step(1.5, function()
     local live = SM and SM._live
     local ids = visibleIds(live)
     check("page forward: page 2 with the next rows", live ~= nil and live._page == 2
-        and shows(ids, "cp_pagetest_1") and not shows(ids, "cp_syncall"),
+        and not shows(ids, "sm_streak") and #ids > 0,
         "page " .. tostring(live and live._page) .. " " .. ids)
     -- Forward to the last page: the menu still pages all the way as it did.
     local guard = 0
@@ -132,7 +150,7 @@ step(1.5, function()
     local wrapped = SM._live
     ids = visibleIds(wrapped)
     check("... down arrow on the last page wraps back to page 1", wrapped ~= nil
-        and wrapped._page == 1 and shows(ids, "cp_syncall") and not shows(ids, "cp_pagetest_16"),
+        and wrapped._page == 1 and shows(ids, "sm_streak") and not shows(ids, "cp_pagetest_16"),
         "page " .. tostring(wrapped and wrapped._page))
     local up = findTap(wrapped, UP)
     check("... the first-page arrow is there too", up ~= nil)
@@ -148,7 +166,7 @@ step(1.5, function()
         local okf = Core.shelfMenuPage(back, "fwd")
         local p1 = SM._live
         check("page button forward on the last page wraps to page 1", okf == true and p1 ~= nil
-            and p1._page == 1 and shows(visibleIds(p1), "cp_syncall"), "page " .. tostring(p1 and p1._page))
+            and p1._page == 1 and shows(visibleIds(p1), "sm_streak"), "page " .. tostring(p1 and p1._page))
         local okb = Core.shelfMenuPage(p1, "back")
         local last = SM._live
         check("page button back on page 1 wraps to the last page", okb == true and last ~= nil
@@ -181,8 +199,8 @@ step(2, function()
     local ids = visibleIds(live)
     check("landscape: opens on page 1, the top of the list", live ~= nil and live._page == 1,
         "page " .. tostring(live and live._page))
-    check("... first rows there, last test row not", live ~= nil and live._root_pager ~= nil
-        and live._root_pager.has_next == true and shows(ids, "cp_syncall") and not shows(ids, "cp_pagetest_16"), ids)
+    check("... first row there, last test row not", live ~= nil and live._root_pager ~= nil
+        and live._root_pager.has_next == true and shows(ids, "sm_streak") and not shows(ids, "cp_pagetest_16"), ids)
     shot("landscape-page1")
     closeMenu(SM)
 end)

@@ -319,6 +319,38 @@ function M.addBookshelfShortcuts4()
     return what ~= "nothing"
 end
 
+--- Night mode, Reading calendar and the old Sync books row are gone from ☰ (crossplay_bookshelf_shortcuts_rev 5),
+--- so the menu fits on one page in portrait (Asir, Dec 15: "From the hamburger menu let's remove night mode,
+--- reading calendar, sync books (only leaving sync everything) so it fits in 1 page on portrait"). Sync
+--- everything stays; a Sync books row still there from before rev 4 goes too. Removed once: anything he puts
+--- back later stays.
+M.BOOKSHELF_SHORTCUTS_5_REMOVE = { sm_night = true, sm_cal = true, cp_syncbooks = true }
+M.BOOKSHELF_SHORTCUTS_5_LABELS = { ["Night mode"] = true, ["Reading calendar"] = true, ["Sync books"] = true }
+function M.addBookshelfShortcuts5()
+    if (tonumber(G_reader_settings:readSetting("crossplay_bookshelf_shortcuts_rev")) or 1) >= 5 then
+        Hooks.probe("bookshelf.start_menu_shortcuts_5", DONE)
+        return false
+    end
+    local Model = Hooks.target("bookshelf.start_menu_shortcuts_5")
+    if not Model then return false end
+    Hooks.confirm("bookshelf.start_menu_shortcuts_5")
+    local items = Model.load()
+    local kept, gone = {}, {}
+    for _i, it in ipairs(items) do
+        local drop = M.BOOKSHELF_SHORTCUTS_5_REMOVE[it.id]
+            or (type(it.label) == "string" and M.BOOKSHELF_SHORTCUTS_5_LABELS[it.label])
+        if drop and it.type ~= "folder" then
+            gone[#gone + 1] = tostring(it.id or it.label)
+        else
+            kept[#kept + 1] = it
+        end
+    end
+    if #gone > 0 then Model.save(kept) end
+    G_reader_settings:saveSetting("crossplay_bookshelf_shortcuts_rev", 5)
+    logger.info("CrossPlay HOME Bookshelf start menu (5): removed " .. (#gone > 0 and table.concat(gone, ", ") or "nothing"))
+    return #gone > 0
+end
+
 --- Apply the one-time defaults. Returns true when something changed.
 function M.applyDefaults(dir, force)
     pcall(M.menuOrder)

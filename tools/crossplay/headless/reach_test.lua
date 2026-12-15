@@ -263,6 +263,32 @@ step(0.5, function()
     G_reader_settings:saveSetting("crossplay_bookshelf_shortcuts_rev", 3)
     check("☰ rev 4: with Sync everything already there the Sync books row is dropped", Home.addBookshelfShortcuts4() == true
         and Model.findById(Model.load(), "cp_syncbooks") == nil and Model.findById(Model.load(), "cp_syncall") ~= nil)
+    -- Rev 5: Night mode, Reading calendar and the old Sync books row go (they made ☰ two pages in portrait);
+    -- Sync everything stays. One-time: a row he puts back later stays.
+    local r6 = Model.load()
+    table.insert(r6, 1, { id = "sm_cal", type = "action", label = "Reading calendar", icon = "\xEF\x81\xB3", action = { stats_calendar_view = true } })
+    table.insert(r6, 1, { id = "sm_night", type = "action", label = "Night mode", icon = "\xEE\xA9\x9E", menu_path = { { id = "setting" }, { id = "night_mode" } } })
+    table.insert(r6, 1, { id = "cp_syncbooks", type = "action", label = "Sync books", icon = "\xEF\x80\xA1", action = { crossplay_sync_books = true } })
+    Model.save(r6)
+    G_reader_settings:saveSetting("crossplay_bookshelf_shortcuts_rev", 4)
+    check("☰ rev 5: Night mode, Reading calendar and Sync books are gone, Sync everything stays",
+        Home.addBookshelfShortcuts5() == true and Model.findById(Model.load(), "sm_night") == nil
+        and Model.findById(Model.load(), "sm_cal") == nil and Model.findById(Model.load(), "cp_syncbooks") == nil
+        and Model.findById(Model.load(), "cp_syncall") ~= nil)
+    local missing5 = {}
+    for _, id in ipairs({ "sm_streak", "cp_syncall", "cp_games", "cp_apps", "cp_crossplay",
+        "sm_bookmarks", "sm_tools", "sm_wifi", "sm_sleep" }) do -- cp_sendlog was removed earlier in this test
+        if Model.findById(Model.load(), id) == nil then missing5[#missing5 + 1] = id end
+    end
+    check("☰ rev 5: the rest stay (streak, Sync everything, Games, Apps, CrossPlay, Bookmark browser, Tools, Wi-Fi, Sleep)",
+        #missing5 == 0, "missing: " .. table.concat(missing5, ","))
+    check("☰ rev 5: recorded once", (tonumber(G_reader_settings:readSetting("crossplay_bookshelf_shortcuts_rev")) or 0) >= 5
+        and Home.addBookshelfShortcuts5() == false)
+    local back = Model.load()
+    table.insert(back, 1, { id = "sm_night", type = "action", label = "Night mode", icon = "\xEE\xA9\x9E", action = { night_mode = true } })
+    Model.save(back)
+    check("☰ rev 5: Night mode put back after the upgrade is left alone", Home.addBookshelfShortcuts5() == false
+        and Model.findById(Model.load(), "sm_night") ~= nil)
     -- And a menu with no CrossPlay row (removed): left alone.
     local k3 = {}
     for _, it in ipairs(Model.load()) do if it.id ~= "cp_crossplay" and it.id ~= "cp_sendlog" then k3[#k3 + 1] = it end end
