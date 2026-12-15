@@ -146,6 +146,9 @@ function CrossPlay:init()
     pcall(Books.installBeforeYouGo)
     -- Kinda's control centre: opening it with a swipe down no longer sets the brightness slider (crossplay_kinda.lua).
     pcall(KindaFix.installControlCentre)
+    -- Kinda's "one layout for every book" must not drop a font size, spacing, margin or boldness changed while
+    -- reading (crossplay_kinda.lua installLayoutKeep).
+    pcall(KindaFix.installLayoutKeep)
     -- Kinda's Settings list gets CrossPlay as its first row (crossplay_kinda.lua).
     pcall(KindaFix.installSettingsRow)
     -- Kinda's time/date/quote over the sleep screen: off on the Verta while never set (crossplay_kinda.lua).

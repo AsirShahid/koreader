@@ -90,5 +90,24 @@ else
         check("C reopens in its own font with Kinda", face() == FONT, tostring(face()))
         close()
     end)
+    -- A layout change made while Kinda is installed must stick too: with no copt_* in KOReader's settings Kinda
+    -- never marked the book, and every reopen (its own reload after a settings change included) put the default
+    -- back (Asir, Dec 15: making the font bigger in The Hot Hand, it kept shrinking back).
+    step(3, function() ReaderUI:showReader(B) end)
+    step(5, function()
+        check("B at the default size before the change", size() == default_size, tostring(size()))
+        ReaderUI.instance:handleEvent(Event:new("SetFontSize", default_size + 6))
+        check("B: font size changed while reading", size() == default_size + 6, tostring(size()))
+        close()
+    end)
+    step(3, function()
+        check("B marked as its own layout by the size change (kinda_custom_layout)",
+            DocSettings:open(B):readSetting("kinda_custom_layout") == true)
+        ReaderUI:showReader(B)
+    end)
+    step(5, function()
+        check("B reopens at the bigger size: Kinda does not strip it", size() == default_size + 6, tostring(size()))
+        close()
+    end)
 end
 run()

@@ -80,6 +80,64 @@ function Kinda.installControlCentre()
     return true
 end
 
+--- Kinda's "one layout for every book" (kinda/layout.lua, setting same_layout, on by default) keeps a book's
+--- own font size, spacing, margins, boldness and font only when the book is marked kinda_custom_layout; otherwise
+--- it strips them every time the book opens. Kinda marks a book when its layout differs from the shared one it
+--- reads from KOReader's settings (copt_font_size etc., layout.lua `changed`). With those settings unset (the
+--- usual state: only Aa -> Layout -> "Use for all books" writes them), the shared value is nil and Kinda's
+--- comparison skips the key, so a font size (or spacing, margin, boldness) change made while reading is never
+--- marked. The next reopen then drops it back to the default: Asir, Dec 15, reading The Hot Hand: "the font keeps
+--- getting smaller after I keep making it bigger". The reopen is usually KOReader's own: a few seconds after a
+--- settings change its partial-rerendering automation reloads the document (the small cre.render.* state icon in
+--- the top-left corner is that automation at work).
+--- Wrap Layout.check once: before Kinda's own check, mark the book when any layout value it holds differs from
+--- the shared one, KOReader's built-in default standing in where the shared one is unset (the comparison
+--- keepOwnLayouts uses for books set up before Kinda arrived).
+function Kinda.installLayoutKeep()
+    local Layout = Hooks.target("kinda.layout")
+    if not Layout then return false end
+    if Layout.crossplay_wrapped then Hooks.confirm("kinda.layout") return true end
+    Layout.crossplay_wrapped = true
+    local orig_check = Layout.check
+    Layout.crossplay_orig_check = orig_check -- the tests' way back to Kinda's own
+    local Home = require("crossplay_home")
+    local builtin
+    local function flat(v)
+        if type(v) == "table" then return table.concat(v, ",") end
+        return v
+    end
+    Layout.check = function(ui)
+        local ok, err = pcall(function()
+            if Layout.suppress or not Layout.enabled() then return end
+            local ds = ui and ui.doc_settings
+            if not ds then return end
+            if ds:readSetting("kinda_custom_layout") then return end
+            -- On a close the document is already gone when settings are flushed; the layout table still lives
+            -- on the modules (Kinda's own check reads it the same way).
+            local c = (ui.document and ui.document.configurable)
+                or (ui.config and ui.config.configurable) or (ui.font and ui.font.configurable)
+            if type(c) ~= "table" then return end
+            builtin = builtin or Home.builtinLayoutDefaults()
+            for _i, name in ipairs(Home.LAYOUT_KEYS) do
+                local cur = c[name]
+                local shared = G_reader_settings:readSetting("copt_" .. name)
+                if shared == nil then shared = builtin[name] end
+                if cur ~= nil and shared ~= nil and tostring(flat(cur)) ~= tostring(flat(shared)) then
+                    ds:saveSetting("kinda_custom_layout", true)
+                    return
+                end
+            end
+            local face = ui.font and ui.font.font_face
+            local want_font = G_reader_settings:readSetting("cre_font") or "Noto Serif"
+            if face ~= nil and face ~= want_font then ds:saveSetting("kinda_custom_layout", true) end
+        end)
+        if not ok then logger.warn("CrossPlay KINDA layout keep failed:", err) end
+        return orig_check(ui)
+    end
+    Hooks.confirm("kinda.layout")
+    return true
+end
+
 --- CrossPlay as the first row of Kinda's Settings list (Settings > CrossPlay), so Send log, Sync books and Check for
 --- updates are two taps from the toolbar's ⋮ instead of Settings > Tools > (page 2) > CrossPlay > (page 2) > Send log
 --- (Asir, Dec 12). Kinda builds that list from a fixed table of rows with a `refs` lookup in KOReader's menu

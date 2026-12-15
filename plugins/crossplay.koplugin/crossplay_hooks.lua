@@ -48,6 +48,10 @@ Hooks.SPECS = {
                   "DEFAULTS.same_layout:any", "DEFAULTS.store_zlibrary:any", "DEFAULTS.store_annas:any",
                   "DEFAULTS.auto_update_check:any" } },
     ["kinda.home_nav"] = { plugin = "kinda", module = "kinda/home", needs = { "is_shown", "close" }, lazy = true },
+    -- Kinda's same_layout mark (crossplay_kinda.lua installLayoutKeep): wraps Layout.check; needs check/enabled and
+    -- the CUSTOM / copt_ names its comparison rests on.
+    ["kinda.layout"] = { plugin = "kinda", module = "kinda/layout",
+        needs = { "check", "install", "enabled", "is_custom" }, text = { "kinda_custom_layout", "copt_font_size" } },
     ["bookshelf.image_fallback"] = { plugin = "bookshelf", module = "lib/bookshelf_book_repository",
         needs = { "currentFilepath", "isBookFile" } },
     ["bookshelf.cache_drop"] = { plugin = "bookshelf", module = "lib/bookshelf_book_repository", lazy = true,

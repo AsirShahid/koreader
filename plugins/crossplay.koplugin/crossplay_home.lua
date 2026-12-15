@@ -68,7 +68,9 @@ local function flat(v)
     return v
 end
 
-local function builtinDefaults()
+--- KOReader's built-in cre defaults (what a book gets where KOReader's settings have no copt_<name> of their
+-- own). Shared with crossplay_kinda.lua's layout check.
+function M.builtinLayoutDefaults()
     local d = {}
     local ok, options = pcall(require, "ui/data/creoptions")
     if not ok or type(options) ~= "table" then return d end
@@ -84,7 +86,7 @@ end
 function M.keepOwnLayouts()
     local ReadHistory = require("readhistory")
     local DocSettings = require("docsettings")
-    local builtin = builtinDefaults()
+    local builtin = M.builtinLayoutDefaults()
     local want = {}
     for _i, name in ipairs(M.LAYOUT_KEYS) do
         local v = G_reader_settings:readSetting("copt_" .. name)

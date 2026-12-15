@@ -311,6 +311,8 @@ UIManager:scheduleIn(1.5, function()
             run = function() KindaFix.probeSettings() end, want = "settings.DEFAULTS.ui_size, settings.DEFAULTS.store_annas missing", unordered = true },
         { id = "kinda.home_nav", mods = { ["kinda/home"] = without("kinda/home", { "close" }) },
             run = function() Hooks.probe("kinda.home_nav", { load = true }) end, want = "home.close missing" },
+        { id = "kinda.layout", mods = { ["kinda/layout"] = without("kinda/layout", { "check" }) },
+            run = function() KindaFix.installLayoutKeep() end, want = "layout.check missing" },
         { id = "bookshelf.image_fallback", mods = { ["lib/bookshelf_book_repository"] = without("lib/bookshelf_book_repository", { "currentFilepath" }) },
             pre = function() G_reader_settings:saveSetting("start_with", "bookshelf") end,
             run = function() Books.installBookshelfFallback() end, want = "bookshelf_book_repository.currentFilepath missing" },
