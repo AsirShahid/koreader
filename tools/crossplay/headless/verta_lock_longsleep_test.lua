@@ -63,10 +63,12 @@ UI:scheduleIn(1.5, function()
     G_reader_settings:saveSetting('screensaver_type', 'disable')
     -- The inner wait: returns at once with nothing, as after InkView's own short wait.
     local inner = 0
-    Device.input.waitEvent = function() inner = inner + 1 end
+    local last_start, last_deadline
+    Device.input.waitEvent = function(_, start, deadline) inner = inner + 1; last_start, last_deadline = start, deadline end
 
     -- InkView, faked: GoSleep sleeps the whole time (an alarm), is refused, or is cut short by a key.
     local calls, mode, keylock, behaviour = {}, 1, 0, 'alarm'
+    local setmodes, updates = {}, 0
     local api = {
         go = function(ms, deep)
             calls[#calls + 1] = { ms = ms, deep = deep }
@@ -75,6 +77,8 @@ UI:scheduleIn(1.5, function()
             return 0 -- refused
         end,
         mode = function() return mode end,
+        set_mode = function(on) setmodes[#setmodes + 1] = on end,
+        wait_update = function() updates = updates + 1 end,
         keylock = function() return keylock end,
         active = function() return 1 end,
     }
@@ -104,16 +108,24 @@ UI:scheduleIn(1.5, function()
     waitOnce()
     check('then it sleeps: 30 minutes, the shallow sleep (deep = 0)', #calls >= 1 and calls[1].ms == 30 * 60 * 1000
         and calls[1].deep == 0, calls[1] and (calls[1].ms .. ' ' .. calls[1].deep))
+    check('... after waiting for any screen update to finish', updates == #calls, updates .. ' vs ' .. #calls)
     check('an alarm wake goes straight back to sleep (no InkView wait in between)', #calls == 4, tostring(#calls))
     check('... and after 2 hours KOReader and InkView get one normal wait', inner == 3, tostring(inner))
     check('... with a short pause between sleeps (as KOReader does after a real suspend)', pauses == 3, tostring(pauses))
     waitOnce()
     check('then it sleeps again', #calls == 8, tostring(#calls))
 
-    -- Refused (InkView busy, e.g. Wi-Fi still going down): back off, do not spin.
+    -- Refused (InkView busy, e.g. Wi-Fi still going down): back off, do not spin, then retry on our own clock.
     behaviour = 'refuse'
+    setmodes = {}
     waitOnce()
     local n = #calls
+    check('a refused sleep schedules its own quick retry', lock.sleep_retry_at ~= nil)
+    check('... and cuts the wait to that retry, not InkView\'s 5-minute cycle',
+        last_deadline ~= nil and last_start ~= nil and last_deadline > last_start
+        and last_deadline <= last_start + time.s(11), tostring(last_deadline))
+    check('... with InkView sleep mode held off only around that short wait',
+        #setmodes == 2 and setmodes[1] == false and setmodes[2] == true)
     waitOnce(); waitOnce()
     check('a refused sleep backs off (no busy loop)', #calls == n, #calls .. ' vs ' .. n)
     boot = boot + time.s(11)

@@ -382,9 +382,40 @@ end
 -- PocketBooks; it refuses by itself while the network, audio or a fresh input is busy. A button wakes it as now.
 -- Cost: PocketBook's auto power-off can come up to 30 minutes late while locked.
 Lock.LONG_SLEEP_MS = 30 * 60 * 1000
-Lock.SLEEP_SETTLE = time.s(5)   -- after the lock or a refusal, let the sleep screen finish refreshing
-Lock.SLEEP_BACKOFF = time.s(10) -- after a refused sleep
+Lock.SLEEP_SETTLE = time.s(5)   -- after the lock, let the sleep screen finish refreshing
+Lock.SLEEP_BACKOFF = time.s(10) -- after a refused sleep, wait this long before trying again
+Lock.SLEEP_RETRIES = 3          -- quick retries around a refusal; then leave the next sleep to InkView
 Lock.SLEEPS_PER_WAIT = 4        -- 2 hours, InkView's own cap under the keylock; then one normal wait
+
+-- The hw_* calls GoSleep itself tests before suspending (libinkview 6.11, GoSleep's disassembly). Only called to
+-- name the busy flag in a refused-sleep log line; names are for the log, unknown symbols are skipped.
+Lock.BUSY_FLAGS = {
+    { 'player', 'hw_is_player_playing' }, { 'audiobook', 'hw_is_audio_book_playing' },
+    { 'browser', 'hw_is_browser_playing' }, { 'reader-player', 'hw_is_reader_player_playing' },
+    { 'screen-reader', 'hw_is_screen_playing' }, { 'tts', 'hw_isttsplaying' },
+    { 'scanning', 'hw_isscanning' }, { 'adobe-scan', 'hw_isadobescanning' },
+    { 'text-recognition', 'hw_istextrecognizing' }, { 'usb-sound', 'hw_isUsbSndAttached' },
+    { 'usb-suspended', 'hw_isusblinked' }, { 'usb-memory', 'hw_isUsbStorMounted' },
+    { 'charging', 'hw_ischarging' }, { 'network', 'hw_querynetwork' }, { 'bt-busy', 'is_bt_busy' },
+    { 'user-action', 'hw_useraction' }, { 'network-device', 'hw_check_net_dev_working' },
+    { 'a2-update', 'IsInA2Update' }, { 'update-pending', 'hw_is_update_pending' },
+}
+
+--- Busy flags that made GoSleep refuse, as a comma-separated list, or nil when none of its checks answers busy
+-- (the remaining reason is its private input_active check or the monitor). Never throws.
+function Lock:busyReasons()
+    local ok, ffi = pcall(require, 'ffi')
+    local ok2, inkview = pcall(require, 'ffi/inkview')
+    if not (ok and ok2) then return nil end
+    local out = {}
+    for _, flag in ipairs(Lock.BUSY_FLAGS) do
+        local name, symbol = flag[1], flag[2]
+        pcall(ffi.cdef, 'int ' .. symbol .. '(void);')
+        local okc, value = pcall(function() return inkview[symbol]() end)
+        if okc and value and value ~= 0 then out[#out + 1] = name end
+    end
+    return #out > 0 and table.concat(out, ', ') or nil
+end
 
 --- The pause between two sleeps; KOReader's PocketBook input waits 100 ms after a real suspend too.
 function Lock.pause()
@@ -398,12 +429,21 @@ function Lock:sleepApi()
         local ok, api = pcall(function()
             local inkview = require('ffi/inkview')
             local go, mode, keylock, active = inkview.GoSleep, inkview.GetSleepmode, inkview.hw_get_keylock, inkview.IsTaskActive
-            return {
+            local out = {
                 go = function(ms, deep) return go(ms, deep) end,
                 mode = function() return mode() end,
                 keylock = function() return keylock() end,
                 active = function() return active() end,
             }
+            local okm, setmode = pcall(function() return inkview.iv_sleepmode end)
+            if okm and setmode then
+                out.set_mode = function(on) return setmode(on and 1 or 0) end
+            end
+            local okw, wait_update = pcall(function() return inkview.WaitForUpdateComplete end)
+            if okw and wait_update then
+                out.wait_update = function() return wait_update() end
+            end
+            return out
         end)
         self.sleep_api = ok and api or false
     end
@@ -448,16 +488,31 @@ function Lock:sleepOnce()
         if left <= 0 then return end
         ms = math.max(1000, math.min(ms, math.ceil(left)))
     end
+    if api.wait_update then pcall(api.wait_update) end
     local wall0, mono0 = now(), time.monotonic()
     local ok = pcall(api.go, ms, 0)
     local slept = (now() - wall0) - (time.monotonic() - mono0)
     if not ok or slept < time.ms(100) then
         self.sleep_refused = self.sleep_refused + 1
         self.sleep_not_before = now() + Lock.SLEEP_BACKOFF
-        return
+        self.sleep_attempts = (self.sleep_attempts or 0) + 1
+        if self.sleep_attempts <= Lock.SLEEP_RETRIES then
+            -- The wait wrapper returns to UIManager at this time, so the next waitEvent tries GoSleep again.
+            self.sleep_retry_at = self.sleep_not_before
+        else
+            self.sleep_retry_at = nil
+        end
+        if not self.sleep_busy_logged then
+            self.sleep_busy_logged = true
+            local okb, busy = pcall(self.busyReasons, self)
+            logger.info('ButtonShortcuts LOCAL SLEEP: refused by InkView; busy: '
+                .. ((okb and busy) or 'none of its hw flags (input active or monitor busy)'))
+        end
+        return 'refused'
     end
     self.sleep_count = self.sleep_count + 1
     self.sleep_total = self.sleep_total + slept
+    self.sleep_attempts, self.sleep_retry_at = 0, nil
     if slept >= time.ms(ms) - math.min(time.s(5), time.ms(ms) / 2) then return 'alarm' end
     return 'early'
 end
@@ -589,7 +644,7 @@ function Lock:enter(label)
     local gap = now() - self.last
     self.locked, self.started, self.mono = true, now(), time.monotonic()
     self.sleep_not_before, self.sleep_count, self.sleep_total, self.sleep_refused = now() + Lock.SLEEP_SETTLE, 0, 0, 0
-    self.sleep_skip_logged = nil
+    self.sleep_skip_logged, self.sleep_attempts, self.sleep_retry_at, self.sleep_busy_logged = nil, 0, nil, nil
     self.core.reset()
     step(device.input.resetState, device.input)
     local pd = device:getPowerDevice()
@@ -725,10 +780,17 @@ function Lock.install(core, device)
     local wait = input.waitEvent
     input.waitEvent = function(this, start, deadline)
         if Lock.locked then
-            -- A status line to redraw: return without waiting so the loop paints it, then sleep again.
-            if Lock:bandStale() then Lock:redrawBand() return end
-            Lock:longSleep()
-            if Lock:bandStale() then Lock:redrawBand() return end
+            -- A retry already due: drop it and attempt GoSleep again; one still in the future: wait only to it.
+            if Lock.sleep_retry_at and now() >= Lock.sleep_retry_at then Lock.sleep_retry_at = nil end
+            if not Lock.sleep_retry_at then
+                -- A status line to redraw: return without waiting so the loop paints it, then sleep again.
+                if Lock:bandStale() then Lock:redrawBand() return end
+                Lock:longSleep()
+                if Lock:bandStale() then Lock:redrawBand() return end
+            end
+            if Lock.locked and Lock.sleep_retry_at and now() < Lock.sleep_retry_at then
+                deadline = math.min(deadline or math.huge, start + (Lock.sleep_retry_at - now()))
+            end
             local at = Lock:lockedWakeAt()
             if at then deadline = math.min(deadline or math.huge, start + math.max(0, at - now())) end
         end
@@ -741,7 +803,19 @@ function Lock.install(core, device)
             end
             deadline = math.min(deadline or math.huge, start + bound)
         end
-        local events = wait(this, start, deadline)
+        -- Between a refused GoSleep and its retry, InkView's own auto-standby would take a 5-minute sleep
+        -- (causing another refusal on wake). Hold sleep mode off for that short wait only.
+        local held, api
+        if Lock.locked and Lock.sleep_retry_at and Lock.sleep_retry_at > now() then
+            api = Lock:sleepApi()
+            if api and api.set_mode then
+                local okm, mode = pcall(api.mode)
+                if okm and mode and mode > 0 and pcall(api.set_mode, false) then held = true end
+            end
+        end
+        local okw, events = pcall(wait, this, start, deadline)
+        if held then pcall(api.set_mode, true) end
+        if not okw then error(events) end
         if events then
             for _, event in ipairs(events) do
                 if event == 'Suspend' then Lock.background = true end
