@@ -327,5 +327,54 @@ UI:scheduleIn(1.5, function()
     Screen:shot(shots .. '/landscape-opaque.png')
     wake()
     Screen:setRotationMode(0)
+
+    -- 6. Landscape copies (.sleep-wide): the shipped landscape file is drawn as it is (1448x1072, 1:1), and a
+    -- supplied picture made for portrait only (listed in .wide/.portrait-only) has no landscape copy, so the
+    -- page is left alone while the reader holds the Verta in landscape.
+    assert(Sleep.mkdirs(env, paths.wide))
+    local wide_path = Ship.dir() .. '/wide/Pokemon 1 Bulbasaur.png'
+    assert(Sleep.copyFile(wide_path, paths.wide .. '/bulbasaur.png'))
+    choose('bulbasaur.png')
+    -- a clear point and an ink point of the landscape file itself, as the lock will draw it 1:1
+    local wsrc = RenderImage:renderImageFile(wide_path, false)
+    local inkw, clearw
+    for y = 0, wsrc:getHeight() - 1, 5 do
+        for x = 0, wsrc:getWidth() - 1, 5 do
+            local c = wsrc:getPixel(x, y):getColorRGB32()
+            if not inkw and c.alpha == 255 and c.r < 40 then inkw = { x, y } end
+            if not clearw and c.alpha == 0 then clearw = { x, y } end
+        end
+    end
+    wsrc:free()
+    Screen:setRotationMode(1)
+    UI:setDirty('all', 'full'); UI:forceRePaint()
+    local page_before = gray(math.floor(Screen:getWidth() / 2), math.floor(Screen:getHeight() / 2))
+    sleepTap()
+    P = VertaLock.last_place or {}
+    check('landscape uses the wide file as it is (1448x1072, 1:1)', lock.visual_kind == 'seethrough'
+        and P.w == W and P.h == H, string.format('%sx%s %s', tostring(P.w), tostring(P.h), tostring(lock.visual_kind)))
+    check('... and the landscape art, not the portrait, is drawn: page in the clear part, ink where the file has it',
+        inkw and clearw and gray(inkw[1], inkw[2]) < 90 and gray(clearw[1], clearw[2]) == page_before,
+        tostring(inkw and gray(inkw[1], inkw[2])) .. ' ink, ' .. tostring(clearw and gray(clearw[1], clearw[2]))
+            .. ' vs ' .. page_before)
+    Screen:shot(shots .. '/landscape-wide-file.png')
+    wake()
+    -- portrait-only supplied picture: no copy in .sleep-wide, the page stays as it is
+    local pf = io.open(paths.wide .. '/.portrait-only', 'w')
+    pf:write('charizard.png\n')
+    pf:close()
+    choose('charizard.png')
+    UI:setDirty('all', 'full'); UI:forceRePaint()
+    local page_gray = gray(40, 40)
+    sleepTap()
+    check('portrait-only in landscape: the page is left alone', lock.locked and lock.visual_kind == 'kept'
+        and Screen:getRotationMode() == 1, tostring(lock.visual_kind))
+    check('... nothing drawn over it', gray(40, 40) == page_gray and gray(math.floor(W / 2), math.floor(H / 2)) == page_gray,
+        gray(40, 40) .. ' vs ' .. page_gray)
+    check('... and the log says why', (logged('LOCAL LOCK: POWER') or ''):find('no landscape copy', 1, true) ~= nil,
+        logged('LOCAL LOCK: POWER'))
+    wake()
+    os.remove(paths.wide .. '/.portrait-only')
+    Screen:setRotationMode(0)
     finish()
 end)

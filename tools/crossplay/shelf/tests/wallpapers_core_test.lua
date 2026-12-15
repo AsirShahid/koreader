@@ -6,6 +6,7 @@
 local Core = require("shelf/items/wallpapers/core")
 local Convert = require("shelf/items/wallpapers/convert")
 local Sleep = require("shelf/items/wallpapers/sleep")
+local function sortedNames(t) local o = {} for i, v in ipairs(t) do o[i] = v end table.sort(o) return o end
 local T = require("testlib")
 local lfs = require("libs/libkoreader-lfs")
 local ffi = require("ffi")
@@ -467,6 +468,22 @@ do
 
     -- the copy is byte-identical
     T.eq(readAll(paths.sleep .. "/apple.jpg"), readAll(paths.library .. "/apple.jpg"), "copy is byte-identical")
+
+    -- the landscape folder: a picture of the reader's own is copied as it is; a supplied landscape copy is
+    -- used when there is one; a supplied picture made for portrait only has no landscape copy
+    T.eq(sortedNames(Sleep.listPictures(env, paths.sleep_wide)), { "apple.jpg", "bauhaus.png", "zebra.png" },
+        "the landscape folder holds one copy per chosen picture")
+    Sleep.mkdirs(env, paths.wide)
+    local wf = io.open(paths.wide .. "/zebra.png", "wb") wf:write(string.rep("W", 100)) wf:close()
+    local pf = io.open(paths.wide .. "/.portrait-only", "w") pf:write("apple.jpg\n") pf:close()
+    T.ok(Sleep.commit(env, paths, { "apple.jpg", "zebra.png" }), "commit with a landscape copy and a portrait-only picture")
+    T.eq(readAll(paths.sleep_wide .. "/zebra.png"), string.rep("W", 100), "the landscape copy is what the landscape folder gets")
+    T.eq(sortedNames(Sleep.listPictures(env, paths.sleep_wide)), { "zebra.png" }, "a portrait-only picture has no landscape copy")
+    os.remove(paths.wide .. "/zebra.png")
+    os.remove(paths.wide .. "/.portrait-only")
+    T.ok(Sleep.commit(env, paths, { "zebra.png", "apple.jpg", "bauhaus.png" }), "back to the three")
+    T.eq(sortedNames(Sleep.listPictures(env, paths.sleep_wide)), { "apple.jpg", "bauhaus.png", "zebra.png" },
+        "without a landscape copy the portrait file is used, as before")
 
     -- shrink back to one
     T.ok(Sleep.commit(env, paths, { "bauhaus.png" }), "commit one again")

@@ -522,11 +522,24 @@ function Lock:showScreen()
     local screen = self.device.screen
     local w, h = screen:getWidth(), screen:getHeight()
     if kind and kind ~= 'disable' then
-        Screensaver:setup()
         local dir = G_reader_settings:readSetting('screensaver_dir') or ''
         local app = kind == 'random_image' and dir:sub(-#'/wallpapers/.sleep') == '/wallpapers/.sleep'
+        -- Held in landscape the sleep screen reads the landscape copies (.sleep-wide): a supplied picture
+        -- made for landscape is drawn from its own file, a picture of the reader's own was copied there as it
+        -- is (placed below), and a supplied picture made for portrait only has no copy: the page stays.
+        local wide_dir = app and (dir .. '-wide') or nil
+        local use_wide = wide_dir ~= nil and w > h and lfs.attributes(wide_dir, 'mode') == 'directory'
+        if use_wide then G_reader_settings:saveSetting('screensaver_dir', wide_dir) end
+        local okS, errS = pcall(Screensaver.setup, Screensaver)
+        if use_wide then G_reader_settings:saveSetting('screensaver_dir', dir) end
+        if not okS then logger.warn('ButtonShortcuts LOCAL LOCK: screensaver setup:', errS) end
         local label = app and 'wallpapers ' or ('KOReader sleep screen ' .. kind .. ' ')
         local file = Screensaver.image_file
+        if use_wide and not (file and file:find(wide_dir .. '/', 1, true) == 1) then
+            -- nothing of the chosen set has a landscape copy (portrait-only pictures): leave the page
+            pcall(Screensaver.cleanup, Screensaver)
+            return 'kept', label .. 'chosen set has no landscape copy; portrait only (the page stays)'
+        end
         if file and not Screensaver.image then
             local t0 = time.monotonic()
             local ok, image, how = pcall(Lock.overlayPicture, file, w, h, false)

@@ -18,10 +18,9 @@ local Sleep = require("shelf/items/wallpapers/sleep")
 local Ship = {}
 
 -- Bump when the set changes, so an installed app re-copies on the next open.
--- 4 (Dec 15): Charizard, the Humpback and Starry Night are ink on clear paper, Snorlax is a cutout; all
--- seventeen are now see-through and so come up in landscape on the Verta lock (the opaque ones fell back to
--- KOReader's sleep screen, which turned the device upright and showed them on their side).
-Ship.VERSION = 4
+-- 5 (Dec 15): a landscape copy for fourteen of the seventeen (crossplay/wide); Charizard, the Humpback and
+-- Starry Night are portrait only.
+Ship.VERSION = 5
 
 Ship.files = {
     "Pokemon 1 Bulbasaur.png",
@@ -39,6 +38,14 @@ Ship.files = {
     "Pokemon 13 Pikachu.png",
     "Pokemon 14 Charizard vs Blastoise.png",
     "Peeking Cat.png",
+    "Humpback Whale.png",
+    "Starry Night.png",
+}
+
+-- Supplied pictures made for the portrait page: they have no landscape copy (crossplay/wide) and the Verta
+-- lock leaves the page alone when one of them would be due while the reader holds the Verta in landscape.
+Ship.PORTRAIT_ONLY = {
+    "Pokemon 14 Charizard vs Blastoise.png",
     "Humpback Whale.png",
     "Starry Night.png",
 }
@@ -91,7 +98,9 @@ function Ship.installed(paths)
 end
 
 --- Copies every shipped picture the library does not have, and copies again one whose bytes changed
--- since it was made (a picture given a new treatment). Returns the number written (0 when up to date).
+-- since it was made (a picture given a new treatment). Also puts the landscape copies in .wide and writes the
+-- list of supplied pictures made for portrait only (.wide/.portrait-only). Returns the number of library
+-- pictures written (0 when up to date).
 function Ship.install(env, paths)
     local src = Ship.dir()
     local marker = paths.library .. "/" .. MARKER
@@ -114,6 +123,32 @@ function Ship.install(env, paths)
                 logger.warn("wallpapers: shipped picture not copied", name, why)
             end
         end
+    end
+    -- landscape copies (the Verta lock draws one in place of the portrait file when the reader is in
+    -- landscape); the supplied pictures made for portrait only are named in .portrait-only instead
+    local okw, errw = Sleep.mkdirs(env, paths.wide)
+    if okw then
+        local po = {}
+        for _i, name in ipairs(Ship.PORTRAIT_ONLY) do po[name] = true end
+        for _i, name in ipairs(want) do
+            local wsrc = src .. "/wide/" .. name
+            local wdst = paths.wide .. "/" .. name
+            if not po[name] and lfs.attributes(wsrc, "mode") == "file" then
+                if lfs.attributes(wdst, "mode") ~= "file" or not sameBytes(wsrc, wdst) then
+                    local copied, why = Sleep.copyFile(wsrc, wdst)
+                    if not copied then logger.warn("wallpapers: landscape picture not copied", name, why) end
+                end
+            elseif lfs.attributes(wdst, "mode") == "file" then
+                os.remove(wdst)
+            end
+        end
+        local f = io.open(paths.wide .. "/.portrait-only", "w")
+        if f then
+            for _i, name in ipairs(Ship.PORTRAIT_ONLY) do f:write(name, "\n") end
+            f:close()
+        end
+    else
+        logger.warn("wallpapers: no landscape folder", errw)
     end
     writeMarker(marker, Ship.VERSION)
     if written > 0 then logger.info("wallpapers: added " .. written .. " shipped picture(s)") end

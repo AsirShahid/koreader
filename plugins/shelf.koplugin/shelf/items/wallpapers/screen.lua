@@ -115,7 +115,9 @@ The chosen pictures are copies in the folder .sleep inside wallpapers, so deleti
 
 Picture size: Fill the screen (the default) covers the whole screen with no margin; the top and bottom of the built-in art lose a strip, except that a picture whose subject would be cut (Dragonflies, Adam and Eve) keeps it and may leave a thin margin. Sharp doubles each pixel of the built-in art exactly (the top and bottom lose a thin strip, the sides get a white margin). Smooth shows the whole picture a little smaller, filtered.
 
-Your own pictures are cropped to fill the screen too, and see-through pictures (like the Pokémon ones) are drawn over the page as large as they go without cutting off the picture itself, in either orientation.]])
+Your own pictures are cropped to fill the screen too, and see-through pictures (like the Pokémon ones) are drawn over the page as large as they go without cutting off the picture itself, in either orientation.
+
+Held in landscape, the sleep screen uses the landscape copy of a supplied picture (a character at the foot of the wide screen; Pikachu across its width; the cat peeking in from the left). Charizard vs Blastoise, Humpback Whale and Starry Night are made for the portrait page only: in landscape they are skipped and the page stays as it is.]])
 
 local function storageRoot()
     return Device.home_dir or G_reader_settings:readSetting("home_dir") or DataStorage:getDataDir()
@@ -890,6 +892,11 @@ function Wallpapers:showPreview()
     if lfs.attributes(path, "mode") ~= "file" then
         self:showNotice(_("CANNOT PREVIEW"), _("This file could not be found. It may have been removed."), _("OK"))
         return
+    end
+    -- Held in landscape the sleep screen draws the landscape copy, when there is one: preview that.
+    if Screen:getRotationMode() % 2 == 1 then
+        local wide = self.paths.wide .. "/" .. sh.file
+        if lfs.attributes(wide, "mode") == "file" then path = wide end
     end
     UIManager:show(Preview:new{ file = path }, "full")
 end
