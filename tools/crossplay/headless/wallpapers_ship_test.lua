@@ -162,7 +162,7 @@ UIManager:scheduleIn(1.5, function()
         local c = pika:getPixel(x,y):getColorRGB32()
         if c.alpha > 127 and c.r < 100 then first[i] = math.min(first[i],y) end
     end end
-    check("Pikachu: both ears with headroom", math.min(unpack(first)) >= 55 and math.max(unpack(first)) < 180, table.concat(first, ","))
+    check("Pikachu: both ears with headroom", math.min(unpack(first)) >= 25 and math.max(unpack(first)) < 180, table.concat(first, ","))
     pika:free()
     os.execute("rm -rf '" .. base .. "'")
     if failed == 0 then

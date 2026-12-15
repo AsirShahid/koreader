@@ -21,7 +21,8 @@ local Ship = {}
 -- 5 (Dec 15): a landscape copy for fourteen of the seventeen (crossplay/wide); Charizard, the Humpback and
 -- Starry Night are portrait only.
 -- 6: reposition Abra and restore Pikachu ears; populate .sleep-wide on older installs.
-Ship.VERSION = 6
+-- 7: Pikachu landscape re-cropped from the high-resolution source, ears kept, no painted extension.
+Ship.VERSION = 7
 
 Ship.files = {
     "Pokemon 1 Bulbasaur.png",
