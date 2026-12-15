@@ -1,11 +1,11 @@
 # Button shortcuts plugin
 
-Menu: Tools > Button shortcuts. Triggers: Hold Home, Hold Menu, Hold Page back, Hold Page forward, Both page buttons, Hold both page buttons.
+Menu: Tools > Button shortcuts. Triggers: Hold Home, Hold Menu, Hold Page back, Hold Page forward, Both page buttons, Press both page buttons twice (Hold both page buttons on other readers).
 Each opens the standard action chooser. Defaults: Both page buttons = Full screen refresh, Hold Page forward = Next
 chapter, Hold Page back = Previous chapter (start of this chapter when inside one). Hold Home and Hold Menu are
 unassigned. A hold is intercepted only where one of its actions can run, so in the library (where Next chapter
 cannot) the page buttons stay instant. Also: Hold time (0.5 to 1.5 s, default 0.7), Undo first page turn on combo,
-Home and page buttons navigate, Key tester. On the Verta, Hold both page buttons = Toggle touch screen (see below).
+Home and page buttons navigate, Key tester. On the Verta, Press both page buttons twice = Toggle touch screen (see below).
 
 Settings: G_reader_settings["buttonshortcuts"] = { hold_time, undo_first_turn, nav_keys, defaults_rev, actions = {
 hold_home, hold_menu, hold_page_back, hold_page_fwd, combo, hold_combo } }. defaults_rev 2 (CrossPlay 0.3.8) added the chapter
@@ -36,21 +36,15 @@ each rotation, and `tools/crossplay/headless/start_menu_keys_test.lua` for the m
 
 ## Toggle touch screen (PocketBook Verta)
 
-Any trigger can run **Toggle touch screen** (General in the action chooser); on the Verta, **Hold both page buttons**
-(both together for about 1 s) has it by default, given once to a settings file that has no entry for that trigger.
-It switches the touch panel with InkView's `TouchScreenEnable` / `IsTouchScreenEnabled` (the switch the lock already
-uses; capability `touch_toggle`). The notice is short and goes away by itself: "Touch screen off. Hold both page
-buttons to turn it on." / "Touch screen on." On a reader without the switch the action says it is not available and
-does nothing. Log lines: `ButtonShortcuts TOUCH ...`.
+**Do not hold both page buttons.** The [Verta manual, page 121](https://support.pocketbook-int.com/fw/635/u/6.12.1004/manual/User_Manual_Verta_EN.pdf#page=121)
+reserves a simultaneous 1–2 second hold for force-closing the current application.
 
-- **No cost for ordinary page presses.** A single press never waits to see whether a second button follows: the
-  page-button path is the one it always was (a press with no hold action turns the page on the press; with the chapter
-  holds the press acts on release, as before). Only when the second button comes down does the pair become a combo.
-- **The quick both-press still refreshes.** With a hold-both action set, the refresh runs when the first of the two is
-  released (a quick press, a fraction of a second later), so holding both for the full time does not flash the screen
-  before it toggles. With no hold-both action it runs the moment the second button comes down, as it always did.
-- **Your choice outlives the lock and the wake.** Turning touch off is the user's choice: the lock leaves it off and the
-  wake does not turn it back on; after a firmware wake (stock desktop) the Resume event puts it back off.
+- Press the two page buttons together and release both promptly. One pair refreshes the display after 450 ms.
+- Press the pair again within those 450 ms to toggle touch instead. Repeat to turn it back on. The Verta uses
+  the saved `hold_combo` assignment for this double press, preserving custom actions and cleared assignments.
+- Ordinary page presses and single-button chapter holds are unchanged. With no second action, the first pair
+  acts immediately. The button shortcut filters touch gestures inside KOReader, without turning the panel off.
+  This choice persists across lock and wake, but resets on restart.
 - **Never stranded.** The buttons are not affected. Touch is only turned off while some button trigger holds the action
   (otherwise the notice says to assign it first), the panel is turned on whenever KOReader exits or goes to the
   background (the firmware's own screens), and a start of KOReader always starts with touch on (the choice is kept in

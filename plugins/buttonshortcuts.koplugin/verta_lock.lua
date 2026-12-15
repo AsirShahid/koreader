@@ -531,11 +531,9 @@ function Lock:touchSwitch()
             pcall(ffi.cdef, 'int TouchScreenEnable(bool onOff); bool IsTouchScreenEnabled(void);')
             local get = inkview.IsTouchScreenEnabled
             -- The firmware's own switch first: PocketBook's keylock uses it (hw_set_keylock -> hw_touch_enable).
-            -- Both it and TouchScreenEnable took KOReader down within a second when the button toggle called
-            -- them in a book (Dec 14, 15:14 and 22:41: the log ends at "TOUCH off", no traceback), so the toggle
-            -- no longer switches the panel at all (buttonshortcuts Core.stageTouch drops the gestures). This
-            -- switch stays for the lock, where it has worked at every sleep for weeks. A symbol this firmware
-            -- does not have errors when it is looked up, so each is looked up on its own.
+            -- Only the sleep lock switches the panel. A restart on the old button hold also happened
+            -- with neither API called: PB635 reserves that hold for forced exit (Verta manual p. 121).
+            -- Look up optional symbols separately so either one can be missing.
             local hw, ts
             pcall(function() hw = inkview.hw_touch_enable end)
             pcall(function() ts = inkview.TouchScreenEnable end)

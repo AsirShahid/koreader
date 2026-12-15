@@ -21,12 +21,9 @@ How it works
     If the first key had a hold action, its press was still pending, so it is simply cancelled
     and no page turn happens at all.
   Page keys with no hold action are never delayed: a short press turns the page instantly.
-  Hold both page buttons (about 1 s, the "hold_combo" trigger; default Toggle touch screen on the Verta):
-    nothing about a single press changes: the first button acts exactly as above. Only once the second button
-    comes down does the pair become a combo. When a hold_combo action is set, the quick both-press refresh runs
-    when the first of the two is released, so holding both for the full time does not flash the screen first;
-    holding the full time runs the hold_combo action instead. With no hold_combo action the quick both-press
-    refresh runs the moment the second button comes down, as before.
+  On PB635, two quick presses of the pair run the saved hold_combo action. Never ask the user to hold
+  both: the firmware force-closes the app (Verta manual p. 121). Single-key timings are unchanged.
+  Other devices retain the one-second hold. With no second action the combo executes immediately.
   A hold whose actions cannot run where you are (Next chapter in the library) is not intercepted either.
 
 Button navigation (nav_keys, on by default), for readers whose only keys are Home and the page buttons:
@@ -45,7 +42,7 @@ Settings are stored in G_reader_settings under "buttonshortcuts":
                 hold_page_fwd = ..., combo = ..., hold_combo = ... } }
 The dispatcher tables are the same format gestures and profiles use.
 Defaults: both page buttons = full refresh; hold forward = next chapter, hold back = previous chapter;
-hold both page buttons = Toggle touch screen where the reader has a touch switch (capability touch_toggle).
+press both page buttons twice = Toggle touch screen on the Verta.
 
 Toggle touch screen (action "crossplay_toggle_touch"): while on, touch gestures (taps, holds, swipes, pins,
 two-finger gestures) are dropped in CrossPlay's input router before any widget or corner shortcut sees them;
@@ -53,10 +50,8 @@ keys, and the gestures the keys synthesise for widget navigation, pass. The choi
 the lock and a wake (Core.touch_user_off). It is kept in memory only, so a restart of KOReader always starts
 with touch on. Turning touch off is refused while no button trigger holds the action, so it can always be turned
 back on.
-It used to switch the panel off in the firmware (InkView's TouchScreenEnable, then the firmware's own
-hw_touch_enable): on the Verta either call kills KOReader outright within a second, in a book (Dec 14, 15:14
-and 22:41: the log ends at "TOUCH off" and the launcher starts KOReader again; the panel was found off at the
-next start). The lock's own panel switch at sleep (Lock:enter) is a different path and is untouched.
+The Verta force-close also occurred with gesture filtering alone (0.4.4). The log did not establish
+that either native touch API caused the exit. Only the sleep lock needs to switch the panel.
 ]]
 
 local Dispatcher = require("dispatcher")
@@ -115,6 +110,7 @@ local Core = {
     sleep_guard_until = nil,
 }
 
+Core.PAIR_GAP_S = 0.45 -- after releasing both, time to press the pair again on PB635
 Core.COMBO_HOLD_S = 1.0     -- both page buttons held this long run the hold_combo action
 local POWER_HOLD_MS = 1500   -- a longer hold belongs to the firmware (its power-off screen)
 local AFTER_SLEEP_MS = 3000  -- presses this soon after asking for sleep are the wake press, not a new one
@@ -829,11 +825,23 @@ function Core.onResumed()
 end
 
 --- The second page button came down while the first was held. Without a usable hold_combo action this is the
---- quick both-press as always: its action runs now. With one, the pair waits: released early it runs the quick
---- action (see comboReleased), held for COMBO_HOLD_S it runs the hold_combo action instead.
+--- quick both-press as always. With one, PB635 waits for a second pair after release; other devices
+--- retain their original hold timer.
 function Core.startCombo(st, other)
     if not (hasAction("hold_combo") and usableHere("hold_combo")) then
         Core.execute("combo")
+        return
+    end
+    -- Preserve existing actions, including a cleared or customized hold_combo. PB635 reserves the
+    -- long chord for force-close; never start a hold timer here. Require two distinct press cycles.
+    if Core.touchAvailable() then
+        local previous = Core.pending_pair
+        if previous then
+            UIManager:unschedule(previous)
+            Core.pending_pair = nil
+        end
+        local pair = { pending = true, releases = 0, second = previous ~= nil, started = nowMs() }
+        st.cs, other.cs = pair, pair
         return
     end
     local cs = { pending = true, st = st, other = other }
@@ -847,9 +855,30 @@ function Core.startCombo(st, other)
     UIManager:scheduleIn(Core.COMBO_HOLD_S, st.timer)
 end
 
---- One of the two buttons of a waiting pair came up before the hold time: the quick both-press action.
+--- PB635 commits a pair on the last release. Other readers resolve quick presses on the first.
 function Core.comboReleased(cs)
     if not cs.pending then return end
+    if cs.releases then
+        cs.releases = cs.releases + 1
+        if cs.releases == 1 then
+            cs.long = nowMs() - cs.started >= Core.COMBO_HOLD_S * 1000
+            return
+        end
+        cs.pending = false
+        if cs.long then return end
+        if cs.second then
+            Core.execute("hold_combo")
+        else
+            local function single()
+                if Core.pending_pair ~= single then return end
+                Core.pending_pair = nil
+                Core.execute("combo")
+            end
+            Core.pending_pair = single
+            UIManager:scheduleIn(Core.PAIR_GAP_S, single)
+        end
+        return
+    end
     cs.pending = false
     cancelTimer(cs.st)
     Core.execute("combo")
@@ -870,8 +899,7 @@ end
 
 --- Stage "touch" of CrossPlay's input router (crossplay_input.lua): with touch off, drops every touch gesture
 -- here, before any widget or corner shortcut gets it. Keys pass, and so do the gestures the keys synthesise
--- for focus navigation (from_focus_navigation). The firmware panel is left alone: switching it in the firmware
--- took the reader down in a book (see the header).
+-- for focus navigation (from_focus_navigation). The firmware panel is left alone: only the lock switches it.
 function Core.stageTouch(event, handler)
     if Core.tester_open or Core.bypass then return false end
     if not Core.touch_user_off or handler ~= "onGesture" then return false end
@@ -931,11 +959,13 @@ function Core.toggleTouch()
     Core.touch_user_off = not turn_on
     logger.info(turn_on
         and "ButtonShortcuts TOUCH on: touch gestures accepted again"
-        or "ButtonShortcuts TOUCH off: touch gestures dropped until both page buttons are held again")
+        or "ButtonShortcuts TOUCH off: touch gestures dropped until toggled again")
     if turn_on then
         Core.touchNotice(_("Touch screen on."))
     else
-        Core.touchNotice(_("Touch screen off. Hold both page buttons to turn it on."), 4)
+        local pair = getConf().actions.hold_combo
+        Core.touchNotice(type(pair) == "table" and pair.crossplay_toggle_touch
+            and _("Touch screen off. Press both buttons twice to turn it on.") or _("Touch screen off."), 4)
     end
     return true
 end
@@ -970,7 +1000,7 @@ function Core.installTouchToggle(Device)
     return true
 end
 
---- Hold both page buttons = Toggle touch screen, once, where the reader has the switch. A decision made once per
+--- Press the pair twice = Toggle touch screen on the Verta. A decision made once per
 --- settings file (touch_toggle_rev), so a user who clears it keeps it cleared.
 function Core.applyTouchDefault(Device)
     local conf = getConf()
@@ -1355,6 +1385,10 @@ function Core.install()
 end
 
 function Core.reset()
+    if Core.pending_pair then
+        UIManager:unschedule(Core.pending_pair)
+        Core.pending_pair = nil
+    end
     Core.page_logged_rota = nil
     for _name, st in pairs(Core.down) do cancelTimer(st) end
     Core.down = {}
@@ -1454,6 +1488,7 @@ function ButtonShortcuts:genMenu()
     local items = {}
     for _i, trig in ipairs(TRIGGERS) do
         local id, title = trig[1], trig[2]
+        if id == "hold_combo" and Core.touchAvailable() then title = _("Press both page buttons twice") end
         table.insert(items, {
             text_func = function()
                 return T(_("%1: %2"), title, Dispatcher:menuTextFunc(self.conf.actions[id] or {}))

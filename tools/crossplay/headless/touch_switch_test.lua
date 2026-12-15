@@ -1,8 +1,7 @@
 -- Which call the touch switch uses (verta_lock.lua Lock:touchSwitch). The firmware's own hw_touch_enable is
 -- preferred: PocketBook's keylock goes through it (hw_set_keylock -> hw_touch_enable) and the lock's own
--- touch-off already relies on it. TouchScreenEnable is only the fallback, because it took the reader down once
--- with a book open (Dec 14, 15:14:06: the log ends at "TOUCH off" and the launcher started KOReader again in
--- the same second; no Lua traceback). Headless has no InkView, so both came from the same stand-in here.
+-- touch-off already relies on it. TouchScreenEnable is the fallback. The Verta's force-close gesture
+-- is separate from the panel switch. Headless has no InkView, so both APIs are stand-ins here.
 --   tools/crossplay/headless/run.sh tools/crossplay/headless/touch_switch_test.lua SHOTS 60
 local UIManager = require("ui/uimanager")
 local failed = 0

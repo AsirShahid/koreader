@@ -1,11 +1,11 @@
 -- Toggle touch screen (buttonshortcuts), headless, with a book open and the Verta's capabilities on.
 -- Touch off is a gesture filter now (Core.stageTouch, the router's "touch" stage): the firmware touch panel is
--- never switched by the buttons (either InkView call took the reader down in a book, Dec 14), only the lock at
+-- never switched by the buttons, only the lock at
 -- sleep still uses it, through a fake InkView switch (Lock.touch_api). Keys go through UIManager:sendEvent, the
 -- router and the button shortcuts as on the reader. Sections:
 --   A  single page presses: no waiting, no timer, no combo code. The page changes on the same dispatch as before the
 --      change (checks marked [same as before] pass on the base commit too: run this file against it to compare).
---   B  both buttons: the quick press still refreshes, holding both toggles touch, one button still jumps chapter.
+--   B  both buttons: the quick press still refreshes, two quick pairs toggle touch, one button still jumps chapter.
 --   C  the user's choice survives lock and wake, a wake by the firmware, the background, exit; start-up recovery.
 --   D  notices, log lines, no switch, refusal to strand, the action offered in menus and run by Dispatcher.
 -- Run: tools/crossplay/touchtoggle/run_e2e.sh SHOTS   (builds the book; or KO_TEST_BOOK=<epub with a TOC> run.sh ...)
@@ -151,6 +151,10 @@ step(0.1, function()
     Device.model = "PB635"
     Device.getPowerDevice = function() return fake_power end
     Device.suspend = function() end
+    local labels = {}
+    for _, item in ipairs(plugin:genMenu()) do labels[#labels + 1] = item.text_func and item.text_func() or item.text or "" end
+    local menu = table.concat(labels, " | ")
+    check("Verta menu advertises two quick presses, not a force-close hold", menu:find("Press both page buttons twice", 1, true) and not menu:find("Hold both page buttons", 1, true), menu)
     conf().touch_toggle_rev = nil -- a settings file from before this release
     check("a Verta settings file from before: the default is given once", Core.applyTouchDefault(Device) == true
         and conf().actions.hold_combo and conf().actions.hold_combo.crossplay_toggle_touch == true and conf().touch_toggle_rev == 1)
@@ -234,33 +238,24 @@ step(0.3, function()
 end)
 
 -- B. Both buttons ---------------------------------------------------------------------------------------------
--- B1: the quick both-press with a hold_both action set: nothing happens until the first release, then the refresh.
-step(0.5, function()
+-- The Verta reserves a long simultaneous press for forced exit. Wait only after a completed pair.
+local function pair(a,b)
+    down(a); down(b); up(a); up(b)
+end
+step(0.6, function()
     clear()
-    p0 = page()
-    fulls, touch_calls = 0, {}
-    local n0 = #notices
-    down(FWD)
-    down(BACK)
-    check("both buttons down: no refresh yet, no page turn", fulls == 0 and page() == p0, "fulls " .. fulls .. ", page " .. tostring(page()))
-    check("... the pair waits (one timer for the hold)", Core.down[BACK] and Core.down[BACK].cs and Core.down[BACK].cs.pending == true)
-    up(BACK)
-    check("quick both-press: the refresh runs on the first release", fulls > 0, "fulls " .. fulls)
-    local f = fulls
-    up(FWD)
-    check("... once; the second release does nothing more", fulls == f and page() == p0)
-    check("... and touch was not toggled", #touch_calls == 0 and touch_on == true and #notices == n0)
+    p0, fulls, touch_calls = page(), 0, {}
+    pair(FWD, BACK)
+    check("one pair: no premature refresh or page turn", fulls == 0 and page() == p0 and not Core.touch_user_off)
 end)
-step(1.4, function()
-    check("the abandoned hold timer never fires (touch unchanged 1.4 s later)", #touch_calls == 0 and touch_on == true)
-    clear()
-    -- Same, the other order of release.
+step(0.65, function()
+    check("one pair: refresh after the double-press window", fulls > 0 and page() == p0 and not Core.touch_user_off)
     fulls = 0
-    down(BACK)
-    down(FWD)
-    up(BACK)
-    check("quick both-press, other order: refresh on the first release", fulls > 0)
-    up(FWD)
+    pair(BACK,FWD)
+    check("reverse order waits too", fulls == 0)
+end)
+step(0.65, function()
+    check("reverse order: refresh, not a toggle", fulls > 0 and not Core.touch_user_off and page() == p0)
 end)
 
 -- B2: no hold_combo action: the refresh runs as it always did, the moment the second button comes down.
@@ -278,35 +273,23 @@ step(0.6, function()
     conf().actions.hold_combo = saved
 end)
 
--- B2a: both held for a while, but not the full time: not a hold yet.
+-- Simulate the old force-quit gesture. No action may use this hold on PB635.
 step(0.6, function()
     clear()
     p0, fulls, touch_calls = page(), 0, {}
     down(FWD); down(BACK)
+    send("KeyRepeat", FWD); send("KeyRepeat", BACK)
 end)
-step(0.45, function()
-    check("both held 0.45 s: nothing has run yet (no refresh, no toggle)", fulls == 0 and #touch_calls == 0)
+step(1.35, function()
+    check("PB635: the firmware hold never runs the stored action", not Core.touch_user_off and fulls == 0)
     up(BACK); up(FWD)
-    check("... released before the hold time: the quick both-press refresh", fulls > 0 and #touch_calls == 0 and page() == p0)
-end)
-
--- B2b: no quick both-press action at all (set to None): holding both still toggles; a quick press does nothing.
-step(0.6, function()
-    clear()
+    check("release after a long hold does not arm a double press", Core.pending_pair == nil)
+    Core.reset()
+    Core.touch_user_off = false
     conf().actions.combo = nil
-    p0, fulls, touch_calls = page(), 0, {}
-    down(FWD); down(BACK); up(BACK); up(FWD)
-    check("both buttons set to None: a quick both-press does nothing at all", fulls == 0 and page() == p0 and #touch_calls == 0, "fulls " .. fulls)
-end)
-step(0.3, function()
-    down(FWD); down(BACK)
-end)
-step(1.4, function()
-    check("both buttons set to None: holding both still turns touch off", Core.touch_user_off == true and fulls == 0, tostring(Core.touch_user_off))
-    check("... by the gesture filter only: the firmware panel is never touched", #touch_calls == 0 and touch_on == true, table.concat(touch_calls, ","))
-    up(BACK); up(FWD)
-    Core.toggleTouch() -- back on
-    check("... and back on for the next part", Core.touch_user_off == false and touch_on == true)
+    pair(BACK, FWD); pair(FWD, BACK)
+    check("no single action: two taps of the pair still toggle", Core.touch_user_off and fulls == 0 and page() == p0)
+    if Core.touch_user_off then Core.toggleTouch() end
     conf().actions.combo = { full_refresh = true }
     clear()
 end)
@@ -327,27 +310,25 @@ step(0.3, function()
     Corner.cancel()
 end)
 
--- B3: holding both toggles touch off.
+-- B3: two quick pairs toggle touch off.
 local log_from
 step(0.6, function()
     clear()
     p0 = page()
     fulls, touch_calls, log_from = 0, {}, #logs + 1
-    down(FWD)
-    down(BACK)
+    pair(FWD, BACK)
 end)
-step(1.4, function()
-    check("holding both for a second: touch goes off", Core.touch_user_off == true, tostring(Core.touch_user_off))
-    check("... the firmware panel is not touched (switching it took the reader down in a book)", #touch_calls == 0 and touch_on == true,
+step(0.17, function()
+    down(BACK); down(FWD); up(FWD); up(BACK)
+    check("two quick pairs: touch goes off", Core.touch_user_off == true, tostring(Core.touch_user_off))
+    check("... the firmware panel is not touched", #touch_calls == 0 and touch_on == true,
         table.concat(touch_calls, ","))
     check("... no refresh flash first, no page turn", fulls == 0 and page() == p0, "fulls " .. fulls)
     local n = lastNotice()
-    check("notice: Touch screen off. Hold both page buttons to turn it on.", n and n.text == "Touch screen off. Hold both page buttons to turn it on.", n and n.text)
+    check("notice: Touch screen off. Press both buttons twice to turn it on.", n and n.text == "Touch screen off. Press both buttons twice to turn it on.", n and n.text)
     check("... a toast, so it closes by itself (4 s)", n and n.widget.toast == true and n.timeout == 4, n and tostring(n.timeout))
     check("log line: ButtonShortcuts TOUCH off", logged("ButtonShortcuts TOUCH off: touch gestures dropped", log_from) ~= nil)
-    up(BACK)
-    up(FWD)
-    check("releasing after the hold: no refresh, no page turn, touch stays off", fulls == 0 and page() == p0 and Core.touch_user_off == true and #touch_calls == 0)
+    check("after double press: no refresh, no page turn, touch stays off", fulls == 0 and page() == p0 and Core.touch_user_off == true and #touch_calls == 0)
     check("the buttons still turn pages with touch off", (function()
         local b = page()
         down(FWD); up(FWD)
@@ -416,17 +397,12 @@ end)
 step(0.3, function()
     clear()
     touch_calls, log_from = {}, #logs + 1
-    down(FWD)
-    down(BACK)
-end)
-step(1.4, function()
-    check("holding both again: touch comes back on", Core.touch_user_off == false and touch_on == true, tostring(Core.touch_user_off))
+    pair(BACK, FWD); pair(FWD, BACK)
+    check("two more quick pairs: touch comes back on", Core.touch_user_off == false and touch_on == true, tostring(Core.touch_user_off))
     check("... with no firmware call at all", #touch_calls == 0, table.concat(touch_calls, ","))
     check("... and a tap is accepted again", Core.stageTouch(Event:new("Gesture", { ges = "tap" }), "onGesture") == false)
     check("notice: Touch screen on.", lastNotice() and lastNotice().text == "Touch screen on.", lastNotice() and lastNotice().text)
     check("log line: ButtonShortcuts TOUCH on", logged("ButtonShortcuts TOUCH on: touch gestures accepted again", log_from) ~= nil)
-    up(BACK)
-    up(FWD)
     clear()
 end)
 
@@ -513,13 +489,13 @@ step(0.3, function()
 
     -- Core.reset (the key tester, a Home navigation setting) cancels a waiting pair without acting.
     fulls, touch_calls = 0, {}
-    down(FWD); down(BACK)
+    pair(FWD, BACK)
     Core.reset()
     check("reset while a pair waits: nothing runs", fulls == 0 and #touch_calls == 0)
     up(BACK); up(FWD)
 end)
 step(1.5, function()
-    check("... and the cancelled hold never fires", #touch_calls == 0 and touch_on == true)
+    check("... and the cancelled pair never fires", fulls == 0 and not Core.touch_user_off and #touch_calls == 0 and touch_on == true)
     clear()
 end)
 run(1)
