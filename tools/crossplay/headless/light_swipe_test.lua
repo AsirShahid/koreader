@@ -89,10 +89,17 @@ step(2, function()
 end)
 step(2, function()
     local w = powerd:frontlightWarmth()
-    check("right edge up from the bottom fifth: Kinda's page browser, not warmth", w == w0 and topName() == "kinda_page_browser" or package.loaded["kinda/layout"] == nil,
+    check("right edge up from the bottom fifth: warmer (not stolen by Kinda's page browser)", w > w0 and topName() == "reader",
         string.format("warmth %s -> %s, on top: %s", w0, w, topName()))
     UIManager:setDirty("all", "full"); UIManager:forceRePaint()
     Screen:shot(os.getenv("KO_SHOTS") .. "/right-edge-from-bottom.png")
+    w0 = powerd:frontlightWarmth()
+    swipe(0.50, 0.9, "north", 0.3) -- center bottom fifth: still opens Kinda's page browser
+end)
+step(2, function()
+    local w = powerd:frontlightWarmth()
+    check("center bottom up: opens Kinda's page browser", w == w0 and topName() == "kinda_page_browser" or package.loaded["kinda/layout"] == nil,
+        string.format("warmth %s -> %s, on top: %s", w0, w, topName()))
     w0 = powerd:frontlightWarmth()
     swipe(0.96, 0.1, "south", 0.3) -- right edge, starting in Kinda's top fifth
 end)

@@ -195,13 +195,59 @@ end
 -- wallpaper"). Off on the PB635 while never set; Tools > Kinda > "Lock screen: time, date and quote" turns it
 -- back on, and that choice is kept. Returns true when it wrote the setting.
 function Kinda.installLockScreenDefault(Device)
-    if not (Device and Caps.has("kinda_lock_overlay_off", Device)) then return false end
+    local wrote = false
     local t = G_reader_settings:readSetting("kinda")
     if type(t) ~= "table" then t = {} end
-    if t.lock_screen ~= nil then return false end
-    t.lock_screen = false
-    G_reader_settings:saveSetting("kinda", t)
-    logger.info("CrossPlay KINDA lock screen overlay (time, date, quote) off: the Verta's sleep screen shows the picture alone")
+    if Device and Caps.has("kinda_lock_overlay_off", Device) and t.lock_screen == nil then
+        t.lock_screen = false
+        wrote = true
+        logger.info("CrossPlay KINDA lock screen overlay (time, date, quote) off: the Verta's sleep screen shows the picture alone")
+    end
+    -- Kinda 2.7.1+: keep rotation decoupled from opening books unless the user explicitly enables it.
+    if t.carry_rotation_into_books == nil then
+        t.carry_rotation_into_books = false
+        wrote = true
+    end
+    if wrote then G_reader_settings:saveSetting("kinda", t) end
+    return wrote
+end
+
+--- Narrows Kinda's bottom-fifth page-browser swipe/pan zones to the center 70% (`ratio_x = 0.15, ratio_w = 0.70`)
+-- so upward brightness/warmth edge swipes on the left and right edges are not stolen by Kinda's page browser.
+function Kinda.installReaderSwipeZones()
+    local KR = Hooks.target("kinda.reader")
+    if not KR then return false end
+    if KR.crossplay_swipe_wrapped then Hooks.confirm("kinda.reader") return true end
+    KR.crossplay_swipe_wrapped = true
+    local orig_install = KR.install
+    KR.install = function(ui, ...)
+        if ui and type(ui.registerTouchZones) == "function" then
+            local orig_reg = ui.registerTouchZones
+            ui.registerTouchZones = function(u, zones, ...)
+                if type(zones) == "table" then
+                    for _i, z in ipairs(zones) do
+                        if (z.id == "kinda_bottom_swipe" or z.id == "kinda_bottom_pan")
+                                and type(z.screen_zone) == "table" then
+                            z.screen_zone = {
+                                ratio_x = 0.15,
+                                ratio_y = z.screen_zone.ratio_y or 0.8,
+                                ratio_w = 0.70,
+                                ratio_h = z.screen_zone.ratio_h or 0.2,
+                            }
+                        end
+                    end
+                end
+                return orig_reg(u, zones, ...)
+            end
+            local ok, err = pcall(orig_install, ui, ...)
+            ui.registerTouchZones = orig_reg
+            if not ok then error(err) end
+            return
+        end
+        return orig_install(ui, ...)
+    end
+    Hooks.confirm("kinda.reader")
+    logger.info("CrossPlay KINDA reader swipe zones: bottom-fifth edge swipes reserved for light/warmth")
     return true
 end
 

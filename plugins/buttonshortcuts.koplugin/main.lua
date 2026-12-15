@@ -74,6 +74,7 @@ local DEFAULTS = {
     hold_time = DEFAULT_HOLD_TIME,
     undo_first_turn = true,
     nav_keys = true,
+    instant_page_turn = false,
     defaults_rev = 2,
     actions = {
         combo = { full_refresh = true },
@@ -110,7 +111,7 @@ local Core = {
     sleep_guard_until = nil,
 }
 
-Core.PAIR_GAP_S = 1.0  -- after a pair refreshes on PB635, a second pair within this toggles touch
+Core.PAIR_GAP_S = 0.75 -- after a pair refreshes on PB635, a second pair within this toggles touch
 Core.COMBO_HOLD_S = 1.0     -- both page buttons held this long run the hold_combo action
 local POWER_HOLD_MS = 1500   -- a longer hold belongs to the firmware (its power-off screen)
 local AFTER_SLEEP_MS = 3000  -- presses this soon after asking for sleep are the wake press, not a new one
@@ -451,9 +452,24 @@ function Core.homeOnce(event)
     return true
 end
 
+local function bookUnderOverlay()
+    local ReaderUI = package.loaded["apps/reader/readerui"]
+    local ui = ReaderUI and ReaderUI.instance
+    if not ui then return false end
+    local w = topWidget()
+    if not w or w == ui or w.name == "bookshelf" or w.name == "kinda_home" or topIsMain() then return false end
+    local stack = UIManager._window_stack
+    if type(stack) ~= "table" then return false end
+    for i = #stack - 1, 1, -1 do
+        if stack[i] and stack[i].widget == ui then return true end
+    end
+    return false
+end
+
 --- Is a single Home press here this plugin's own to do, so it can wait out the double-press window? The same
--- three cases homeOnce handles itself.
+-- three cases homeOnce handles itself, except in-book overlays which dismiss at 0 ms.
 function Core.homeIsOurs(w)
+    if bookUnderOverlay() then return false end
     local bs, fm = bookshelfHome()
     if bs and w and (w.name == "bookshelf" or w == fm) then return true end
     if topIsMain() then return false end
@@ -489,9 +505,19 @@ function Core.navHome(handler, event)
     local ReaderUI = package.loaded["apps/reader/readerui"]
     if ReaderUI and w == ReaderUI.instance then
         -- In a book: KOReader's own Home closes the book, and it does not start a double press.
+        if Core.touch_user_off then
+            Core.touch_user_off = false
+            logger.info("ButtonShortcuts TOUCH on: restored automatically on Home from book")
+        end
         Core.dropPendingHome()
         Core.home_last_ms = nil
         return Core.homeOnce(event) -- stock Home
+    end
+    if bookUnderOverlay() then
+        -- In-book overlay (TOC, bookmarks, highlight menu, Kinda toolbar/Aa): dismiss at 0 ms.
+        Core.dropPendingHome()
+        Core.home_last_ms = nil
+        return Core.homeOnce(event)
     end
     if Core.home_pending then
         -- Second press inside the window: the first press's Home is done now, then the last book opens, both in
@@ -897,6 +923,13 @@ function Core.stageTouch(event, handler)
     if not Core.touch_user_off or handler ~= "onGesture" then return false end
     local ges = event and event.args and event.args[1]
     if type(ges) == "table" and ges.from_focus_navigation then return false end
+    if type(ges) == "table" and ges.ges == "tap" then
+        local now = monoMs()
+        if not Core.touch_remind_at or (now - Core.touch_remind_at) >= 8000 then
+            Core.touch_remind_at = now
+            Core.touchNotice(_("Touch is off — press both page buttons twice to turn it on."), 2.5)
+        end
+    end
     return true
 end
 
@@ -1083,10 +1116,23 @@ function Core.onKey(handler, event)
                 st.swallowed = true
                 st.shelf, st.shelf_widget = dir, w
                 return true
+            elseif w and (w.name == "kinda_toolbar" or w.name == "kinda_aa_sheet") then
+                -- Forward page turns while Kinda's reading toolbar or Aa sheet is up.
+                st.swallowed = true
+                st.kinda_overlay, st.kinda_dir = w, dir
+                return true
+            elseif w and w.onZoomIn and w.onZoomOut and w.key_events and w.key_events.ZoomIn then
+                -- ImageViewer single-image mode: PgFwd zooms in, PgBack zooms out.
+                st.swallowed = true
+                st.img_viewer, st.img_dir = w, dir
+                return true
             end
         end
 
-        if hasAction(trigger) and topIsMain() and usableHere(trigger) then
+        local ReaderUI = package.loaded["apps/reader/readerui"]
+        local in_book = ReaderUI and topWidget() == ReaderUI.instance
+        local skip_hold = dir and in_book and getConf().instant_page_turn
+        if hasAction(trigger) and topIsMain() and usableHere(trigger) and not skip_hold then
             st.swallowed = true
             st.hold = true
             st.timer = function()
@@ -1127,6 +1173,18 @@ function Core.onKey(handler, event)
             elseif st.shelf and not st.discard and not st.combo then
                 local dir, w = st.shelf, st.shelf_widget
                 UIManager:nextTick(function() Core.shelfMenuPage(w, dir) end)
+            elseif st.kinda_overlay and not st.discard and not st.combo then
+                local dir = st.kinda_dir
+                UIManager:nextTick(function()
+                    local ReaderUI = package.loaded["apps/reader/readerui"]
+                    local rui = ReaderUI and ReaderUI.instance
+                    if rui then rui:handleEvent(Event:new("GotoViewRel", dir == "fwd" and 1 or -1)) end
+                end)
+            elseif st.img_viewer and not st.discard and not st.combo then
+                local v, dir = st.img_viewer, st.img_dir
+                UIManager:nextTick(function()
+                    if dir == "fwd" then v:onZoomIn(0.25) else v:onZoomOut(0.25) end
+                end)
             elseif st.hold and not st.fired and not st.discard then
                 -- Short press: do what stock KOReader would have done, now.
                 local orig = Core.orig_sendEvent
@@ -1533,6 +1591,15 @@ function ButtonShortcuts:genMenu()
         callback = function()
             self.conf.nav_keys = not self.conf.nav_keys
             Core.reset()
+            self.updated = true
+        end,
+    })
+    table.insert(items, {
+        text = _("Instant page turns (on key press)"),
+        help_text = _("Turn pages immediately when a page button is pressed instead of waiting for release (disables hold actions on page buttons while reading)."),
+        checked_func = function() return self.conf.instant_page_turn end,
+        callback = function()
+            self.conf.instant_page_turn = not self.conf.instant_page_turn
             self.updated = true
         end,
     })

@@ -214,6 +214,9 @@ function Books.installBeforeYouGo()
     local show = BYG.show
     BYG.crossplay_orig_show = show -- the tests' way back to Kinda's own, for a run without this hook
     BYG.show = function(ui, ...)
+        if ui and ui.document and Books.isArticle(ui.document.file) then
+            return false
+        end
         local shown = show(ui, ...)
         if shown then
             local okp, err = pcall(function() Books.finishedGoesHome(topPage(), ui) end)

@@ -52,6 +52,8 @@ Hooks.SPECS = {
     -- the CUSTOM / copt_ names its comparison rests on.
     ["kinda.layout"] = { plugin = "kinda", module = "kinda/layout",
         needs = { "check", "install", "enabled", "is_custom" }, text = { "kinda_custom_layout", "copt_font_size" } },
+    ["kinda.reader"] = { plugin = "kinda", module = "kinda/reader",
+        needs = { "install" }, text = { "kinda_bottom_swipe", "kinda_bottom_pan" } },
     ["bookshelf.image_fallback"] = { plugin = "bookshelf", module = "lib/bookshelf_book_repository",
         needs = { "currentFilepath", "isBookFile" } },
     ["bookshelf.cache_drop"] = { plugin = "bookshelf", module = "lib/bookshelf_book_repository", lazy = true,

@@ -61,7 +61,8 @@ end
 --- (kinda/layout.lua `changed`: the shared value is copt_<name> / cre_font in KOReader's settings; here the
 --- built-in default stands in where that is unset, as it is what the book would get).
 M.LAYOUT_KEYS = { "font_size", "line_spacing", "h_page_margins", "t_page_margin", "b_page_margin",
-    "sync_t_b_page_margins", "font_base_weight", "render_dpi" }
+    "sync_t_b_page_margins", "font_base_weight", "render_dpi", "word_spacing", "word_expansion",
+    "font_hinting", "font_kerning", "embedded_css", "embedded_fonts", "smooth_scaling", "nightmode_images" }
 
 local function flat(v)
     if type(v) == "table" then return table.concat(v, ",") end

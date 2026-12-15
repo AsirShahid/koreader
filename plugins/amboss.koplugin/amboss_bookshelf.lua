@@ -697,6 +697,12 @@ BS.Spec = {
                     return
                 end
                 BS.notifyChanged()
+                local DocSettings = require("docsettings")
+                local ds = DocSettings:open(dest)
+                if ds and ds:readSetting("copt_nightmode_images") ~= 0 then
+                    ds:saveSetting("copt_nightmode_images", 0)
+                    ds:flush()
+                end
                 ReaderUI.md5_checksum = nil
                 if ctx and type(ctx.open) == "function" then
                     ctx.open(dest)

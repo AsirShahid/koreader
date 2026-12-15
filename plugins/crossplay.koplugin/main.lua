@@ -48,6 +48,7 @@ local Updater = require("crossplay_updater")
 local VERSION = require("crossplay_version")
 local Home = require("crossplay_home")
 local Books = require("crossplay_books")
+local ReaderUX = require("crossplay_reader_ux")
 local Hooks = require("crossplay_hooks")
 local KindaFix = require("crossplay_kinda")
 local NativeWifi = require("crossplay_nativewifi")
@@ -154,6 +155,10 @@ function CrossPlay:init()
     pcall(KindaFix.installSettingsRow)
     -- Kinda's time/date/quote over the sleep screen: off on the Verta while never set (crossplay_kinda.lua).
     pcall(KindaFix.installLockScreenDefault, require("device"))
+    -- Kinda's bottom-fifth swipe/pan zones: leave the left/right edges for brightness and warmth (crossplay_kinda.lua).
+    pcall(KindaFix.installReaderSwipeZones)
+    -- Verta reading UX defaults (partial rerender off, gesture-anchored highlights, faster long-hold).
+    pcall(ReaderUX.install, require("device"))
     -- The Kinda settings CrossPlay writes still exist (crossplay_kinda.lua), and the hooks whose target loads
     -- later (Bookshelf's start menu, the caches the book sync drops) are waiting until it does (crossplay_hooks.lua).
     pcall(KindaFix.probeSettings)

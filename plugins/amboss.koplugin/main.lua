@@ -135,6 +135,9 @@ function Amboss:onReaderReady()
     if not (self.ui and self.ui.document and Store.isAmbossPath(self.ui.document.file)) then
         return
     end
+    if self.ui.doc_settings and self.ui.doc_settings:readSetting("copt_nightmode_images") ~= 0 then
+        self.ui.doc_settings:saveSetting("copt_nightmode_images", 0)
+    end
     -- directory_defaults.lua only runs when document.is_new is true; also enforce non-inverted medical
     -- images/radiographs in memory via KOReader's own ReaderTypeset handler (never touching .sdr directly).
     if self.ui.rolling and self.ui.document.configurable
@@ -346,6 +349,12 @@ function Amboss:installLinkHook()
                     -- synchronously in the same tick (so UIManager._window_stack never drops to 0).
                     -- Clear ReaderUI.md5_checksum first so a never-opened target computes its own partialMD5.
                     UIManager:nextTick(function()
+                        local DocSettings = require("docsettings")
+                        local ds = DocSettings:open(local_path)
+                        if ds and ds:readSetting("copt_nightmode_images") ~= 0 then
+                            ds:saveSetting("copt_nightmode_images", 0)
+                            ds:flush()
+                        end
                         ReaderUI.md5_checksum = nil
                         ReaderUI:showReader(local_path)
                     end)
