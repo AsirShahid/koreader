@@ -1279,13 +1279,14 @@ function CrossPlay:finishPluginInstall(plugins_dir, res, target_version)
         if why:find("^kept") or why:find("^version unknown") then kept[#kept + 1] = name end
     end
     pcall(Home.applyDefaults, plugins_dir, true)
-    UIManager:show(ConfirmBox:new{
-        text = T(_("CrossPlay %1 installed (%2)."), target_version or res.version or "?", table.concat(installed, ", "))
-            .. (#kept > 0 and ("\n" .. T(_("Kept your newer copy of %1."), table.concat(kept, ", "))) or "")
-            .. "\n\n" .. _("Restart KOReader to use it?"),
-        ok_text = _("Restart"),
-        ok_callback = function() UIManager:restartKOReader() end,
-    })
+    -- Restart on its own once the update is in place (Asir, Dec 15: "The updates should like always auto restart
+    -- koreader too. I always click restart and if I don't it was an accident because if the delay there is
+    -- before the screen shows up"). No Restart prompt to miss or cancel: say what was installed and restart.
+    local done_text = T(_("CrossPlay %1 installed (%2)."), target_version or res.version or "?", table.concat(installed, ", "))
+        .. (#kept > 0 and ("\n" .. T(_("Kept your newer copy of %1."), table.concat(kept, ", "))) or "")
+        .. "\n\n" .. _("Restarting KOReader…")
+    UIManager:show(InfoMessage:new{ text = done_text })
+    UIManager:scheduleIn(1.5, function() UIManager:restartKOReader() end)
     return true
 end
 

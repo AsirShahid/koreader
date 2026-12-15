@@ -47,6 +47,9 @@ end
 NetworkMgr.runWhenOnline = function(_self, cb) cb() end
 Trapper.confirm = function() return true end
 local texts = {}
+local restarts = 0
+local orig_restart = UIManager.restartKOReader
+UIManager.restartKOReader = function(self) restarts = restarts + 1 end
 local orig_show = UIManager.show
 UIManager.show = function(self, w, ...)
     if type(w) == "table" and type(w.text) == "string" then texts[#texts + 1] = w.text end
@@ -59,6 +62,9 @@ UIManager:scheduleIn(8, function()
     local last = texts[#texts] or ""
     check("result box lists what was installed", last:find("CrossPlay 9.0.0 installed (fakeown.koplugin, bookshelf.koplugin)", 1, true) ~= nil, last:gsub("\n", " | "))
     check("result box says the newer Kinda was kept", last:find("Kept your newer copy of kinda.koplugin", 1, true) ~= nil)
+    check("update restarts KOReader on its own (no Restart prompt)", restarts == 1
+        and last:find("Restarting KOReader", 1, true) ~= nil
+        and last:find("Restart KOReader to use it?", 1, true) == nil, "restarts=" .. restarts .. " text=" .. last:gsub("\n", " | "))
     local function ver(name)
         local fh = io.open(pd .. "/" .. name .. ".koplugin/main.lua")
         local t = fh and fh:read("*a") or ""
