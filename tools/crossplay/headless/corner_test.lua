@@ -173,7 +173,7 @@ local function textOf(row)
 end
 step(0.7, function()
     local rows = rowsOf(top())
-    check("one tap in the corner opens the menu", #rows == 3, tostring(#rows) .. " row(s)")
+    check("one tap in the corner opens the menu", #rows == 4, tostring(#rows) .. " row(s)")
     local labels = {}
     for _i, row in ipairs(rows) do labels[#labels + 1] = textOf(row) end
     local seen = table.concat(labels, "|")

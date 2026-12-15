@@ -303,7 +303,7 @@ function Shelf:showChooser(folder, on_done)
         covers_fullscreen = true,
         width = Screen:getWidth(),
         height = Screen:getHeight(),
-        items_per_page = 12,
+        items_per_page = Screen:getWidth() > Screen:getHeight() and 8 or 12,
     }
     -- No close_callback: Menu calls it after every tap, and the list stays open for as many as wanted.
     menu.onMenuChoice = function(_, item)
@@ -362,7 +362,7 @@ function Shelf:showFolder(folder)
         covers_fullscreen = true,
         width = Screen:getWidth(),
         height = Screen:getHeight(),
-        items_per_page = 12,
+        items_per_page = Screen:getWidth() > Screen:getHeight() and 8 or 12,
         title_bar_left_icon = "appbar.settings",
     }
     local function refresh()

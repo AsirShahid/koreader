@@ -121,7 +121,7 @@ step(0.5, function() clear(); tapAt(Device.screen:getWidth() - 40, 30) end)
 step(0.9, function() -- the first tap waits 0.4 s for a second one
     local m = top()
     local rows = menuRows(m)
-    check("top right tap opens a menu here", m ~= nil and #rows == 3, tostring(#rows) .. " row(s)")
+    check("top right tap opens a menu here", m ~= nil and #rows == 4, tostring(#rows) .. " row(s)")
     local icons = 0
     for _i, row in ipairs(rows) do
         local function countIcons(w)

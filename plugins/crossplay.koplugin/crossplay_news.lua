@@ -406,6 +406,32 @@ function News.fetchTo(url, part, opts)
     return res
 end
 
+--- Removes downloaded news article files older than `days` (default 14) under `root_dir`.
+function News.pruneOldArticles(root_dir, days)
+    if type(root_dir) ~= "string" or root_dir == "" then return 0 end
+    local ok_lfs, lfs = pcall(require, "libs/libkoreader-lfs")
+    if not ok_lfs or not lfs then return 0 end
+    local cutoff = os.time() - (tonumber(days) or 14) * 86400
+    local removed = 0
+    local function scan(dir)
+        local ok_iter, iter, obj = pcall(lfs.dir, dir)
+        if not ok_iter then return end
+        for entry in iter, obj do
+            if entry ~= "." and entry ~= ".." then
+                local full = dir .. "/" .. entry
+                local attr = lfs.attributes(full)
+                if attr and attr.mode == "directory" then
+                    scan(full)
+                elseif attr and attr.mode == "file" and entry:match("%.epub$") and (attr.modification or os.time()) < cutoff then
+                    if os.remove(full) then removed = removed + 1 end
+                end
+            end
+        end
+    end
+    scan(root_dir)
+    return removed
+end
+
 -- The runner (KOReader) ---------------------------------------------------------------------------------
 
 local function readAll(path)

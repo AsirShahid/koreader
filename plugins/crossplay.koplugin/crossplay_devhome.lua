@@ -32,12 +32,45 @@ local preference = "crossplay_boot_mode"
 function Home.file() return Home.base .. "/system/bin/bookshelf.app" end
 local function parked() return Home.file() .. ".crossplay-off" end
 local function launcher() return Home.base .. "/applications/koreader.app" end
+local function launcherBak() return Home.base .. "/system/bin/koreader.app.bak" end
 local function reader() return Home.base .. "/applications/koreader/reader.lua" end
 
 -- The firmware sees the override only while the file is named bookshelf.app. Take it out of
 -- service BEFORE starting KOReader, not in an exit handler: an early hang or power cycle never reaches one.
 -- All paths are fixed by this module, not taken from arguments or user settings.
 local function script()
+    return string.format([=[#!/bin/sh
+# CrossPlay Verta, guarded startup v3
+hook='%s'
+off='%s'
+stock='%s'
+ko='%s'
+bak='%s'
+reader='%s'
+desk='%s'
+# This uptime was handed to PocketBook's desktop (CrossPlay: PocketBook desktop). /tmp is empty at every start.
+if [ -e "$desk" ]; then
+    exec "$stock" "$@"
+fi
+if [ ! -e "$off" ] && [ ! -L "$off" ] && mv "$hook" "$off"; then
+    sync
+    if [ ! -x "$ko" ] && [ -x "$bak" ]; then
+        cp -p "$bak" "$ko" 2>/dev/null && chmod +x "$ko" 2>/dev/null && sync
+    fi
+    if [ -x "$ko" ] && [ -x "$reader" ]; then
+        CROSSPLAY_BOOT=1 CROSSPLAY_HOOK=3 "$ko" "$@"
+        # KOReader has ended: PocketBook's desktop for the rest of this uptime (USB, Bluetooth, its settings),
+        # also if the firmware starts the desktop again by itself.
+        : > "$desk" 2>/dev/null
+        exec "$stock" "$@"
+    fi
+fi
+exec "$stock" "$@"
+]=], Home.file(), parked(), Home.stock, launcher(), launcherBak(), reader(), Home.handoff)
+end
+
+-- CrossPlay 0.4: v2 shortcut without koreader.app.bak self-heal. Recognised, and replaced by v3.
+local function scriptV2()
     return string.format([=[#!/bin/sh
 # CrossPlay Verta, guarded startup v2
 hook='%s'
@@ -93,7 +126,7 @@ local function kind(path)
     local body = f:read("*a")
     f:close()
     if body == script() then return "ours" end
-    if body == scriptV1() then return "old" end
+    if body == scriptV2() or body == scriptV1() then return "old" end
     if body == Home.LEGACY then return "legacy" end
     return "unknown"
 end
@@ -273,21 +306,41 @@ function Home.onReady(from_hook)
 end
 
 function Home.startup()
-    -- A v1 shortcut, armed or parked, becomes v2 (never the file a running shell reads: that is v2 already).
+    -- A v1/v2 shortcut, armed or parked, becomes v3 (never the file a running shell reads: that is v3 already).
     local okr, errr = pcall(Home.refresh)
     if not okr then logger.warn("CrossPlay DEVHOME: shortcut update failed:", errr) end
+    -- Keep a backup of koreader.app outside applications/ in case a firmware OTA removes it (koreader#12693).
+    pcall(function()
+        local src, dst = launcher(), launcherBak()
+        local sa = lfs.attributes(src)
+        local da = lfs.attributes(dst)
+        if sa and sa.mode == "file" and (not da or da.size ~= sa.size) then
+            local f = io.open(src, "rb")
+            if f then
+                local data = f:read("*a")
+                f:close()
+                local out = io.open(dst, "wb")
+                if out then
+                    out:write(data)
+                    out:close()
+                    os.execute("chmod +x '" .. dst .. "' 2>/dev/null")
+                end
+            end
+        end
+    end)
     if Home.getenv("CROSSPLAY_BOOT") == "1" then
         Home.armed_this_boot = true
         UIManager:scheduleIn(Home.READY_SECONDS, function() Home.onReady(true) end)
     end
 end
 
---- How this KOReader was started: "hook" (the v2 shortcut, which opens PocketBook's desktop when KOReader
+--- How this KOReader was started: "hook" (the v2/v3 shortcut, which opens PocketBook's desktop when KOReader
 -- ends), "oldhook" (a v1 shortcut, which exec'd KOReader: nothing runs after it), "app" (PocketBook's desktop
 -- started it, and is underneath).
 function Home.session()
     if Home.getenv("CROSSPLAY_BOOT") ~= "1" then return "app" end
-    return Home.getenv("CROSSPLAY_HOOK") == "2" and "hook" or "oldhook"
+    local hk = Home.getenv("CROSSPLAY_HOOK")
+    return (hk == "2" or hk == "3") and "hook" or "oldhook"
 end
 
 --- KOReader ends the way its own Exit does (Event "Exit": the book is closed and saved, then UIManager:quit).

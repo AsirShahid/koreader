@@ -137,7 +137,44 @@ function NewsScreen:setup()
     self:reloadPosts()
 end
 
+local function mutedFeeds()
+    local m = G_reader_settings:readSetting("crossplay_news_muted")
+    return type(m) == "table" and m or {}
+end
+
+local function toggleMuteFeed(folder)
+    if type(folder) ~= "string" or folder == "" then return end
+    local m = mutedFeeds()
+    if m[folder] then m[folder] = nil else m[folder] = true end
+    G_reader_settings:saveSetting("crossplay_news_muted", m)
+    G_reader_settings:flush()
+end
+
+local function pruneOldArticles(root_dir, days)
+    if type(root_dir) ~= "string" or root_dir == "" then return 0 end
+    local cutoff = os.time() - (tonumber(days) or 14) * 86400
+    local removed = 0
+    local function scan(dir)
+        local ok_iter, iter, obj = pcall(lfs.dir, dir)
+        if not ok_iter then return end
+        for entry in iter, obj do
+            if entry ~= "." and entry ~= ".." then
+                local full = dir .. "/" .. entry
+                local attr = lfs.attributes(full)
+                if attr and attr.mode == "directory" then
+                    scan(full)
+                elseif attr and attr.mode == "file" and entry:match("%.epub$") and (attr.modification or os.time()) < cutoff then
+                    if os.remove(full) then removed = removed + 1 end
+                end
+            end
+        end
+    end
+    scan(root_dir)
+    return removed
+end
+
 function NewsScreen:reloadPosts()
+    pruneOldArticles(newsDir(self.ui), 14)
     self.all = News.filter(NewsApp.load(self.ui), self.group)
     self.feed_list = News.feeds(self.all)
     self:updateStatus()
@@ -164,7 +201,14 @@ end
 function NewsScreen:rows()
     if self.view == "feeds" then return self.feed_list end
     if self.folder then return News.filter(self.all, nil, self.folder) end
-    return self.all
+    local m = mutedFeeds()
+    local out = {}
+    for _i, p in ipairs(self.all or {}) do
+        if not m[p.folder] and (self.view ~= "unread" or not p.read) then
+            out[#out + 1] = p
+        end
+    end
+    return out
 end
 
 function NewsScreen:layout(w, h)
@@ -215,13 +259,15 @@ function NewsScreen:button(bb, x, y, w, h, label, id, filled)
 end
 
 function NewsScreen:paintStrip(bb, x, y, L)
-    local gap = math.floor(16 * L.u)
-    local half = math.floor((L.w - 2 * L.margin - gap) / 2)
+    local gap = math.floor(12 * L.u)
+    local third = math.floor((L.w - 2 * L.margin - 2 * gap) / 3)
     local sy, sh = y + math.floor(12 * L.u), L.strip_h - math.floor(20 * L.u)
     local all_active = self.view == "all" and not self.folder
-    self:button(bb, x + L.margin, sy, half, sh, _("All"), "strip_all", all_active)
+    local unread_active = self.view == "unread" and not self.folder
+    self:button(bb, x + L.margin, sy, third, sh, _("All"), "strip_all", all_active)
+    self:button(bb, x + L.margin + third + gap, sy, third, sh, _("Unread"), "strip_unread", unread_active)
     local right = self.folder and (self:rows()[1] and self:rows()[1].feed or _("Feed")) or T(_("Feeds (%1)"), #self.feed_list)
-    self:button(bb, x + L.margin + half + gap, sy, half, sh, right, "strip_feeds", not all_active)
+    self:button(bb, x + L.margin + 2 * (third + gap), sy, third, sh, right, "strip_feeds", not all_active and not unread_active)
 end
 
 function NewsScreen:paintEmpty(bb, x, y, w, h, L)
@@ -312,6 +358,8 @@ function NewsScreen:onBodyTap(lx, ly)
     if not r then return false end
     if r.id == "strip_all" then
         self:show_view("all", nil)
+    elseif r.id == "strip_unread" then
+        self:show_view("unread", nil)
     elseif r.id == "strip_feeds" then
         self:show_view("feeds", nil)
     elseif r.id == "feed" then
@@ -359,10 +407,21 @@ function NewsScreen:getButtons()
 end
 
 function NewsScreen:getMenuItems()
-    return {
+    local items = {
         { text = _("Mark all as read"), callback = function() self:markAllRead() end },
         { text = _("Open the news folder"), callback = function() self:openFolder() end },
     }
+    if self.folder then
+        local muted = mutedFeeds()[self.folder] == true
+        table.insert(items, 2, {
+            text = muted and _("Unmute this feed") or _("Mute this feed"),
+            callback = function()
+                toggleMuteFeed(self.folder)
+                self:refreshBody()
+            end,
+        })
+    end
+    return items
 end
 
 function NewsScreen:markAllRead()

@@ -237,6 +237,7 @@ local function topIsMain()
             local FileManager = package.loaded["apps/filemanager/filemanager"]
             return (ReaderUI ~= nil and w == ReaderUI.instance)
                 or (FileManager ~= nil and w == FileManager.instance)
+                or (w.name == "bookshelf")
         end
     end
     return false
@@ -448,6 +449,11 @@ function Core.homeOnce(event)
             return true
         end
     end
+    if w.name and w.name:match("^bookshelf") then
+        logger.info("ButtonShortcuts NAV Home on " .. label .. ": close modal fallback")
+        UIManager:close(w)
+        return true
+    end
     logger.info("ButtonShortcuts NAV Home: nothing on " .. label .. " takes it")
     return true
 end
@@ -562,6 +568,11 @@ function Core.snapshot()
     elseif FileManager and FileManager.instance and FileManager.instance.file_chooser then
         local fc = FileManager.instance.file_chooser
         return { kind = "fm", fc = fc, page = fc.page }
+    else
+        local w = topWidget()
+        if w and w.name == "bookshelf" and type(w._page) == "number" then
+            return { kind = "bookshelf", w = w, page = w._page }
+        end
     end
 end
 
@@ -587,6 +598,14 @@ function Core.undo(snap)
     elseif snap.kind == "fm" then
         if snap.fc.page ~= snap.page and snap.page then
             snap.fc:onGotoPage(snap.page)
+        end
+    elseif snap.kind == "bookshelf" then
+        if snap.w and snap.page and snap.w._page ~= snap.page then
+            local delta = snap.page - (snap.w._page or 1)
+            local ok, HM = pcall(require, "lib/bookshelf_hero_modules")
+            if ok and HM and type(HM._gotoPage) == "function" then
+                pcall(HM._gotoPage, snap.w, delta)
+            end
         end
     end
 end
@@ -711,11 +730,16 @@ function Core.shelfMenuPage(w, dir)
     local step = (dir == "fwd" or dir == "forward") and 1 or (dir == "back") and -1 or tonumber(dir)
     if not step or step == 0 then return false end
     if w._flyout_for then
-        local page = (w._fly_page or 1) + step
+        local before = w._fly_page or 1
+        local page = before + step
         if page < 1 then page = Core.START_MENU_LAST end -- past the end: _build clamps the flyout to its last page
         w._fly_page = page
         if w._reload then w:_reload() end
-        logger.info(string.format("ButtonShortcuts NAV start menu: folder page %d", page))
+        if step > 0 and (w._fly_page or 1) <= before then
+            w._fly_page = 1
+            if w._reload then w:_reload() end
+        end
+        logger.info(string.format("ButtonShortcuts NAV start menu: folder page %d", w._fly_page or 1))
         return true
     end
     local pager = w._root_pager
@@ -1067,7 +1091,8 @@ function Core.onKey(handler, event)
         end
     end
 
-    if name == "Home" and getConf().nav_keys and Core.navHome(handler, event) then
+    local hold_home = (name == "Home") and hasAction("hold_home") and topIsMain() and usableHere("hold_home")
+    if name == "Home" and getConf().nav_keys and not hold_home and Core.navHome(handler, event) then
         return true
     end
 
@@ -1126,6 +1151,11 @@ function Core.onKey(handler, event)
                 st.swallowed = true
                 st.img_viewer, st.img_dir = w, dir
                 return true
+            elseif w and w.name and w.name:match("^bookshelf") and w.name ~= "bookshelf" then
+                -- Universal Bookshelf modal PgFwd/PgBack scrolling.
+                st.swallowed = true
+                st.bs_modal, st.bs_dir = w, dir
+                return true
             end
         end
 
@@ -1135,6 +1165,7 @@ function Core.onKey(handler, event)
         if hasAction(trigger) and topIsMain() and usableHere(trigger) and not skip_hold then
             st.swallowed = true
             st.hold = true
+            st.hold_home = hold_home
             st.timer = function()
                 st.timer = nil
                 st.fired = true
@@ -1185,11 +1216,32 @@ function Core.onKey(handler, event)
                 UIManager:nextTick(function()
                     if dir == "fwd" then v:onZoomIn(0.25) else v:onZoomOut(0.25) end
                 end)
+            elseif st.bs_modal and not st.discard and not st.combo then
+                local m, dir = st.bs_modal, st.bs_dir
+                UIManager:nextTick(function()
+                    if dir == "fwd" then
+                        if m.onGotoNextPage then m:onGotoNextPage()
+                        elseif m.onNextPage then m:onNextPage() end
+                    else
+                        if m.onGotoPrevPage then m:onGotoPrevPage()
+                        elseif m.onPrevPage then m:onPrevPage() end
+                    end
+                end)
             elseif st.hold and not st.fired and not st.discard then
-                -- Short press: do what stock KOReader would have done, now.
-                local orig = Core.orig_sendEvent
-                orig(UIManager, Event:new("KeyPress", st.key))
-                orig(UIManager, event)
+                if st.hold_home and getConf().nav_keys then
+                    if not Core.navHome("onKeyPress", st.key) then
+                        local orig = Core.orig_sendEvent
+                        orig(UIManager, Event:new("KeyPress", st.key))
+                        orig(UIManager, event)
+                    else
+                        Core.navHome("onKeyRelease", event)
+                    end
+                else
+                    -- Short press: do what stock KOReader would have done, now.
+                    local orig = Core.orig_sendEvent
+                    orig(UIManager, Event:new("KeyPress", st.key))
+                    orig(UIManager, event)
+                end
             end
             return true
         end

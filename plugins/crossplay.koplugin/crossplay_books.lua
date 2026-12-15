@@ -148,16 +148,37 @@ function Books.installBookshelfFallback()
     if not repo then return end
     if repo.crossplay_image_fallback then Hooks.confirm("bookshelf.image_fallback") return end
     local registry = require("document/documentregistry")
+    local DocSettings = require("docsettings")
     local history = require("readhistory")
     local current = repo.currentFilepath
+    local function isHeroCandidate(fp)
+        if type(fp) ~= "string" or not repo.isBookFile(fp) then return false end
+        if lfs.attributes(fp, "mode") ~= "file" then return false end
+        if fp:lower():find("quickstart", 1, true) then return false end
+        if DocSettings:hasSidecarFile(fp) then
+            local ds = DocSettings:open(fp)
+            local summary = ds and ds:readSetting("summary")
+            if type(summary) == "table" and summary.status == "complete" then
+                return false
+            end
+        end
+        return true
+    end
     repo.currentFilepath = function(...)
         local file = current(...)
-        if file then return file end
-        local last = G_reader_settings:readSetting("lastfile")
-        if type(last) ~= "string" or not registry:isImageFile(last) then return nil end
+        if file and isHeroCandidate(file) then return file end
         for _, item in ipairs(history.hist) do
-            if item.select_enabled and repo.isBookFile(item.file) and lfs.attributes(item.file, "mode") == "file" then
+            if item.select_enabled and isHeroCandidate(item.file) then
                 return item.file
+            end
+        end
+        if file and lfs.attributes(file, "mode") == "file" then return file end
+        local last = G_reader_settings:readSetting("lastfile")
+        if type(last) == "string" and registry:isImageFile(last) then
+            for _, item in ipairs(history.hist) do
+                if item.select_enabled and repo.isBookFile(item.file) and lfs.attributes(item.file, "mode") == "file" then
+                    return item.file
+                end
             end
         end
         return nil

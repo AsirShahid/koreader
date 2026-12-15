@@ -36,12 +36,14 @@ local Hooks = require("crossplay_hooks")
 
 local ShelfTweaks = {}
 
-ShelfTweaks.REV = 3
+ShelfTweaks.REV = 4
 
 -- Bookshelf settings CrossPlay picks on the Verta, each only while it has never been set.
 ShelfTweaks.DEFAULTS = {
     { key = "start_menu_animation", value = "off", why = "it opened in 2-3 laggy steps" },
     { key = "show_close_msg", value = false, why = "the Closing book box over each full close" },
+    { key = "home_expanded", value = false, why = "avoid accidental full-screen shelf lock-in" },
+    { key = "full_screen_up", value = false, why = "avoid accidental swipe-up shelf lock-in" },
 }
 
 --- Bookshelf's settings store, or nil when Bookshelf is not installed.

@@ -51,9 +51,17 @@ function Updater.latest()
             for _, asset in ipairs(rel.assets or {}) do
                 if asset.name == Updater.asset and type(asset.browser_download_url) == "string" then
                     if not best or Updater.newer(version, best.version) then
+                        local ota_url
+                        for _, a2 in ipairs(rel.assets or {}) do
+                            if a2.name == "koreader-ota.json" and type(a2.browser_download_url) == "string" then
+                                ota_url = a2.browser_download_url
+                                break
+                            end
+                        end
                         best = {
                             ok = true, version = version, tag = rel.tag_name,
                             url = asset.browser_download_url, bytes = asset.size,
+                            ota_url = ota_url,
                             -- Release notes are Markdown; the dialog shows plain text.
                             notes = type(rel.body) == "string"
                                 and rel.body:gsub("%*%*", ""):gsub("`", ""):gsub("\r", ""):sub(1, 1500) or "",
@@ -154,6 +162,44 @@ function Updater.fetch(release, plugins_dir)
     local res = Updater.unpackZip(zip, plugins_dir, true)
     ffiutil.purgeDir(tmp_dir)
     return res
+end
+
+--- Stages a verified upstream KOReader OTA tarball (`ota/update.tar.xz`) when `ota_meta` is newer than `current_rev`.
+function Updater.stageKoreaderOta(ota_meta, ota_dir, current_rev)
+    if type(ota_meta) ~= "table" or type(ota_meta.url) ~= "string" or type(ota_meta.sha256) ~= "string" then
+        return false, "no ota metadata"
+    end
+    if current_rev and ota_meta.version == current_rev then
+        return false, "already at " .. tostring(current_rev)
+    end
+    util.makePath(ota_dir)
+    local part = ota_dir .. "/update.tar.xz.part"
+    local dest = ota_dir .. "/update.tar.xz"
+    os.remove(part)
+    local ok, err = Net.download(ota_meta.url, part, nil, ota_meta.bytes, "UPDATE")
+    if not ok then
+        os.remove(part)
+        return false, err
+    end
+    local ok_sha, sha2 = pcall(require, "ffi/sha2")
+    if ok_sha and sha2 and type(sha2.sha256) == "function" then
+        local fh = io.open(part, "rb")
+        if not fh then os.remove(part); return false, "could not reopen downloaded OTA" end
+        local data = fh:read("*a")
+        fh:close()
+        local got = sha2.sha256(data)
+        if got:lower() ~= ota_meta.sha256:lower() then
+            os.remove(part)
+            return false, "OTA checksum mismatch"
+        end
+    end
+    os.remove(dest)
+    local renamed, rerr = os.rename(part, dest)
+    if not renamed then
+        os.remove(part)
+        return false, rerr
+    end
+    return true, ota_meta.version
 end
 
 Updater.MARKER = ".crossplay-thirdparty"

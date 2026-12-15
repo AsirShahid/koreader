@@ -1126,6 +1126,13 @@ end
 --- not run, so closing a book brings the X4's time in now (Wi-Fi up) or at the next connection, when some books
 --- wait and the statistics know more books than at the last import, i.e. one was opened here for the first time
 --- since (Asir, Dec 12: The No-Stats All-Star still had no X4 time after he opened it).
+function CrossPlay:onBookMetadataChanged()
+    local ok, repo = pcall(require, "lib/bookshelf_book_repository")
+    if ok and type(repo) == "table" and type(repo.invalidateLightMeta) == "function" then
+        pcall(repo.invalidateLightMeta)
+    end
+end
+
 function CrossPlay:onCloseDocument()
     pcall(Corner.cancel)
     -- A HOOPS / RSS post just read does not stay in the reading history (crossplay_books.lua).
@@ -1331,14 +1338,30 @@ function CrossPlay:checkForUpdates()
                     })
                     return
                 end
-                local go = Trapper:confirm(T(_("CrossPlay %1 is available (you have %2).\n\n%3\n\nInstall it?"),
-                    rel.version, VERSION, rel.notes or ""), _("Not now"), _("Install"))
+                local ota_meta
+                if rel.ota_url then
+                    local ok_o, meta = pcall(require("crossplay_net").getJSON, rel.ota_url, nil, "UPDATE")
+                    if ok_o and type(meta) == "table" and meta.version and meta.sha256 and meta.url then
+                        local cur_rev = ""
+                        local rfh = io.open(DataStorage:getFullDataDir() .. "/git-rev", "r")
+                        if rfh then cur_rev = (rfh:read("*l") or ""):gsub("%s+$", ""); rfh:close() end
+                        if meta.version ~= cur_rev then ota_meta = meta end
+                    end
+                end
+                local ota_note = ota_meta and ("\n" .. T(_("Also includes KOReader core %1."), ota_meta.version)) or ""
+                local go = Trapper:confirm(T(_("CrossPlay %1 is available (you have %2).\n\n%3%4\n\nInstall it?"),
+                    rel.version, VERSION, rel.notes or "", ota_note), _("Not now"), _("Install"))
                 if not go then
                     Trapper:reset()
                     return
                 end
                 local done, _c2, res = MeterUI.run(function()
-                    return Updater.fetch(rel, plugins_dir)
+                    local r = Updater.fetch(rel, plugins_dir)
+                    if r and r.ok and ota_meta then
+                        local ok_s, s_err = Updater.stageKoreaderOta(ota_meta, DataStorage:getDataDir() .. "/ota")
+                        if not ok_s then logger.warn("CrossPlay OTA stage skipped:", s_err) end
+                    end
+                    return r
                 end, { title = _("CrossPlay updates"), detail = T(_("Downloading CrossPlay %1"), rel.version),
                     total = tonumber(rel.bytes) })
                 Trapper:reset()
@@ -1589,6 +1612,10 @@ function CrossPlay:addToMainMenu(menu_items)
     -- readable and one tap from Settings > Tools, not only inside CrossPlay (Asir, Dec 12: "I don't see the
     -- bookshelf setting" while it sat three taps deep under a row named after the current choice).
     local verta = NativeWifi.applies(require("device"))
+    if verta then
+        -- Unified updater in CrossPlay handles both plugins and KOReader OTA on Verta.
+        menu_items.ota_update = nil
+    end
     local home_menu = self:homeScreenMenu()
     home_menu.sorting_hint = "tools"
     menu_items.crossplay_home = home_menu
@@ -1615,7 +1642,10 @@ function CrossPlay:addToMainMenu(menu_items)
                 text_func = function()
                     return T(_("Send device log now (last: %1)"), when(self.settings.log_last))
                 end,
-                callback = function() self:sendLogNow() end,
+                callback = function(touchmenu_instance)
+                    self:sendLogNow()
+                    if touchmenu_instance then touchmenu_instance:updateItems() end
+                end,
                 keep_menu_open = true,
             },
             -- The single syncs Sync everything now does in one go, one level down, so the list still fits on one
@@ -1654,7 +1684,10 @@ function CrossPlay:addToMainMenu(menu_items)
             },
             {
                 text = _("Check for CrossPlay updates"),
-                callback = function() self:checkForUpdates() end,
+                callback = function(touchmenu_instance)
+                    self:checkForUpdates()
+                    if touchmenu_instance then touchmenu_instance:updateItems() end
+                end,
                 keep_menu_open = true,
                 separator = true,
             },
@@ -1663,7 +1696,7 @@ function CrossPlay:addToMainMenu(menu_items)
                 text = _("Corner shortcuts in a book"),
                 help_text = _("The bottom-right corner and the right part of the status bar: one tap opens the rotation menu (90° left, Invert rotation, 90° right) where you touch, and two taps turn night mode on or off. The rest of the status bar still cycles its content. The first tap waits 0.4 s for a second one."),
                 checked_func = function() return self.settings.corner_shortcuts ~= false end,
-                callback = function()
+                callback = function(touchmenu_instance)
                     self.settings.corner_shortcuts = self.settings.corner_shortcuts == false
                     self:save()
                     if self.settings.corner_shortcuts == false then
@@ -1671,6 +1704,7 @@ function CrossPlay:addToMainMenu(menu_items)
                     else
                         pcall(Corner.install, self.ui)
                     end
+                    if touchmenu_instance then touchmenu_instance:updateItems() end
                 end,
                 keep_menu_open = true,
             },
@@ -1793,13 +1827,36 @@ function CrossPlay:addToMainMenu(menu_items)
                         end,
                     },
                     {
+                        text = _("Progress sync (auto)"),
+                        help_text = _("Automatically push and pull reading progress on page turns and book open/close, even when toggled from outside a book."),
+                        checked_func = function()
+                            local ks = LuaSettings:open(DataStorage:getSettingsDir() .. "/kosync.lua")
+                            return ks:isTrue("auto_sync")
+                        end,
+                        callback = function(touchmenu_instance)
+                            local ks = LuaSettings:open(DataStorage:getSettingsDir() .. "/kosync.lua")
+                            local nxt = not ks:isTrue("auto_sync")
+                            ks:saveSetting("auto_sync", nxt)
+                            ks:flush()
+                            local ok_pl, PL = pcall(require, "pluginloader")
+                            local kosync = ok_pl and PL and type(PL.getPluginInstance) == "function" and PL:getPluginInstance("kosync")
+                            if kosync and kosync.settings then
+                                kosync.settings.auto_sync = nxt
+                                if kosync.onFlushSettings then pcall(kosync.onFlushSettings, kosync) end
+                            end
+                            if touchmenu_instance then touchmenu_instance:updateItems() end
+                        end,
+                        keep_menu_open = true,
+                    },
+                    {
                         text = _("Deep sleep while locked (2 h)"),
                         help_text = _("Uses InkView deep sleep (2-hour wakeup quantum instead of 30-minute shallow standby) when locked under Direct Startup. Run 'Test deep sleep (60 s)' first to verify hardware wake on your Verta."),
                         enabled_func = function() return Caps.has("direct_boot_lock") end,
                         checked_func = function() return G_reader_settings:isTrue("crossplay_deep_sleep") end,
-                        callback = function()
+                        callback = function(touchmenu_instance)
                             G_reader_settings:flipNilOrFalse("crossplay_deep_sleep")
                             G_reader_settings:flush()
+                            if touchmenu_instance then touchmenu_instance:updateItems() end
                         end,
                         keep_menu_open = true,
                     },

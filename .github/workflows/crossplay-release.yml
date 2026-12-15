@@ -108,6 +108,10 @@ jobs:
             out/pkg/applications/koreader/patches/
           cp -r out/thirdparty/* out/pkg/applications/koreader/plugins/
           kover=$(cat out/pkg/applications/koreader/git-rev)
+          ota_sha=$(sha256sum "out/$asset" | awk '{print $1}')
+          ota_bytes=$(wc -c < "out/$asset")
+          printf '{"version":"%s","asset":"%s","url":"https://github.com/koreader/koreader/releases/download/ota/%s","sha256":"%s","bytes":%s}\n' \
+            "$kover" "$asset" "$asset" "$ota_sha" "$ota_bytes" > out/koreader-ota.json
           name="koreader-crossplay-${VERSION}-${kover}.zip"
           (cd out/pkg && zip -qr "../$name" applications system)
           echo "PKG=$name" >> "$GITHUB_ENV"
@@ -133,7 +137,7 @@ jobs:
             echo "Also in crossplay-plugins.zip (installed only when missing or older): $(paste -sd ' ' ota.list)"
           } > release-notes.md
           if gh release view "$TAG" > /dev/null 2>&1; then
-            gh release upload "$TAG" crossplay-plugins.zip "$PKG" SHA256SUMS --clobber
+            gh release upload "$TAG" crossplay-plugins.zip "$PKG" SHA256SUMS koreader-ota.json --clobber
           else
-            gh release create "$TAG" crossplay-plugins.zip "$PKG" SHA256SUMS --title "CrossPlay $VERSION" --notes-file release-notes.md
+            gh release create "$TAG" crossplay-plugins.zip "$PKG" SHA256SUMS koreader-ota.json --title "CrossPlay $VERSION" --notes-file release-notes.md
           fi

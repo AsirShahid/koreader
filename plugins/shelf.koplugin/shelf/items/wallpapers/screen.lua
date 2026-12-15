@@ -40,19 +40,27 @@ local Preview = InputContainer:extend{
     name = "shelf_wallpaper_preview",
     covers_fullscreen = true,
     file = nil,
+    files = nil,
+    idx = 1,
+    show_overlay = false,
 }
 
-function Preview:init()
+function Preview:build()
     local FrameContainer = require("ui/widget/container/framecontainer")
     local CenterContainer = require("ui/widget/container/centercontainer")
+    local OverlapGroup = require("ui/widget/overlapgroup")
+    local TextWidget = require("ui/widget/textwidget")
+    local VerticalGroup = require("ui/widget/verticalgroup")
+    local Font = require("ui/font")
     local ImageWidget = require("ui/widget/imagewidget")
     local W, H = Screen:getWidth(), Screen:getHeight()
     self.dimen = Geom:new{ x = 0, y = 0, w = W, h = H }
+    local cur_file = (self.files and self.files[self.idx]) or self.file
     -- The same settings the sleep screen reads.
     local bg = G_reader_settings:readSetting("screensaver_img_background")
     local background = bg == "black" and Blitbuffer.COLOR_BLACK or Blitbuffer.COLOR_WHITE
     local image = ImageWidget:new{
-        file = self.file,
+        file = cur_file,
         file_do_cache = false,
         width = W,
         height = H,
@@ -61,6 +69,25 @@ function Preview:init()
         stretch_limit_percentage = G_reader_settings:readSetting("screensaver_stretch_limit_percentage"),
         alpha = true,
     }
+    local content = CenterContainer:new{ dimen = self.dimen, image }
+    if self.show_overlay then
+        local clock = FrameContainer:new{
+            background = Blitbuffer.COLOR_WHITE,
+            bordersize = 2,
+            padding = Draw.S(12),
+            margin = Draw.S(24),
+            VerticalGroup:new{
+                align = "center",
+                TextWidget:new{ face = Font:getFace("cfont", 32), text = os.date("%H:%M") },
+                TextWidget:new{ face = Font:getFace("smallinfofont", 16), text = _("Sleeping · Hold to hide overlay") },
+            },
+        }
+        content = OverlapGroup:new{
+            dimen = self.dimen,
+            content,
+            CenterContainer:new{ dimen = self.dimen, clock },
+        }
+    end
     self[1] = FrameContainer:new{
         background = background,
         bordersize = 0,
@@ -68,9 +95,16 @@ function Preview:init()
         margin = 0,
         width = W,
         height = H,
-        CenterContainer:new{ dimen = self.dimen, image },
+        content,
     }
-    self.ges_events = { Tap = { GestureRange:new{ ges = "tap", range = self.dimen } } }
+end
+
+function Preview:init()
+    self:build()
+    self.ges_events = {
+        Tap = { GestureRange:new{ ges = "tap", range = self.dimen } },
+        Hold = { GestureRange:new{ ges = "hold", range = self.dimen } },
+    }
     if Device:hasKeys() then
         local group = Device.input.group
         self.key_events = { Close = { { group.Back } }, Next = { { group.PgFwd } }, Prev = { { group.PgBack } } }
@@ -81,9 +115,22 @@ function Preview:onTap()
     UIManager:close(self, "full")
     return true
 end
+function Preview:onHold()
+    self.show_overlay = not self.show_overlay
+    self:build()
+    UIManager:setDirty(self, "ui")
+    return true
+end
 Preview.onClose = Preview.onTap
-Preview.onNext = Preview.onTap
-Preview.onPrev = Preview.onTap
+function Preview:step(delta)
+    if not self.files or #self.files <= 1 then return self:onTap() end
+    self.idx = ((self.idx - 1 + delta) % #self.files) + 1
+    self:build()
+    UIManager:setDirty(self, "full")
+    return true
+end
+function Preview:onNext() return self:step(1) end
+function Preview:onPrev() return self:step(-1) end
 
 -- ---------------------------------------------------------------------------
 
@@ -258,10 +305,15 @@ end
 
 function Wallpapers:hintText()
     if self.flash then return self.flash end
-    return Core.hintLine{
+    local line = Core.hintLine{
         choosing = self.choosing, chosenCount = #self.chosen, reach = self.reach, ordered = self.ordered,
         selectedThisSession = self.selected_session, choice = self.choice, warning = self.warning,
     }
+    if Screen:getWidth() > Screen:getHeight() then
+        local note = _("Portrait orientation recommended for sleep-screen previews.")
+        line = line and (line .. " · " .. note) or note
+    end
+    return line
 end
 
 --- Sets the line under the title for the current view (the caller repaints).
@@ -322,7 +374,9 @@ function Wallpapers:toggleChoosing()
 end
 
 function Wallpapers:turnPage(delta)
-    local page = Core.clampPage(self.page + delta, self:pageCount())
+    local pages = self:pageCount()
+    if pages <= 1 then return end
+    local page = ((self.page - 1 + delta) % pages) + 1
     if page ~= self.page then
         self.page = page
         self:refreshBody()
@@ -888,12 +942,21 @@ function Wallpapers:showPreview()
         self:showNotice(_("CANNOT PREVIEW"), _("This file could not be found. It may have been removed."), _("OK"))
         return
     end
-    -- Held in landscape the sleep screen draws the landscape copy, when there is one: preview that.
-    if Screen:getRotationMode() % 2 == 1 then
-        local wide = self.paths.wide .. "/" .. sh.file
-        if lfs.attributes(wide, "mode") == "file" then path = wide end
+    local files, idx = {}, 1
+    local wide_mode = Screen:getRotationMode() % 2 == 1
+    for _i, n in ipairs(self.names or {}) do
+        local p = self.paths.library .. "/" .. n
+        if wide_mode then
+            local wp = self.paths.wide .. "/" .. n
+            if lfs.attributes(wp, "mode") == "file" then p = wp end
+        end
+        if lfs.attributes(p, "mode") == "file" then
+            files[#files + 1] = p
+            if n == sh.file then idx = #files end
+        end
     end
-    UIManager:show(Preview:new{ file = path }, "full")
+    if #files == 0 then files = { path }; idx = 1 end
+    UIManager:show(Preview:new{ file = path, files = files, idx = idx }, "full")
 end
 
 function Wallpapers:deleteWallpaper()

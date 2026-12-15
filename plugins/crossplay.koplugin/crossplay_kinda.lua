@@ -155,6 +155,21 @@ function Kinda.addSettingsRow(page)
     row.title = _(row.title)
     row.summary = _(row.summary)
     table.insert(page.rows, 1, row)
+    local ok_pl, PL = pcall(require, "pluginloader")
+    local has_bs = ok_pl and PL and type(PL.getPluginInstance) == "function" and PL:getPluginInstance("bookshelf") ~= nil
+    if has_bs then
+        local has_bs_row = false
+        for _i, r in ipairs(page.rows) do if r.crossplay_bookshelf_row then has_bs_row = true break end end
+        if not has_bs_row then
+            table.insert(page.rows, 2, {
+                title = _("Bookshelf settings"),
+                icon = "appbar.home",
+                summary = _("Library shelves, start menu, and covers"),
+                refs = { "bookshelf/*" },
+                crossplay_bookshelf_row = true,
+            })
+        end
+    end
     -- Kinda shrinks the rows just enough to keep every one on screen (kinda/settings_page.lua Page:init).
     local okU, UI = pcall(require, "kinda/ui")
     local pad = okU and UI and UI.S and UI.S(8) or 8

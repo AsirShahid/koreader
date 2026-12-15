@@ -55,13 +55,13 @@ UIManager:scheduleIn(1.0, function()
     end
     local function lines(t) local n = 0; for _l in t:gmatch("[^\n]+") do n = n + 1 end return n end
 
-    -- 1. The v2 shortcut, run as the firmware runs it.
+    -- 1. The v3 shortcut, run as the firmware runs it.
     G_reader_settings:delSetting("crossplay_boot_mode")
     assert(Home.set(true))
-    check("armed: the shortcut is v2", Home.kind(file) == "ours" and (read(file) or ""):find("guarded startup v2", 1, true) ~= nil)
+    check("armed: the shortcut is v3", Home.kind(file) == "ours" and (read(file) or ""):find("guarded startup v3", 1, true) ~= nil)
     local t = boot("0")
-    check("boot: KOReader runs with the start marked (CROSSPLAY_BOOT=1, CROSSPLAY_HOOK=2) and the arguments",
-        t:find("ko args=two words boot=1 hook=2", 1, true) == 1, t)
+    check("boot: KOReader runs with the start marked (CROSSPLAY_BOOT=1, CROSSPLAY_HOOK=3) and the arguments",
+        t:find("ko args=two words boot=1 hook=3", 1, true) == 1, t)
     check("KOReader's Exit: PocketBook's desktop runs next, in the same start, with the arguments",
         t:find("\nstock args=two words boot= hook=\n", 1, true) ~= nil and lines(t) == 2, t)
     check("... without CrossPlay's marks in its environment", not t:find("stock args=two words boot=1", 1, true))

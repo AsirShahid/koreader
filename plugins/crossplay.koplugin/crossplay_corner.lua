@@ -111,6 +111,31 @@ local function rotationMenu(apply)
         end
         rows[#rows + 1] = item
     end
+    do
+        local locked = G_reader_settings:isTrue("lock_rotation")
+        local auto_lbl = locked and _("Auto-rotate: Off") or _("Auto-rotate: On")
+        local auto_w = TextWidget:new{ face = label_face, text = auto_lbl, max_width = text_w }
+        local auto_item
+        auto_item = FrameContainer:new{
+            padding = Size.padding.default,
+            bordersize = 0,
+            CenterContainer:new{
+                dimen = Geom:new{ w = dialog_w - pad * 2, h = row_h },
+                auto_w,
+            },
+        }
+        auto_item = InputContainer:new{ auto_item }
+        auto_item.ges_events = {
+            TapRow = { GestureRange:new{ ges = "tap", range = function() return auto_item.dimen end } },
+        }
+        function auto_item:onTapRow()
+            local now_locked = G_reader_settings:flipNilOrFalse("lock_rotation")
+            UIManager:close(holder)
+            logger.info("CrossPlay CORNER: auto-rotate " .. (now_locked and "off" or "on"))
+            return true
+        end
+        rows[#rows + 1] = auto_item
+    end
     local dialog = FrameContainer:new{
         background = require("ffi/blitbuffer").COLOR_WHITE,
         padding = pad,

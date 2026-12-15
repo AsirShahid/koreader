@@ -231,6 +231,25 @@ function Trivia:close()
     end
 end
 
+function Trivia:onNext()
+    if self.view == "quizmaster" then
+        if self.revealed then self:deal() else self:reveal() end
+        return true
+    elseif self.view == "solo" and self.picked then
+        self:deal()
+        return true
+    end
+    return false
+end
+
+function Trivia:onPrev()
+    if self.view == "quizmaster" or self.view == "solo" or self.view == "reason" then
+        self:close()
+        return true
+    end
+    return false
+end
+
 function Trivia:getButtons()
     local v = self.view
     if v == "quizmaster" then
