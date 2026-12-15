@@ -85,6 +85,11 @@ local function writeMarker(path, version)
     return true
 end
 
+--- The set version already in the library, or nil when Wallpapers has never been opened on this reader.
+function Ship.installed(paths)
+    return readMarker(paths.library .. "/" .. MARKER)
+end
+
 --- Copies every shipped picture the library does not have, and copies again one whose bytes changed
 -- since it was made (a picture given a new treatment). Returns the number written (0 when up to date).
 function Ship.install(env, paths)

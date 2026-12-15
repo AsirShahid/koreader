@@ -86,6 +86,16 @@ UIManager:scheduleIn(1.5, function()
     check("... with the shipped bytes", (lfs.attributes(again_dst).size)
         == (lfs.attributes(src .. "/" .. got[1]).size))
 
+    -- At reader start the set is brought up to date even if Wallpapers is never opened: the sleep screen reads
+    -- copies, and the reader may go straight to a book after an update.
+    local Update = require("shelf/lib/wallpaperupdate")
+    check("nothing to do while the set is current", Update.refresh(root) == 0, "set " .. tostring(Ship.installed(paths)))
+    Ship.VERSION = Ship.VERSION + 1
+    local fo2 = io.open(paths.library .. "/" .. got[2], "wb") fo2:write("old picture") fo2:close()
+    local refreshed = Update.refresh(root)
+    check("at start, a changed set is copied in", refreshed == 1, tostring(refreshed))
+    check("... and the set marker follows", Ship.installed(paths) == Ship.VERSION, tostring(Ship.installed(paths)))
+
     os.execute("rm -rf '" .. base .. "'")
     if failed == 0 then
         io.stderr:write("WALLPAPERS SHIP PASS\n")
