@@ -45,11 +45,16 @@ The dispatcher tables are the same format gestures and profiles use.
 Defaults: both page buttons = full refresh; hold forward = next chapter, hold back = previous chapter;
 hold both page buttons = Toggle touch screen where the reader has a touch switch (capability touch_toggle).
 
-Toggle touch screen (action "crossplay_toggle_touch"): switches the touch panel off or on through InkView's
-TouchScreenEnable. The choice is the user's and outlives the lock and a wake (Core.touch_user_off). It is kept in
-memory only, so a restart of KOReader always starts with touch on, and it is turned on again whenever KOReader
-exits or goes to the background (the firmware's own screens need it). The buttons are never affected. Turning
-touch off is refused while no button trigger holds the action, so it can always be turned back on.
+Toggle touch screen (action "crossplay_toggle_touch"): while on, touch gestures (taps, holds, swipes, pins,
+two-finger gestures) are dropped in CrossPlay's input router before any widget or corner shortcut sees them;
+keys, and the gestures the keys synthesise for widget navigation, pass. The choice is the user's and outlives
+the lock and a wake (Core.touch_user_off). It is kept in memory only, so a restart of KOReader always starts
+with touch on. Turning touch off is refused while no button trigger holds the action, so it can always be turned
+back on.
+It used to switch the panel off in the firmware (InkView's TouchScreenEnable, then the firmware's own
+hw_touch_enable): on the Verta either call kills KOReader outright within a second, in a book (Dec 14, 15:14
+and 22:41: the log ends at "TOUCH off" and the launcher starts KOReader again; the panel was found off at the
+next start). The lock's own panel switch at sleep (Lock:enter) is a different path and is untouched.
 ]]
 
 local Dispatcher = require("dispatcher")
@@ -709,7 +714,26 @@ end
 -- Toggle touch screen
 ----------------------------------------------------------------------------------------------------
 
-Core.touch_user_off = false -- the user turned the touch panel off (kept in memory: a restart starts with touch on)
+Core.touch_user_off = false -- the user turned touch gestures off with the buttons (in memory: a restart starts with touch on)
+
+--- Can the buttons toggle touch on this reader? The Verta capability (touch_toggle); the switch itself is a
+-- gesture filter here, so the firmware's touch symbol is not needed.
+function Core.touchAvailable()
+    local okd, Device = pcall(require, "device")
+    return okd and Device ~= nil and hasCap("touch_toggle", Device) or false
+end
+
+--- Stage "touch" of CrossPlay's input router (crossplay_input.lua): with touch off, drops every touch gesture
+-- here, before any widget or corner shortcut gets it. Keys pass, and so do the gestures the keys synthesise
+-- for focus navigation (from_focus_navigation). The firmware panel is left alone: switching it in the firmware
+-- took the reader down in a book (see the header).
+function Core.stageTouch(event, handler)
+    if Core.tester_open or Core.bypass then return false end
+    if not Core.touch_user_off or handler ~= "onGesture" then return false end
+    local ges = event and event.args and event.args[1]
+    if type(ges) == "table" and ges.from_focus_navigation then return false end
+    return true
+end
 
 --- The touch panel switch, or nil: needs the touch_toggle capability (the Verta) and InkView's switch.
 function Core.touchSwitch()
@@ -745,33 +769,24 @@ function Core.touchKeyBound()
     return false
 end
 
---- The Toggle touch screen action. Returns true when the panel was switched.
+--- The Toggle touch screen action. Returns true when touch was switched. Nothing in the firmware is called:
+-- the gestures are dropped by Core.stageTouch while Core.touch_user_off is set.
 function Core.toggleTouch()
-    local api = Core.touchSwitch()
-    if not api then
-        logger.info("ButtonShortcuts TOUCH toggle: this reader has no touch switch, nothing done")
+    if not Core.touchAvailable() then
+        logger.info("ButtonShortcuts TOUCH toggle: this reader has no touch toggle, nothing done")
         Core.touchNotice(_("Touch screen switch is not available on this device."))
         return false
     end
-    -- What the panel really is decides; the remembered choice only stands in when it cannot be read.
-    local on = touchState(api)
-    local turn_on
-    if on ~= nil then turn_on = not on else turn_on = Core.touch_user_off end
+    local turn_on = Core.touch_user_off
     if not turn_on and not Core.touchKeyBound() then
         logger.info("ButtonShortcuts TOUCH off refused: no button holds Toggle touch screen to turn it back on")
         Core.touchNotice(_("Assign Toggle touch screen to a button first, or touch could not be turned back on."), 4)
         return false
     end
-    local ok, err = pcall(api.set, turn_on)
-    if not ok then
-        logger.warn("ButtonShortcuts TOUCH switch failed:", err)
-        Core.touchNotice(_("The touch screen could not be switched."))
-        return false
-    end
     Core.touch_user_off = not turn_on
-    logger.info((turn_on and "ButtonShortcuts TOUCH on: turned on with the buttons"
-        or "ButtonShortcuts TOUCH off: turned off with the buttons (stays off through lock and wake)")
-        .. " via " .. tostring(api.how or "?"))
+    logger.info(turn_on
+        and "ButtonShortcuts TOUCH on: touch gestures accepted again"
+        or "ButtonShortcuts TOUCH off: touch gestures dropped until both page buttons are held again")
     if turn_on then
         Core.touchNotice(_("Touch screen on."))
     else
@@ -780,21 +795,12 @@ function Core.toggleTouch()
     return true
 end
 
---- Touch on for whoever needs it (exit, the firmware's own screens); the user's choice is remembered.
+--- Touch on for whoever needs it (exit, the firmware's own screens): the panel is switched on if it is off
+-- (the lock at sleep turns it off; a crash can leave it off). The user's choice is untouched.
 function Core.touchRestore(why)
-    if not Core.touch_user_off then return end
     local api = Core.touchSwitch()
     if api and touchState(api) ~= true and pcall(api.set, true) then
-        logger.info("ButtonShortcuts TOUCH on for " .. tostring(why) .. " (turned off by you; comes back off after a wake)")
-    end
-end
-
---- After a wake: the firmware's unlock turns the panel on by itself, so the user's choice is put back.
-function Core.touchReapply()
-    if not Core.touch_user_off then return end
-    local api = Core.touchSwitch()
-    if api and touchState(api) ~= false and pcall(api.set, false) then
-        logger.info("ButtonShortcuts TOUCH kept off after the wake (you turned it off)")
+        logger.info("ButtonShortcuts TOUCH panel on for " .. tostring(why))
     end
 end
 
@@ -1182,10 +1188,11 @@ function Core.install()
         Input.register("lock", Core.stageLock)
         Input.observe("trace", Core.stageTrace)
         Input.register("power", Core.stagePower)
+        Input.register("touch", Core.stageTouch)
         Input.register("keys", Core.stageKeys)
         -- The short press replay below goes around every stage, to what UIManager.sendEvent was before.
         Core.orig_sendEvent = function(...) return Input.original(...) end
-        logger.info("ButtonShortcuts INPUT stages registered with the CrossPlay router: lock, trace, power, keys")
+        logger.info("ButtonShortcuts INPUT stages registered with the CrossPlay router: lock, trace, power, touch, keys")
         return
     end
     -- CrossPlay is not there: one wrapper of our own, the stages in the same order.
@@ -1196,6 +1203,7 @@ function Core.install()
         if Core.stageLock(event, handler) then return end
         Core.stageTrace(event, handler)
         if Core.stagePower(event, handler) then return end
+        if Core.stageTouch(event, handler) then return end
         if Core.stageKeys(event, handler) then return end
         return orig(self, event)
     end
@@ -1255,7 +1263,6 @@ end
 
 function ButtonShortcuts:onResume()
     Core.onResumed()
-    pcall(Core.touchReapply)
     -- Closing the firmware's Wi-Fi menu arrives as a wake: CrossPlay reads the G-sensor once the menu is over.
     local NW = nativeWifi()
     if NW and NW.active() then return end

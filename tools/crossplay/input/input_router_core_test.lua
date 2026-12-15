@@ -130,18 +130,18 @@ eq(pcall(Input.register, "keys", "not a function"), false, "a stage needs a func
 
 -- describe() and the one chain line.
 Input.reset(); freshUI(); trace = {}
-eq(Input.describe(), "lock > power > window > corners > keys (registered: none)", "describe with nothing registered")
+eq(Input.describe(), "lock > power > window > touch > corners > keys (registered: none)", "describe with nothing registered")
 Input.register("keys", function() return false end)
 Input.register("lock", function() return false end)
 Input.register("corners", function() return false end)
 Input.register("power", function() return false end)
-eq(Input.describe(), "lock > power > window > corners > keys (registered: lock, power, corners, keys)", "describe lists the registered stages in order")
+eq(Input.describe(), "lock > power > window > touch > corners > keys (registered: lock, power, corners, keys)", "describe lists the registered stages in order")
 logs.info = {}
 fire(); fire(); fire()
 local chain = {}
 for _i, l in ipairs(logs.info) do if l:find("CrossPlay INPUT chain: ", 1, true) then chain[#chain + 1] = l end end
 eq(#chain, 1, "the chain is logged once, at the first event")
-eq(chain[1], "CrossPlay INPUT chain: lock > power > window > corners > keys (registered: lock, power, corners, keys)", "the chain line")
+eq(chain[1], "CrossPlay INPUT chain: lock > power > window > touch > corners > keys (registered: lock, power, corners, keys)", "the chain line")
 Input.register("window", function() return false end)
 fire(); fire()
 chain = {}

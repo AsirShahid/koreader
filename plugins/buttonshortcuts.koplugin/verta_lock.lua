@@ -475,11 +475,12 @@ function Lock:touchSwitch()
             pcall(ffi.cdef, 'int hw_touch_enable(int);')
             pcall(ffi.cdef, 'int TouchScreenEnable(bool onOff); bool IsTouchScreenEnabled(void);')
             local get = inkview.IsTouchScreenEnabled
-            -- The firmware's own switch first: PocketBook's keylock uses it (hw_set_keylock -> hw_touch_enable),
-            -- and it is the one the lock's own touch-off already goes through. TouchScreenEnable took the reader
-            -- down once with a book open (Dec 14, 15:14:06: the log ends at "TOUCH off" and the launcher started
-            -- KOReader again in the same second, no Lua traceback), so it stays only as the fallback.
-            -- A symbol this firmware does not have errors when it is looked up, so each is looked up on its own.
+            -- The firmware's own switch first: PocketBook's keylock uses it (hw_set_keylock -> hw_touch_enable).
+            -- Both it and TouchScreenEnable took KOReader down within a second when the button toggle called
+            -- them in a book (Dec 14, 15:14 and 22:41: the log ends at "TOUCH off", no traceback), so the toggle
+            -- no longer switches the panel at all (buttonshortcuts Core.stageTouch drops the gestures). This
+            -- switch stays for the lock, where it has worked at every sleep for weeks. A symbol this firmware
+            -- does not have errors when it is looked up, so each is looked up on its own.
             local hw, ts
             pcall(function() hw = inkview.hw_touch_enable end)
             pcall(function() ts = inkview.TouchScreenEnable end)
@@ -626,15 +627,12 @@ function Lock:wake(key_name)
     self.locked, self.down, self.last = false, nil, now()
     local pd = device:getPowerDevice()
     if self.light and self.light > 0 then step(pd.setIntensityHW, pd, self.light) end
-    local touch_back, touch_kept = false, false
+    local touch_back = false
     if self.touch_off then
-        if self.core and self.core.touch_user_off then
-            -- The user turned touch off with the buttons before the lock: the wake does not undo that.
-            touch_kept = true
-        else
-            local touch = self:touchSwitch()
-            touch_back = touch ~= nil and step(touch.set, true) ~= nil
-        end
+        -- The panel goes back on at every wake. Turning touch off with the buttons is a gesture filter now
+        -- (Core.stageTouch), not the panel: leaving the panel off here would leave the reader without touch.
+        local touch = self:touchSwitch()
+        touch_back = touch ~= nil and step(touch.set, true) ~= nil
         self.touch_off = false
     end
     step(device.input.resetState, device.input)
@@ -658,7 +656,7 @@ function Lock:wake(key_name)
     end
     logger.info(string.format('ButtonShortcuts LOCAL WAKE: %s; %.1f s locked, about %.1f s CPU standby; light %s restored%s%s',
         key_name or 'power', time.to_s(elapsed), math.max(0, time.to_s(elapsed - (time.monotonic() - self.mono))),
-        tostring(self.light), touch_back and '; touch panel on' or (touch_kept and '; touch panel stays off (you turned it off)' or ''), sleeps))
+        tostring(self.light), touch_back and '; touch panel on' or '', sleeps))
 end
 
 function Lock:consume(handler, event)

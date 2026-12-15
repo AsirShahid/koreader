@@ -14,8 +14,10 @@ same order whatever the load order was:
               resets the idle timer otherwise
   2. power    the power key as sleep (ButtonShortcuts' sleep action)
   3. window   input while the firmware's own window covers KOReader (crossplay_nativeapp.lua)
-  4. corners  the library's top corners (crossplay_corner.lua)
-  5. keys     button shortcuts (buttonshortcuts Core.onKey)
+  4. touch    touch gestures while the user turned the touch screen off with the buttons (buttonshortcuts
+              Core.stageTouch): dropped before any widget or corner shortcut sees them; keys pass
+  5. corners  the library's top corners (crossplay_corner.lua)
+  6. keys     button shortcuts (buttonshortcuts Core.onKey)
 
 A stage is fn(event, handler) and returns true to consume the event. Observers (Input.observe) see every event
 after the lock stage has let it through and before the other stages; they never consume. A stage that raises an
@@ -25,7 +27,7 @@ error is logged and counts as "not consumed", except the lock, which fails close
 local logger = require("logger")
 
 local Input = {
-    ORDER = { "lock", "power", "window", "corners", "keys" },
+    ORDER = { "lock", "power", "window", "touch", "corners", "keys" },
     stages = {},        -- name -> fn
     observers = {},     -- list of { name, fn }, in the order they were added
     errors_logged = {}, -- stage or observer name -> true once its error was logged

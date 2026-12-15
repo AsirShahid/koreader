@@ -128,6 +128,13 @@ function ShelfTweaks.installPark(Device, Park)
             local now = screen:getRotationMode()
             if now ~= pre then
                 shelf._pre_read_rotation = now
+                -- The library keeps its own rotation in fm_rotation_mode (FileManager:setRotationMode reads it
+                -- at the next start). The shelf takes the book's orientation here; saving it keeps the next
+                -- start in the orientation the shelf was left in, after a crash too (Asir, Dec 15: the reader
+                -- restarted in the other landscape after a crash while the shelf had taken rotation 1).
+                if not (G_reader_settings and G_reader_settings:isTrue("lock_rotation")) then
+                    pcall(G_reader_settings.saveSetting, G_reader_settings, "fm_rotation_mode", now)
+                end
                 logger.info(string.format("CrossPlay SHELF park: book left at rotation %d, shelf was %d; the shelf takes %d so the book parks", now, pre, now))
             end
         end
