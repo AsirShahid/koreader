@@ -24,7 +24,7 @@ def jobs():
     out.append(("logic shelf core", ["sh", "-c", "for t in tools/crossplay/shelf/tests/*_core_test.lua; do "
                                      "tools/crossplay/shelf/run_core_test.sh \"$t\" || exit 1; done"], {}))
     for n in ["bg", "books", "booksync", "controlcentre", "corner", "hybrid", "layout", "menus", "meter", "nativewifi",
-              "kosyncplace", "nav", "news", "quietsync", "reach", "rotation", "shelfpark", "syncall", "touchtoggle", "wifisaver",
+              "kosyncplace", "nav", "news", "quietsync", "reach", "rotation", "shelfpark", "startmenupage", "syncall", "touchtoggle", "wifisaver",
               "x4stats"]:
         out.append(("e2e " + n, [str(T / n / "run_e2e.sh"), str(W / ("e2e-" + n))], {}))
     out.append(("e2e quietsync legacy", [str(T / "quietsync/run_e2e.sh"), str(W / "e2e-legacy")], {"QUIET_OLD": "1"}))
@@ -39,7 +39,7 @@ def jobs():
               "verta_lock_test", "verta_lock_screen_test", "verta_lock_touch_test", "verta_lock_seethrough_test",
               "verta_lock_longsleep_test", "verta_lock_status_test", "dispatcher_quickmenu_test",
               "devhome_desktop_test", "nativeapp_test", "input_router_test", "hooks_health_test",
-              "wallpapers_ship_test", "dict_scope_test", "dict_fetch_test", "hold_page_keys_test", "saves_test", "touch_switch_test", "smoke"]:
+              "wallpapers_ship_test", "dict_scope_test", "dict_fetch_test", "hold_page_keys_test", "saves_test", "touch_switch_test", "amboss_pending_test", "smoke"]:
         # hooks_health_test loads the pinned Kinda and Bookshelf (thirdparty.sh unpacked them into TP above).
         extra = {"KO_EXTRA_PLUGINS": "%s %s" % (TP / "kinda.koplugin", TP / "bookshelf.koplugin")} if s == "hooks_health_test" else {}
         out.append(("headless " + s, [str(RUN), str(T / "headless" / (s + ".lua")), str(W / s), "150"], extra))
@@ -59,6 +59,7 @@ def run(job):
     i, (label, cmd, extra) = job
     env = dict(os.environ, KO_DISPLAY=":" + str(300 + i), HYBRID_DISPLAY=str(400 + i), SHELFPARK_DISPLAY=str(450 + 2 * i),
                NAV_DISPLAY=str(520 + i), CC_DISPLAY=str(560 + i), REACH_DISPLAY=str(600 + i), BOOKS_DISPLAY=str(640 + i),
+               SM_PAGE_DISPLAY=str(740 + i),
                BGEXIT_DISPLAY=":" + str(680 + i), **extra)
     t0 = time.time()
     try:

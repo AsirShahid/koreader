@@ -69,6 +69,11 @@ Hooks.SPECS = {
         needs = { "onSetRotationMode", "name=bookshelf" }, text = { "self._chip_bar = " } },
     ["bookshelf.start_menu_paging"] = { plugin = "bookshelf", module = "lib/bookshelf_start_menu", needs = { "_reload" }, lazy = true,
         text = { "_root_pager", "_fly_page", "_flyout_for", "has_next", "has_prev", "on_next", "on_prev" } },
+    -- The start menu opens on its first page (crossplay_shelf_tweaks.lua wraps init and _build): init seeds
+    -- the page past the end ("open on the LAST page"), so the wrapper puts page 1 in its place on the first
+    -- build of an open. Checked here because that seeding line and the two functions are what it rests on.
+    ["bookshelf.start_menu_first_page"] = { plugin = "bookshelf", module = "lib/bookshelf_start_menu",
+        needs = { "init", "_build" }, text = { "self._page     = #self._items", "self:_build()" } },
     ["amboss.tab_model"] = { plugin = "bookshelf", module = "lib/bookshelf_tab_model", needs = { "load", "save" } },
     ["amboss.start_menu"] = { plugin = "bookshelf", module = "lib/bookshelf_start_menu_model", needs = { "load", "save" } },
     ["amboss.module_kit"] = { plugin = "bookshelf", module = "lib/bookshelf_module_kit", needs = { "valueCard" } },

@@ -143,4 +143,45 @@ function ShelfTweaks.installPark(Device, Park)
     return true
 end
 
+--- Bookshelf's start menu opens on its first page (the top of the list), not its last.
+-- StartMenu:init seeds `_page` past the end ("open on the LAST page ... so the final rows sit by the thumb"), so
+-- a menu of two pages opened on its second page every time (Asir, Dec 15: "the menu that opens after I click
+-- the hamburger has 2 pages and for some reason it opens in the bottom half by default. this happens for both
+-- landscape and portrait"). Wraps StartMenu.init and _build once: the first build of an open seeds page 1.
+-- Bookshelf's own pager row, the page buttons' paging and the folder flyout (already page 1) are untouched.
+-- `SM` is for tests (a stand-in class); nil = the real module through the hook registry.
+function ShelfTweaks.installStartMenuFirstPage(Device, SM)
+    local reported = SM == nil
+    if not (Device ~= nil and Caps.has("disable_wipe_anim", Device)) then
+        if reported then Hooks.note("bookshelf.start_menu_first_page", "n/a", "not the Verta") end
+        return false
+    end
+    SM = SM or Hooks.target("bookshelf.start_menu_first_page", { load = true })
+    if not SM then return false end
+    if SM._crossplay_first_page then
+        if reported then Hooks.confirm("bookshelf.start_menu_first_page") end
+        return false
+    end
+    if type(SM.init) ~= "function" or type(SM._build) ~= "function" then
+        if reported then Hooks.note("bookshelf.start_menu_first_page", "skipped", "StartMenu.init or _build missing") end
+        return false
+    end
+    local orig_init, orig_build = SM.init, SM._build
+    function SM:init(...)
+        self._cp_open_first_page = true
+        return orig_init(self, ...)
+    end
+    function SM:_build(...)
+        if self._cp_open_first_page then
+            self._cp_open_first_page = false
+            self._page = 1 -- every open starts at the top of the list
+        end
+        return orig_build(self, ...)
+    end
+    SM._crossplay_first_page = true
+    if reported then Hooks.confirm("bookshelf.start_menu_first_page") end
+    logger.info("CrossPlay SHELF tweaks: the start menu opens on its first page")
+    return true
+end
+
 return ShelfTweaks

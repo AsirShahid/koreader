@@ -167,6 +167,8 @@ function CrossPlay:init()
     -- Leaving a book read in another orientation: the shelf takes that orientation so the book parks
     -- instead of closing (crossplay_shelf_tweaks.lua).
     pcall(ShelfTweaks.installPark, require("device"))
+    -- Bookshelf's start menu opens on its first page, not its last (crossplay_shelf_tweaks.lua).
+    pcall(ShelfTweaks.installStartMenuFirstPage, require("device"))
     -- A steady tap on the Verta passed KOReader's 500 ms hold line and opened the shelf editor or a book's
     -- details (crossplay_touch.lua). 900 ms, once, before any viewer reads it.
     pcall(Touch.install, require("device"))
