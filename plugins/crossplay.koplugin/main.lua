@@ -1286,7 +1286,7 @@ function CrossPlay:finishPluginInstall(plugins_dir, res, target_version)
         .. (#kept > 0 and ("\n" .. T(_("Kept your newer copy of %1."), table.concat(kept, ", "))) or "")
         .. "\n\n" .. _("Restarting KOReader…")
     UIManager:show(InfoMessage:new{ text = done_text })
-    UIManager:scheduleIn(1.5, function() UIManager:restartKOReader() end)
+    UIManager:restartKOReader()
     return true
 end
 
