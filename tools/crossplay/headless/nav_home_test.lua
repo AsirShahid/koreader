@@ -86,12 +86,22 @@ local function run(i)
     end)
 end
 
-local function pluginsDir() return FM.instance.crossplay:pluginsDir() end
+local function pluginsDir()
+    if FM.instance and FM.instance.crossplay then return FM.instance.crossplay:pluginsDir() end
+    -- No file browser instance (Bookshelf's widget is the window by itself): the crossplay plugin's own answer,
+    -- else the repo's plugins folder beside this test.
+    local ok, PL = pcall(require, "pluginloader")
+    local cp = ok and PL and type(PL.getPluginInstance) == "function" and PL:getPluginInstance("crossplay")
+    if type(cp) == "table" and type(cp.pluginsDir) == "function" then return cp:pluginsDir() end
+    local src = debug.getinfo(1, "S").source:match("^@(.*)$") or ""
+    return (src:match("^(.*)/[^/]+$") or ".") .. "/../../../plugins"
+end
 local function loaded(name) return FM.instance and FM.instance[name] ~= nil end
 local Core
 local function core()
     if not Core then
-        local bs = FM.instance and FM.instance.buttonshortcuts
+        local bs = (FM.instance and FM.instance.buttonshortcuts)
+            or (ReaderUI.instance and ReaderUI.instance.buttonshortcuts)
         Core = bs and bs.Core
     end
     if Core and not Core.getConf then
@@ -274,6 +284,48 @@ if phase == "a" then
     end)
     step(0.8, function()
         check("Home from an app: app and Apps list closed (Shelf's own Home)", topName() == "kinda_home", stack())
+        -- Double press Home from an app: the first press closes the app to the library, the second (inside the
+        -- double-press window) opens the book he was reading last.
+        local shelf = FM.instance.shelf
+        local apps = shelf:showFolder("apps")
+        for _, it in ipairs(apps.item_table) do
+            if it.desc and it.desc.id == "calculator" then apps:onMenuChoice(it) break end
+        end
+    end)
+    step(1.2, function()
+        check("Calculator open again (an app)", top() and top().item_id == "calculator", stack())
+        check("double Home: the last book on record is the fixture book",
+            G_reader_settings:readSetting("lastfile") == book, tostring(G_reader_settings:readSetting("lastfile")))
+        clearNotices()
+        send("KeyPress", "Home"); send("KeyRelease", "Home")
+    end)
+    step(0.12, function()
+        send("KeyPress", "Home"); send("KeyRelease", "Home")
+    end)
+    step(4, function()
+        local ui = ReaderUI.instance
+        check("double Home from an app: opens the last book read", ui ~= nil and ui.document ~= nil
+            and ui.document.file == book, ui and ui.document and ui.document.file or stack())
+        check("... the app and its Apps list are gone, the reader is on top", topName() == "reader", stack())
+        tap("Home")
+    end)
+    step(4, function()
+        check("Home again: back on Kinda Home", ReaderUI.instance == nil and topName() == "kinda_home", stack())
+        -- Quick double press Home in a book: the first press closes the book, the second is a single press on
+        -- the home screen (a book does not start a double press), so the reader is not bounced straight back in.
+        tap("LPgFwd")
+    end)
+    step(4, function()
+        check("book open again (forward on Home)", ReaderUI.instance ~= nil and topName() == "reader", stack())
+        clearNotices()
+        send("KeyPress", "Home"); send("KeyRelease", "Home")
+    end)
+    step(0.12, function()
+        send("KeyPress", "Home"); send("KeyRelease", "Home")
+    end)
+    step(4, function()
+        check("quick double Home in a book: left the book, did not bounce back in", ReaderUI.instance == nil
+            and topName() == "kinda_home", stack())
         -- Turned off: stock behaviour.
         core().getConf().nav_keys = false
         require("kinda/settings_page").show()
@@ -331,6 +383,58 @@ elseif phase == "c" then
     end)
     step(2, function()
         check("Home in the file browser brings Bookshelf back", topName() == "bookshelf", stack())
+        check("double Home: the last book on record is the fixture book",
+            G_reader_settings:readSetting("lastfile") == book, tostring(G_reader_settings:readSetting("lastfile")))
+        -- Double press Home over a dialog (an app or something on top): the first press cancels the dialog, the
+        -- second (inside the window) opens the book he was reading last.
+        UIManager:show(require("ui/widget/confirmbox"):new{ text = "Delete nothing?", ok_callback = function() end })
+    end)
+    step(0.8, function()
+        check("a confirm box is over Bookshelf", topName() ~= "bookshelf", stack())
+        clearNotices()
+        send("KeyPress", "Home"); send("KeyRelease", "Home")
+    end)
+    step(0.12, function()
+        send("KeyPress", "Home"); send("KeyRelease", "Home")
+    end)
+    step(4, function()
+        local ui = ReaderUI.instance
+        check("double Home with a dialog on top: opens the last book read", ui ~= nil and ui.document ~= nil
+            and ui.document.file == book, ui and ui.document and ui.document.file or stack())
+        check("... the dialog is gone, the reader is on top", topName() == "reader", stack())
+        tap("Home")
+    end)
+    local parked_ui
+    step(4, function()
+        check("Home in a Bookshelf book: back on the shelf", topName() == "bookshelf", stack())
+        parked_ui = ReaderUI.instance -- Bookshelf keeps the reader parked under the shelf
+        -- Double press on the shelf home, with the reader parked underneath: the first press goes to the top
+        -- shelf, the second opens the book again (Bookshelf's own launch splices the parked reader back).
+        clearNotices()
+        send("KeyPress", "Home"); send("KeyRelease", "Home")
+    end)
+    step(0.12, function()
+        send("KeyPress", "Home"); send("KeyRelease", "Home")
+    end)
+    step(4, function()
+        local ui = ReaderUI.instance
+        check("double Home on the Bookshelf home: back in the last book read", ui ~= nil and ui.document ~= nil
+            and ui.document.file == book and topName() == "reader", ui and ui.document and ui.document.file or stack())
+        check("... the parked reader itself, not a second copy of the book", parked_ui ~= nil and ui == parked_ui,
+            tostring(parked_ui) .. " vs " .. tostring(ui))
+        tap("Home")
+    end)
+    step(4, function()
+        check("Home again: back on the shelf", topName() == "bookshelf", stack())
+        -- Two Home presses a second apart are two single presses: nothing opens.
+        clearNotices()
+        send("KeyPress", "Home"); send("KeyRelease", "Home")
+    end)
+    step(1.0, function()
+        send("KeyPress", "Home"); send("KeyRelease", "Home")
+    end)
+    step(2, function()
+        check("two Home presses a second apart: on the shelf, nothing opened", topName() == "bookshelf", stack())
         require("crossplay_home").set("kinda", pluginsDir())
         local dis = G_reader_settings:readSetting("plugins_disabled") or {}
         check("switch back to Kinda", dis.bookshelf == true and not dis.kinda and G_reader_settings:readSetting("start_with") ~= "bookshelf")

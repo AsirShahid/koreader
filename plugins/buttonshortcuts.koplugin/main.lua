@@ -36,6 +36,8 @@ Button navigation (nav_keys, on by default), for readers whose only keys are Hom
     stock KOReader (close the book / go to the home screen).
   Page buttons on Kinda's Home screen: forward opens the book you are reading, back opens the Library.
     They act on release, so both page buttons together still do the combo.
+  Double press Home (two presses within 0.4 s): opens the book read last (KOReader's Open previous document),
+    from the home screen, an app, a menu or a dialog; the first press still does what it does there.
 
 Settings are stored in G_reader_settings under "buttonshortcuts":
   { hold_time = 0.7, undo_first_turn = true, nav_keys = true, defaults_rev = 2,
@@ -339,12 +341,19 @@ local function fire(owner, name, seq, key)
     owner:handleEvent(Event:new(seq.event or name, seq.args, key))
 end
 
--- Bookshelf as the home screen (start_with = bookshelf, plugin loaded): its module in the file browser.
+-- Bookshelf as the home screen (start_with = bookshelf, plugin loaded): its plugin module. Usually it hangs off
+-- the file browser instance; with the shelf widget as its own window and no file browser instance (a parked
+-- reader under the shelf, or after the raw file browser was closed) the plugin loader still has it.
 local function bookshelfHome()
     if G_reader_settings:readSetting("start_with") ~= "bookshelf" then return end
     local FileManager = package.loaded["apps/filemanager/filemanager"]
     local fm = FileManager and FileManager.instance
     local bs = fm and fm.bookshelf
+    if not (type(bs) == "table" and bs.onBookshelfGoHome ~= nil) then
+        local ok, PL = pcall(require, "pluginloader")
+        bs = ok and type(PL) == "table" and type(PL.getPluginInstance) == "function"
+            and PL:getPluginInstance("bookshelf") or nil
+    end
     if type(bs) == "table" and bs.onBookshelfGoHome ~= nil then return bs, fm end -- a callable table in v6.9
 end
 
@@ -358,6 +367,51 @@ end
 -- Bindings are looked up rather than judged by handleEvent's return value: TouchMenu:onBack returns nil.
 -- With Bookshelf as the home screen, Home on the shelf or in the file browser goes to its top shelf (its
 -- own "go to home screen"); in a book Bookshelf already handles Home.
+-- Double press of Home: opens the book he was reading last, from the home screen, an app, a menu or a dialog
+-- (Asir, Dec 15: "if I'm on the home screen or an app or something. And I double tap. It goes to the recently
+-- reading book"). The first press does what Home does there (close an app to the library, go to the top shelf);
+-- a second press within DOUBLE_HOME_MS opens the last book instead. In a book Home is KOReader's own and closes
+-- the book; it does not start a double press, so a quick second press on the home screen goes to the top shelf
+-- and does not bounce straight back into the book.
+Core.DOUBLE_HOME_MS = 400 -- two Home presses closer together than this are a double press
+Core.home_last_ms = nil
+
+--- Open the book he was reading last: the "lastfile" ReadHistory keeps (the most recently opened document),
+-- the same file KOReader's own "Open previous document" opens. With Bookshelf showing it goes through
+-- Bookshelf's reader launch, so a reader Bookshelf still has parked under the shelf is spliced back on top
+-- instead of the file loaded again, and Home returns to the shelf; otherwise through the file browser.
+function Core.openLastBook()
+    local lfs = require("libs/libkoreader-lfs")
+    local last_file = G_reader_settings:readSetting("lastfile")
+    if not (last_file and lfs.attributes(last_file, "mode") == "file") then
+        logger.info("ButtonShortcuts NAV Home x2: no last book on record")
+        UIManager:show(require("ui/widget/infomessage"):new{ text = _("No book has been opened yet.") })
+        return true
+    end
+    Core.home_nav = true -- the release of this press is swallowed like every other Home this plugin acts on
+    logger.info("ButtonShortcuts NAV Home x2: open the last book read (" .. last_file .. ")")
+    UIManager:nextTick(function()
+        local w = topWidget()
+        if w and w.name == "bookshelf" and type(w._launchReader) == "function" then
+            local ok, err = pcall(w._launchReader, w, last_file)
+            if ok then return end
+            logger.warn("ButtonShortcuts NAV Home x2: Bookshelf's launch failed, opening through the file browser:", err)
+        end
+        local FileManager = package.loaded["apps/filemanager/filemanager"]
+        local fm = FileManager and FileManager.instance
+        if fm and fm.onOpenLastDoc then
+            fm:onOpenLastDoc()
+            return
+        end
+        local ReaderUI = package.loaded["apps/reader/readerui"]
+        if ReaderUI then
+            local ok, err = pcall(ReaderUI.showReader, ReaderUI, last_file)
+            if not ok then logger.warn("ButtonShortcuts NAV Home x2: opening the last book failed:", err) end
+        end
+    end)
+    return true
+end
+
 function Core.navHome(handler, event)
     if handler ~= "onKeyPress" then
         if Core.home_nav then
@@ -368,6 +422,15 @@ function Core.navHome(handler, event)
     end
     Core.home_nav = nil
     local w = topWidget()
+    local ReaderUI = package.loaded["apps/reader/readerui"]
+    if ReaderUI and w == ReaderUI.instance then
+        Core.home_last_ms = nil
+    elseif Core.home_last_ms and nowMs() - Core.home_last_ms <= Core.DOUBLE_HOME_MS then
+        Core.home_last_ms = nil
+        if Core.openLastBook() then return true end
+    else
+        Core.home_last_ms = nowMs()
+    end
     local bs, fm = bookshelfHome()
     if bs and w and (w.name == "bookshelf" or w == fm) then
         Core.home_nav = true
@@ -1373,7 +1436,7 @@ function ButtonShortcuts:genMenu()
     })
     table.insert(items, {
         text = _("Home and page buttons navigate"),
-        help_text = _("Home closes the menu, dialog or toolbar on top one step at a time (it acts as Back); with nothing on top it does what KOReader does: from a book it goes to the home screen. On Kinda's Home screen the forward button opens the book you are reading and the back button opens the Library. With Bookshelf as the home screen, Home goes to its top shelf.\n\nOn PocketBook, Home reaches KOReader only after its single press is set to None in Settings > Personalize > Key mapping."),
+        help_text = _("Home closes the menu, dialog or toolbar on top one step at a time (it acts as Back); with nothing on top it does what KOReader does: from a book it goes to the home screen. On Kinda's Home screen the forward button opens the book you are reading and the back button opens the Library. With Bookshelf as the home screen, Home goes to its top shelf. Double press Home, on the home screen or in an app, to open the book you were reading last.\n\nOn PocketBook, Home reaches KOReader only after its single press is set to None in Settings > Personalize > Key mapping."),
         checked_func = function() return self.conf.nav_keys end,
         callback = function()
             self.conf.nav_keys = not self.conf.nav_keys
