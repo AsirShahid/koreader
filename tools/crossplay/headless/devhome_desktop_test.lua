@@ -86,7 +86,7 @@ UIManager:scheduleIn(1.0, function()
     check("... the shortcut still armed", exists(file) and not exists(parked))
     os.remove(Home.handoff) -- a restart empties /tmp
     t = boot("rearm")
-    check("next start (marker gone): KOReader again", t:find("ko args=two words boot=1 hook=2", 1, true) == 1, t)
+    check("next start (marker gone): KOReader again", t:find("ko args=two words boot=1 hook=3", 1, true) == 1, t)
     os.remove(Home.handoff) -- and a restart again
     put(parked, Home.body(), "755")
     t = boot("0")

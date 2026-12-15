@@ -161,7 +161,7 @@ function Kinda.addSettingsRow(page)
         local has_bs_row = false
         for _i, r in ipairs(page.rows) do if r.crossplay_bookshelf_row then has_bs_row = true break end end
         if not has_bs_row then
-            table.insert(page.rows, 2, {
+            table.insert(page.rows, math.min(#page.rows + 1, 3), {
                 title = _("Bookshelf settings"),
                 icon = "appbar.home",
                 summary = _("Library shelves, start menu, and covers"),
@@ -210,10 +210,11 @@ end
 -- wallpaper"). Off on the PB635 while never set; Tools > Kinda > "Lock screen: time, date and quote" turns it
 -- back on, and that choice is kept. Returns true when it wrote the setting.
 function Kinda.installLockScreenDefault(Device)
+    if not (Device and Caps.has("kinda_lock_overlay_off", Device)) then return false end
     local wrote = false
     local t = G_reader_settings:readSetting("kinda")
     if type(t) ~= "table" then t = {} end
-    if Device and Caps.has("kinda_lock_overlay_off", Device) and t.lock_screen == nil then
+    if t.lock_screen == nil then
         t.lock_screen = false
         wrote = true
         logger.info("CrossPlay KINDA lock screen overlay (time, date, quote) off: the Verta's sleep screen shows the picture alone")

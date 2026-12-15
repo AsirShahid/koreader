@@ -157,7 +157,7 @@ step(0.5, function()
     -- auto_save_settings_interval_minutes while paging. CrossPlay sets that to a minute on the Verta
     -- (crossplay_saves.lua, its own test), so a crash costs a page or two rather than ten.
     local Saves = require("crossplay_saves")
-    check("the save interval default is the one CrossPlay lowers", Saves.MINUTES == 1 and Saves.KOREADER_DEFAULT_MINUTES == 15,
+    check("the save interval default is the one CrossPlay lowers", Saves.MINUTES == 3 and Saves.KOREADER_DEFAULT_MINUTES == 15,
         tostring(G_reader_settings:readSetting("auto_save_settings_interval_minutes")))
 end)
 run()

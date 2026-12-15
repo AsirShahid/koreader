@@ -50,7 +50,7 @@ UI:scheduleIn(1.5, function()
         if e and getmetatable(e.widget) == InfoMessage then UI:close(e.widget) end
     end
     -- A clock that standby moves and monotonic time does not, like the Verta's.
-    local boot = time.s(1000)
+    local boot = time.monotonic()
     local real_boot = time.boottime_or_realtime
     time.boottime_or_realtime = function() return boot end
     local light = 26
@@ -74,6 +74,7 @@ UI:scheduleIn(1.5, function()
             calls[#calls + 1] = { ms = ms, deep = deep }
             if behaviour == 'alarm' then boot = boot + time.ms(ms); return 1 end
             if behaviour == 'key' then boot = boot + time.s(300); return 1 end
+            if behaviour == 'early' then boot = boot + time.s(10); return 1 end
             return 0 -- refused
         end,
         mode = function() return mode end,
@@ -158,7 +159,7 @@ UI:scheduleIn(1.5, function()
     check('awake again: no more sleeps', #calls == before_key)
 
     -- Deep sleep probe (60 s RTC-bounded): early wake enables 2h deep=1 sleep.
-    behaviour = 'key'
+    behaviour = 'early'
     G_reader_settings:saveSetting('crossplay_deep_sleep', false)
     local probe_ok, probe_msg
     Lock:probeDeepSleep(function(ok, msg) probe_ok, probe_msg = ok, msg end)
