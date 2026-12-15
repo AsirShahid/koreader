@@ -117,6 +117,14 @@ end
 function Core.sortsBefore(a, b)
     local ab, bb = Core.isBuiltInFile(a), Core.isBuiltInFile(b)
     if ab ~= bb then return not ab end
+    -- A number in the name counts as a number: "Pokemon 9 Snorlax" before "Pokemon 10 Piplup", not after it,
+    -- now that the shipped set runs past nine.
+    local ap, an = a:match("^(.-)(%d+)")
+    local bp, bn = b:match("^(.-)(%d+)")
+    if ap and bp and ap == bp and an and bn and an ~= bn then
+        local na, nb = tonumber(an), tonumber(bn)
+        if na and nb and na ~= nb then return na < nb end
+    end
     return a < b
 end
 

@@ -335,21 +335,28 @@ local COLS, ROWS = 3, 2
 function Wallpapers:gridLayout(w, h)
     local margin, gap = Draw.S(10), Draw.S(8)
     local dots_h = Draw.S(22)
+    -- REFRESH is a button, not a word: a 22-px text strip is thinner than a finger and reads as a label
+    -- (Asir, Dec 15: "sync button isn't really a button"). The strip is tall enough for a framed button now,
+    -- and the dots centre in what is left of it.
+    local refresh_h = Draw.S(54)
+    local bottom_h = math.max(dots_h, refresh_h)
     local caption_h = Draw.S(22)
     local cell_w = math.floor((w - 2 * margin - (COLS - 1) * gap) / COLS)
-    local avail_row = math.floor((h - 2 * margin - dots_h - (ROWS - 1) * gap) / ROWS)
+    local avail_row = math.floor((h - 2 * margin - bottom_h - (ROWS - 1) * gap) / ROWS)
     local aspect = screenAspect()
     -- the thumbnail shows the picture as the screen shows it: the screen's shape
     local thumb_w = math.min(cell_w, math.floor((avail_row - caption_h - Draw.S(4)) * aspect))
     local thumb_h = math.floor(thumb_w / aspect)
     local row_h = thumb_h + caption_h + Draw.S(4)
     local block = ROWS * row_h + (ROWS - 1) * gap
-    local top = margin + math.max(0, math.floor((h - 2 * margin - dots_h - block) / 2))
+    local top = margin + math.max(0, math.floor((h - 2 * margin - bottom_h - block) / 2))
     -- The refresh control lives on the dots row, at the left edge, so the list can be re-read without
     -- leaving the grid (pictures copied over USB appear; a shipped set is copied in again).
-    local refresh = { x = margin, y = h - margin - dots_h, w = Draw.S(150), h = dots_h }
+    local refresh = { x = margin, y = h - margin - bottom_h, w = Draw.S(210), h = refresh_h }
+    local dots_y = h - margin - bottom_h + math.floor((bottom_h - dots_h) / 2)
     return { margin = margin, gap = gap, cell_w = cell_w, row_h = row_h, thumb_w = thumb_w, thumb_h = thumb_h,
-             caption_h = caption_h, dots_y = h - margin - dots_h, dots_h = dots_h, top = top, refresh = refresh }
+             caption_h = caption_h, dots_y = dots_y, dots_h = dots_h, top = top, refresh = refresh,
+             bottom_h = bottom_h }
 end
 
 --- Rectangles of the six cells on the page: { cell = {x,y,w,h}, thumb = {x,y,w,h}, caption = {x,y,w,h} }.
@@ -551,10 +558,9 @@ function Wallpapers:paintGrid(bb, x, y, w, h)
             Draw.text(bb, label, cx, cy, { size = cap_size, align = "center", maxw = r.caption.w })
         end
     end
-    -- refresh control, left of the page dots
+    -- REFRESH, a framed button left of the page dots
     if L.refresh then
-        Draw.text(bb, _("REFRESH"), x + L.refresh.x, y + L.refresh.y + (L.refresh.h - Draw.px2size(L.refresh.h * 0.72)) / 2,
-            { size = Draw.px2size(L.refresh.h * 0.72), maxw = L.refresh.w })
+        drawButton(bb, x, y, L.refresh, _("REFRESH"), false)
     end
     -- page dots
     local pages = self:pageCount()
@@ -562,7 +568,8 @@ function Wallpapers:paintGrid(bb, x, y, w, h)
         if pages <= 12 then
             local dot, dgap = Draw.S(9), Draw.S(8)
             local total = pages * dot + (pages - 1) * dgap
-            local dx = x + (w - total) / 2
+            local left = (L.refresh and (L.refresh.x + L.refresh.w + Draw.S(10))) or 0
+            local dx = x + left + (w - left - total) / 2
             for p = 1, pages do
                 local dy = y + L.dots_y + (L.dots_h - dot) / 2
                 if p == self.page then
@@ -573,7 +580,8 @@ function Wallpapers:paintGrid(bb, x, y, w, h)
                 dx = dx + dot + dgap
             end
         else
-            Draw.text(bb, string.format(_("Page %d of %d"), self.page, pages), x + w / 2, y + L.dots_y, {
+            local left = (L.refresh and (L.refresh.x + L.refresh.w + Draw.S(10))) or 0
+            Draw.text(bb, string.format(_("Page %d of %d"), self.page, pages), x + left + (w - left) / 2, y + L.dots_y, {
                 size = Draw.px2size(L.dots_h * 0.9), align = "center" })
         end
     end

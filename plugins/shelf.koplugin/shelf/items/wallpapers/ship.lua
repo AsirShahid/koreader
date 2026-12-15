@@ -18,13 +18,26 @@ local Sleep = require("shelf/items/wallpapers/sleep")
 local Ship = {}
 
 -- Bump when the set changes, so an installed app re-copies on the next open.
-Ship.VERSION = 1
+Ship.VERSION = 3
 
 Ship.files = {
     "Pokemon 1 Bulbasaur.png",
     "Pokemon 2 Starters.png",
     "Pokemon 3 Abra.png",
     "Pokemon 4 Snorlax.png",
+    "Pokemon 5 Eevee.png",
+    "Pokemon 6 Meowth.png",
+    "Pokemon 7 Jigglypuff.png",
+    "Pokemon 8 Spheal.png",
+    "Pokemon 9 Slowpoke.png",
+    "Pokemon 10 Piplup.png",
+    "Pokemon 11 Psyduck.png",
+    "Pokemon 12 Togepi.png",
+    "Pokemon 13 Pikachu.png",
+    "Pokemon 14 Charizard vs Blastoise.png",
+    "Peeking Cat.png",
+    "Humpback Whale.png",
+    "Starry Night.png",
 }
 
 --- The folder next to this file.

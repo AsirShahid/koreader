@@ -129,7 +129,10 @@ step(0.2, function()
     local repeats = hold({ "LPgBack" }, 3000)
     UIManager:forceRePaint()
     check("Page back held 3 s: still alive, still a document", doc() ~= nil, tostring(doc()))
-    check("... repeats were sent", repeats > 5, tostring(repeats))
+    -- More than one event means the key was held, not pressed. How many arrive in 3 s depends on the key-repeat
+    -- rate of whatever machine runs this, and on how loaded it is: six gates in parallel once got exactly 5 and
+    -- failed the release on a 0-repeat code path that was fine.
+    check("... repeats were sent", repeats > 2, tostring(repeats))
     check("... one chapter back, not a run of pages", (page() or 0) <= (before or 0), tostring(before) .. " -> " .. tostring(page()))
     check("... the hold action ran once", (logged("next_chapter") or logged("prev_chapter") or "fired") ~= nil)
 end)

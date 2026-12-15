@@ -13,6 +13,11 @@ pcall(ffi.cdef, "int memcmp(const void *a, const void *b, size_t n);")
 local ROOT = (os.getenv("TMPDIR") or "/tmp") .. "/wp-ui-" .. os.time()
 os.execute("mkdir -p '" .. ROOT .. "'")
 local Wallpapers = require("shelf/items/wallpapers/screen")
+-- An empty library is the premise of the offer screen below. The shipped Pokemon set would fill it (17 pictures
+-- since 0.4.3), so it is stubbed out here rather than the checks being weakened; wallpapers_ship_test covers the
+-- shipped set on its own.
+local Ship = require("shelf/items/wallpapers/ship")
+Ship.files = {}
 Wallpapers.TEST_ROOT = ROOT
 local PATHS = Sleep.paths(ROOT)
 
@@ -125,6 +130,22 @@ H.run({
         H.check("the hint says the wallpapers are ready", S.status == "21 wallpapers are ready.", S.status)
         H.check("no popup is covering the grid", H.top() == S, tostring(H.top() and H.top().name))
         H.shot("wp-04-grid-page1")
+    end },
+    { 0.5, function()
+        -- REFRESH is a button, not a word on the dots row (Asir, Dec 15: "sync button isn't really a button"),
+        -- and a tap in the middle of it re-reads the list and says so.
+        local w, h = S:bodySize()
+        local r = S:gridLayout(w, h).refresh
+        H.check("REFRESH is a button-sized control", r and r.h >= 40 and r.w >= 120,
+            r and (r.w .. "x" .. r.h))
+        H.check("REFRESH does not overlap the cells", r.y >= S:gridLayout(w, h).top, tostring(r.y))
+        S.flash = nil
+        H.tapBody(r.x + r.w / 2, r.y + r.h / 2)
+        H.check("tapping REFRESH re-reads the list", S.view == "grid" and S.flash ~= nil,
+            tostring(S.flash))
+        H.check("and says what it did", (S.status or ""):find("refreshed") ~= nil
+            or (S.status or ""):find("new pictures") ~= nil, S.status)
+        H.shot("wp-04b-refresh")
     end },
     { 0.5, function()
         -- cell 1 is the Add tile; cell 2 is the first picture
