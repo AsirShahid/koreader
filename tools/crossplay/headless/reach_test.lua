@@ -166,6 +166,27 @@ end
 step(6, function()
     clear()
     check("Bookshelf with Kinda loaded", topName() == "bookshelf" and package.loaded["kinda/settings_page"] ~= nil, topName())
+    -- Kinda's Settings has a Bookshelf settings row: real icon, and tapping it opens Bookshelf's menu entries.
+    SP = require("kinda/settings_page")
+    check("Library: Kinda Settings opens", SP.show() == true and topName() == "kinda_settings", topName())
+    local bpage = top()
+    local bsrow, bsi
+    for i, r in ipairs(bpage and bpage.rows or {}) do if r.crossplay_bookshelf_row then bsrow, bsi = r, i end end
+    check("Library: Bookshelf settings row present", bsrow ~= nil and bsrow.title == "Bookshelf settings",
+        bsrow and tostring(bsrow.title))
+    local icon_ok = bsrow and require("libs/libkoreader-lfs").attributes(
+        "resources/icons/mdlight/" .. tostring(bsrow.icon) .. ".svg", "mode") == "file"
+    check("Library: Bookshelf settings row has a real icon", icon_ok, bsrow and tostring(bsrow.icon))
+    if bsrow then tapAt(300, bpage.header_h + math.floor(bpage.row_h * (bsi - 0.5))) end
+    local blist = top()
+    check("Library: tapping Bookshelf settings opens its list", topName() == "kinda_settings_list"
+        and blist.title == "Bookshelf settings", topName() .. " / " .. tostring(blist and blist.title))
+    local bnames = {}
+    for k, it in ipairs(blist and blist.items or {}) do bnames[k] = text(it) end
+    check("Library: Bookshelf settings lists Bookshelf's menu entries", blist ~= nil and #blist.items >= 6
+        and (bnames[1] or ""):find("Bookshelf") ~= nil, table.concat(bnames, " | "))
+    if topName() == "kinda_settings_list" then top():onBack() end
+    SP.close_all()
     stub()
     local at, n = toolsRow(FM.instance)
     check("Library: CrossPlay is within the first 5 rows of Settings > Tools", at and at <= 5, tostring(at) .. " of " .. tostring(n))
@@ -303,6 +324,14 @@ end)
 step(6, function()
     clear()
     check("a book is open", topName() == "reader", topName())
+    SP = require("kinda/settings_page")
+    check("In a book: Kinda Settings opens", SP.show() == true and topName() == "kinda_settings", topName())
+    check("In a book: Bookshelf settings row is absent (Bookshelf has no reader menu)", (function()
+        local page = top()
+        for _, r in ipairs(page and page.rows or {}) do if r.crossplay_bookshelf_row then return false end end
+        return true
+    end)())
+    SP.close_all()
     local at, n = toolsRow(ReaderUI.instance)
     check("In a book: CrossPlay is within the first 5 rows of Settings > Tools", at and at <= 5, tostring(at) .. " of " .. tostring(n))
     viaSettings("In a book", "book")

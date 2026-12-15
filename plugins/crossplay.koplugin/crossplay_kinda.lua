@@ -158,16 +158,34 @@ function Kinda.addSettingsRow(page)
     local ok_pl, PL = pcall(require, "pluginloader")
     local has_bs = ok_pl and PL and type(PL.getPluginInstance) == "function" and PL:getPluginInstance("bookshelf") ~= nil
     if has_bs then
-        local has_bs_row = false
-        for _i, r in ipairs(page.rows) do if r.crossplay_bookshelf_row then has_bs_row = true break end end
-        if not has_bs_row then
-            table.insert(page.rows, math.min(#page.rows + 1, 3), {
-                title = _("Bookshelf settings"),
-                icon = "appbar.home",
-                summary = _("Library shelves, start menu, and covers"),
-                refs = { "bookshelf/*" },
-                crossplay_bookshelf_row = true,
-            })
+        -- Bookshelf only registers its menu entries in the Library; a book's reader menu has no
+        -- bookshelf_tab, so a row there would collect nothing and do nothing on tap.
+        local ok_u, RUI = pcall(require, "apps/reader/readerui")
+        local ok_f, FM = pcall(require, "apps/filemanager/filemanager")
+        local ui = (ok_u and RUI.instance) or (ok_f and FM.instance)
+        local menu = ui and ui.menu
+        if menu and menu.tab_item_table == nil and menu.setUpdateItemTable then menu:setUpdateItemTable() end
+        local in_menu = false
+        for _i, tab in ipairs(menu and menu.tab_item_table or {}) do
+            if tab.id == "bookshelf_tab" then in_menu = true break end
+        end
+        if in_menu then
+            local has_bs_row = false
+            for _i, r in ipairs(page.rows) do if r.crossplay_bookshelf_row then has_bs_row = true break end end
+            if not has_bs_row then
+                table.insert(page.rows, math.min(#page.rows + 1, 3), {
+                    title = _("Bookshelf settings"),
+                    -- IconWidget looks in resources/icons/mdlight by name: the house is "home", not the SVGs' old
+                    -- "appbar.home" file name (that showed icon-not-found).
+                    icon = "home",
+                    summary = _("Library shelves, start menu, and covers"),
+                    -- Bookshelf's main-menu entries live in its own top-level tab, id "bookshelf_tab" (the menu
+                    -- order module inserts that tab with Bookshelf.MENU_ORDER); "bookshelf/*" collected nothing,
+                    -- so the list page was empty and the row did nothing on tap.
+                    refs = { "bookshelf_tab/*" },
+                    crossplay_bookshelf_row = true,
+                })
+            end
         end
     end
     -- Kinda shrinks the rows just enough to keep every one on screen (kinda/settings_page.lua Page:init).
