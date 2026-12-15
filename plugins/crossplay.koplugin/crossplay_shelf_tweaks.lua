@@ -188,6 +188,25 @@ function ShelfTweaks.installStartMenuFirstPage(Device, SM)
         end
         return orig_build(self, ...)
     end
+    -- Bookshelf tiles pages from the bottom, so the short remainder sat on page 1 (top) and every lower page was
+    -- full: right while the menu opened on its last page, wrong now that it opens at the top. On the Verta in
+    -- landscape that put most of the menu on page 2 (13 rows at 9 a page: 4 on page 1, 9 on page 2; Asir,
+    -- Dec 15: "The first page of the hamburger menu should show a lot more when in landscape. Rn most if it is
+    -- in the second page which makes no sense"). Wrap _pageSlice to tile from the top instead: every page but the
+    -- last is full and the short remainder is the last page. Same rows, same order, same pager flags.
+    local orig_page_slice = SM._pageSlice
+    if type(orig_page_slice) == "function" then
+        function SM:_pageSlice(entries, page, max_rows)
+            local total = #entries
+            if total <= max_rows then return entries, false, false end
+            local per = max_rows - 1 -- Bookshelf reserves one row slot for the pager
+            local first = (math.max(1, page) - 1) * per + 1
+            local last = math.min(first + per - 1, total)
+            local out = {}
+            for i = first, last do out[#out + 1] = entries[i] end
+            return out, first > 1, last < total
+        end
+    end
     -- The pager arrows wrap around (Asir, Dec 15: "If I'm on the last page of that hamburger menu, then the next
     -- page button or whatever should bring me back to the start"). Both arrows are drawn live, and the arrow
     -- past either end jumps to the other end: forward on the last page goes to page 1; back on page 1 asks for
@@ -217,7 +236,7 @@ function ShelfTweaks.installStartMenuFirstPage(Device, SM)
     end
     SM._crossplay_first_page = true
     if reported then Hooks.confirm("bookshelf.start_menu_first_page") end
-    logger.info("CrossPlay SHELF tweaks: the start menu opens on its first page, and its pager arrows wrap around")
+    logger.info("CrossPlay SHELF tweaks: the start menu opens on its first page, full pages below it, and its pager arrows wrap around")
     return true
 end
 

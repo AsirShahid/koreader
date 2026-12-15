@@ -202,6 +202,30 @@ step(2, function()
     check("... first row there, last test row not", live ~= nil and live._root_pager ~= nil
         and live._root_pager.has_next == true and shows(ids, "sm_streak") and not shows(ids, "cp_pagetest_16"), ids)
     shot("landscape-page1")
+    -- Pages fill from the top: page 1 is a full page, not Bookshelf's short remainder (Asir, Dec 15: "The
+    -- first page of the hamburger menu should show a lot more when in landscape. Rn most if it is in the
+    -- second page which makes no sense").
+    local function rowsOf(s)
+        local n = 0
+        for _ in tostring(s or ""):gmatch("[^,]+") do n = n + 1 end
+        return n
+    end
+    local n1 = rowsOf(ids)
+    if live and live._root_pager and live._root_pager.on_next then live._root_pager.on_next() end
+    local p2 = SM._live
+    local ids2 = visibleIds(p2)
+    check("... page 1 is a full page in landscape (as many rows as page 2, not the remainder)",
+        p2 ~= nil and p2._page == 2 and n1 > 0 and n1 == rowsOf(ids2) and not shows(ids2, "sm_streak"),
+        "page1=" .. n1 .. " page2=" .. rowsOf(ids2))
+    -- The Verta's own 13-row menu in landscape fits 9 to a page: 9 on page 1, 4 on page 2 (was 4 and 9).
+    local list = {}
+    for k = 1, 13 do list[k] = { id = "r" .. k } end
+    local slice1 = live and live:_pageSlice(list, 1, 10)
+    local slice2 = live and live:_pageSlice(list, 2, 10)
+    check("... 13 rows at 9 a page: 9 on page 1, 4 on page 2", slice1 ~= nil and slice2 ~= nil
+        and #slice1 == 9 and #slice2 == 4 and slice1[1].id == "r1" and slice2[1].id == "r10")
+    check("... and 13 rows at 13 a page (portrait) stay one page with no pager",
+        (function() local sl, prev, nextp = live:_pageSlice(list, 1, 15); return #sl == 13 and prev == false and nextp == false end)())
     closeMenu(SM)
 end)
 step(1.5, function()

@@ -369,12 +369,20 @@ end
 -- own "go to home screen"); in a book Bookshelf already handles Home.
 -- Double press of Home: opens the book he was reading last, from the home screen, an app, a menu or a dialog
 -- (Asir, Dec 15: "if I'm on the home screen or an app or something. And I double tap. It goes to the recently
--- reading book"). The first press does what Home does there (close an app to the library, go to the top shelf);
--- a second press within DOUBLE_HOME_MS opens the last book instead. In a book Home is KOReader's own and closes
--- the book; it does not start a double press, so a quick second press on the home screen goes to the top shelf
--- and does not bounce straight back into the book.
+-- reading book"). A press whose Home this plugin does itself (a menu, dialog or app on top, the Bookshelf shelf)
+-- holds that Home for DOUBLE_HOME_MS: nothing moves at once, a single press does its Home when the window passes,
+-- and a second press inside the window runs that Home and opens the last book in the same turn, so the home
+-- screen in between is never drawn (Asir, Dec 15: "When I double tap Hime button it does bring me to the book.
+-- But only after first going to the home screen. Is that intentional"). A press KOReader's own handler must see
+-- at once (the reader, the plain library, Kinda's home) acts now, and a second press inside the window still
+-- opens the last book. In a book Home is KOReader's own and closes the book; it does not start a double press,
+-- so a quick second press on the home screen goes to the top shelf and does not bounce straight back into the
+-- book.
 Core.DOUBLE_HOME_MS = 400 -- two Home presses closer together than this are a double press
-Core.home_last_ms = nil
+Core.home_last_ms = nil -- time of a press that went to KOReader's own Home at once
+Core.home_pending = nil -- a first press whose Home waits out the window (true while it does)
+Core.home_pending_ev = nil -- the event that press carried
+Core.home_timer = nil -- its scheduled fire
 
 --- Open the book he was reading last: the "lastfile" ReadHistory keeps (the most recently opened document),
 -- the same file KOReader's own "Open previous document" opens. With Bookshelf showing it goes through
@@ -412,25 +420,10 @@ function Core.openLastBook()
     return true
 end
 
-function Core.navHome(handler, event)
-    if handler ~= "onKeyPress" then
-        if Core.home_nav then
-            if handler == "onKeyRelease" then Core.home_nav = nil end
-            return true
-        end
-        return false
-    end
-    Core.home_nav = nil
+--- What a single Home press does outside a book, from the window on top now. Returns true when handled here,
+-- false to let KOReader's own Home handling have the press (the reader, the plain library, Kinda's home).
+function Core.homeOnce(event)
     local w = topWidget()
-    local ReaderUI = package.loaded["apps/reader/readerui"]
-    if ReaderUI and w == ReaderUI.instance then
-        Core.home_last_ms = nil
-    elseif Core.home_last_ms and nowMs() - Core.home_last_ms <= Core.DOUBLE_HOME_MS then
-        Core.home_last_ms = nil
-        if Core.openLastBook() then return true end
-    else
-        Core.home_last_ms = nowMs()
-    end
     local bs, fm = bookshelfHome()
     if bs and w and (w.name == "bookshelf" or w == fm) then
         Core.home_nav = true
@@ -441,7 +434,7 @@ function Core.navHome(handler, event)
     if topIsMain() then return false end -- reader / library: stock Home
     if not w or w.name == "kinda_home" or w.name == "bookshelf" then return false end
     Core.home_nav = true
-    local key = event.args and event.args[1]
+    local key = event and event.args and event.args[1]
     local label = tostring(w.name or "window")
     local tries = {
         { "own Home", function(name, seq) return name ~= "Home" and seq.event ~= "Home" and seqHasKey(seq, "Home") end },
@@ -460,6 +453,78 @@ function Core.navHome(handler, event)
     end
     logger.info("ButtonShortcuts NAV Home: nothing on " .. label .. " takes it")
     return true
+end
+
+--- Is a single Home press here this plugin's own to do, so it can wait out the double-press window? The same
+-- three cases homeOnce handles itself.
+function Core.homeIsOurs(w)
+    local bs, fm = bookshelfHome()
+    if bs and w and (w.name == "bookshelf" or w == fm) then return true end
+    if topIsMain() then return false end
+    if not w or w.name == "kinda_home" or w.name == "bookshelf" then return false end
+    return true
+end
+
+--- Drop the Home a first press is holding for the double-press window, without doing it.
+function Core.dropPendingHome()
+    if not Core.home_pending then return end
+    if Core.home_timer and UIManager.unschedule then UIManager:unschedule(Core.home_timer) end
+    Core.home_pending, Core.home_pending_ev, Core.home_timer = nil, nil, nil
+end
+
+--- Run the Home the first press was holding, now (in the same turn as the second press, before any repaint).
+function Core.firePendingHome()
+    if not Core.home_pending then return end
+    local ev = Core.home_pending_ev
+    Core.dropPendingHome()
+    Core.homeOnce(ev)
+end
+
+function Core.navHome(handler, event)
+    if handler ~= "onKeyPress" then
+        if Core.home_nav then
+            if handler == "onKeyRelease" then Core.home_nav = nil end
+            return true
+        end
+        return false
+    end
+    Core.home_nav = nil
+    local w = topWidget()
+    local ReaderUI = package.loaded["apps/reader/readerui"]
+    if ReaderUI and w == ReaderUI.instance then
+        -- In a book: KOReader's own Home closes the book, and it does not start a double press.
+        Core.dropPendingHome()
+        Core.home_last_ms = nil
+        return Core.homeOnce(event) -- stock Home
+    end
+    if Core.home_pending then
+        -- Second press inside the window: the first press's Home is done now, then the last book opens, both in
+        -- this turn, so the screen in between is never drawn.
+        Core.home_nav = true
+        Core.home_last_ms = nil
+        Core.firePendingHome()
+        Core.openLastBook()
+        return true
+    end
+    if Core.home_last_ms and nowMs() - Core.home_last_ms <= Core.DOUBLE_HOME_MS then
+        -- A first press that had to go to KOReader's own handler (already acted): this one goes to the book.
+        Core.home_last_ms = nil
+        if Core.openLastBook() then return true end
+    end
+    if Core.homeIsOurs(w) then
+        -- Hold its Home for the double-press window: a second press replaces it with the book; a single press
+        -- still does its Home once the window has passed.
+        Core.home_pending, Core.home_pending_ev = true, event
+        Core.home_nav = true
+        Core.home_timer = function()
+            Core.home_timer = nil
+            Core.firePendingHome()
+        end
+        UIManager:scheduleIn(Core.DOUBLE_HOME_MS / 1000, Core.home_timer)
+        return true
+    end
+    Core.home_last_ms = nowMs()
+    return Core.homeOnce(event)
 end
 
 -- Remember where the view is, so a page turn can be undone.
@@ -1296,6 +1361,8 @@ function Core.reset()
     Core.menu_down_at = nil
     Core.menu_guarded = false
     Core.home_nav = nil
+    Core.dropPendingHome()
+    Core.home_last_ms = nil
 end
 
 ----------------------------------------------------------------------------------------------------

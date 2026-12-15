@@ -300,6 +300,9 @@ if phase == "a" then
         send("KeyPress", "Home"); send("KeyRelease", "Home")
     end)
     step(0.12, function()
+        -- The first press's Home is held for the window: the app is still open, nothing has been drawn in between.
+        check("double Home from an app: the first press waits, the app is still on screen",
+            top() and top().item_id == "calculator", stack())
         send("KeyPress", "Home"); send("KeyRelease", "Home")
     end)
     step(4, function()
