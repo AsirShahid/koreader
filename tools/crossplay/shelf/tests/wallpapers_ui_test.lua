@@ -127,6 +127,22 @@ H.run({
         H.shot("wp-04-grid-page1")
     end },
     { 0.5, function()
+        -- REFRESH is a button, not a word on the dots row (Asir, Dec 15: "sync button isn't really a button"),
+        -- and a tap in the middle of it re-reads the list and says so.
+        local w, h = S:bodySize()
+        local r = S:gridLayout(w, h).refresh
+        H.check("REFRESH is a button-sized control", r and r.h >= 40 and r.w >= 120,
+            r and (r.w .. "x" .. r.h))
+        H.check("REFRESH does not overlap the cells", r.y >= S:gridLayout(w, h).top, tostring(r.y))
+        S.flash = nil
+        H.tapBody(r.x + r.w / 2, r.y + r.h / 2)
+        H.check("tapping REFRESH re-reads the list", S.view == "grid" and S.flash ~= nil,
+            tostring(S.flash))
+        H.check("and says what it did", (S.status or ""):find("refreshed") ~= nil
+            or (S.status or ""):find("new pictures") ~= nil, S.status)
+        H.shot("wp-04b-refresh")
+    end },
+    { 0.5, function()
         -- cell 1 is the Add tile; cell 2 is the first picture
         local c1, c2 = S:cellContent(1), S:cellContent(2)
         H.check("cell 1 is the add tile", c1 and c1.special == "add")
