@@ -1,5 +1,5 @@
 diff --git a/frontend/device/pocketbook/device.lua b/frontend/device/pocketbook/device.lua
-index ddc5da02d..73fd12585 100644
+index ddc5da02d..6a4f7095d 100644
 --- a/frontend/device/pocketbook/device.lua
 +++ b/frontend/device/pocketbook/device.lua
 @@ -71,6 +71,10 @@ local PocketBook = Generic:extend{
@@ -60,7 +60,7 @@ index ddc5da02d..73fd12585 100644
  function PocketBook:initNetworkManager(NetworkMgr)
      local function keepWifiAlive()
          -- Make sure only one wifiKeepAlive is scheduled
-@@ -379,9 +407,28 @@ function PocketBook:initNetworkManager(NetworkMgr)
+@@ -379,11 +407,31 @@ function PocketBook:initNetworkManager(NetworkMgr)
          end
      end
  
@@ -89,4 +89,15 @@ index ddc5da02d..73fd12585 100644
 +        if connected then
              keepWifiAlive()
          else
++            inkview.WiFiPower(0)
              logger.info("NetConnect failed")
+         end
+         if complete_callback then
+@@ -393,6 +441,7 @@ function PocketBook:initNetworkManager(NetworkMgr)
+ 
+     function NetworkMgr:turnOffWifi(complete_callback)
+         inkview.NetDisconnect()
++        inkview.WiFiPower(0)
+         if complete_callback then
+             complete_callback()
+         end

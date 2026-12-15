@@ -14,9 +14,9 @@ local Caps = require("crossplay_device")
 
 local Saves = {}
 
-Saves.REV = 1
+Saves.REV = 2
 Saves.KEY = "auto_save_settings_interval_minutes"
-Saves.MINUTES = 1
+Saves.MINUTES = 3
 Saves.KOREADER_DEFAULT_MINUTES = 15
 
 function Saves.applies(Device)
@@ -29,10 +29,11 @@ end
 function Saves.install(Device, settings)
     if not Saves.applies(Device) then return false end
     settings = settings or G_reader_settings
-    if (tonumber(settings:readSetting("crossplay_save_interval_rev")) or 0) >= Saves.REV then return false end
+    local prev_rev = tonumber(settings:readSetting("crossplay_save_interval_rev")) or 0
+    if prev_rev >= Saves.REV then return false end
     local had = settings:readSetting(Saves.KEY)
     local changed = false
-    if had == nil or had == Saves.KOREADER_DEFAULT_MINUTES then
+    if had == nil or had == Saves.KOREADER_DEFAULT_MINUTES or (prev_rev == 1 and had == 1) then
         settings:saveSetting(Saves.KEY, Saves.MINUTES)
         changed = true
     end

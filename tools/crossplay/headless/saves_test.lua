@@ -26,23 +26,28 @@ UIManager:scheduleIn(1.5, function()
     end
 
     check("it is the interval KOReader reads", Saves.KEY == "auto_save_settings_interval_minutes")
-    check("a minute, and KOReader's default is 15", Saves.MINUTES == 1 and Saves.KOREADER_DEFAULT_MINUTES == 15)
+    check("3 minutes, and KOReader's default is 15", Saves.MINUTES == 3 and Saves.KOREADER_DEFAULT_MINUTES == 15)
     check("another reader does not", Saves.applies({ model = "KindlePW5" }) == false and Saves.applies(nil) == false)
 
-    -- The Verta, the key never set: one minute.
+    -- The Verta, the key never set: 3 minutes.
     local s = fresh()
-    check("never set: one minute", Saves.install(Device, s) == true and s.data[Saves.KEY] == 1, tostring(s.data[Saves.KEY]))
+    check("never set: 3 minutes", Saves.install(Device, s) == true and s.data[Saves.KEY] == 3, tostring(s.data[Saves.KEY]))
     check("... the revision is recorded", s.data.crossplay_save_interval_rev == Saves.REV)
-    check("... and not again", Saves.install(Device, s) == false and s.data[Saves.KEY] == 1)
+    check("... and not again", Saves.install(Device, s) == false and s.data[Saves.KEY] == 3)
 
-    -- KOReader's own default already written (15): one minute.
+    -- KOReader's own default already written (15): 3 minutes.
     s = fresh({ auto_save_settings_interval_minutes = 15 })
-    check("KOReader's default 15: one minute", Saves.install(Device, s) == true and s.data[Saves.KEY] == 1,
+    check("KOReader's default 15: 3 minutes", Saves.install(Device, s) == true and s.data[Saves.KEY] == 3,
+        tostring(s.data[Saves.KEY]))
+
+    -- Rev 1 (1 minute) upgrades cleanly to 3 minutes.
+    s = fresh({ auto_save_settings_interval_minutes = 1, crossplay_save_interval_rev = 1 })
+    check("rev 1 (1 min): upgrades to 3 minutes", Saves.install(Device, s) == true and s.data[Saves.KEY] == 3,
         tostring(s.data[Saves.KEY]))
 
     -- A value he chose: left alone, but the revision is recorded so it is not looked at again.
-    s = fresh({ auto_save_settings_interval_minutes = 3 })
-    check("a chosen 3 minutes is left alone", Saves.install(Device, s) == false and s.data[Saves.KEY] == 3,
+    s = fresh({ auto_save_settings_interval_minutes = 5 })
+    check("a chosen 5 minutes is left alone", Saves.install(Device, s) == false and s.data[Saves.KEY] == 5,
         tostring(s.data[Saves.KEY]))
     check("... and recorded", s.data.crossplay_save_interval_rev == Saves.REV)
 

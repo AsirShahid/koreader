@@ -56,6 +56,7 @@ local PROFILES = {
         touch_hold_ms = 900,              -- a steady tap is not a long press (KOReader's own is 500)
         supports_guarded_boot = true,     -- PocketBook's desktop can be reached and left again without a restart
         touch_toggle = true,              -- InkView's touch switch: the buttons can turn the touch panel off and on
+        fast_autostandby = true,          -- PocketBook RK3566: suspend between page turns even above 60% battery
     },
 }
 

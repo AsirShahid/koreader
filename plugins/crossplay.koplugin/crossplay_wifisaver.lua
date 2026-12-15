@@ -170,6 +170,24 @@ function WifiSaver.applies(Device)
     return WifiSaver.force or (Device ~= nil and Caps.has("wifi_saver", Device)) or false
 end
 
+--- Ensures manual Wi-Fi turn-off also powers down the PocketBook radio (koreader#12705)
+--- even if core patches are disabled.
+function WifiSaver.install(Device, NetworkMgr)
+    if not WifiSaver.applies(Device) then return false end
+    NetworkMgr = NetworkMgr or require("ui/network/manager")
+    if type(NetworkMgr) ~= "table" or type(NetworkMgr.turnOffWifi) ~= "function" then return false end
+    if NetworkMgr._crossplay_wifipower_off then return true end
+    NetworkMgr._crossplay_wifipower_off = true
+    local orig = NetworkMgr.turnOffWifi
+    NetworkMgr.turnOffWifi = function(self, complete_callback, ...)
+        local res = table.pack(orig(self, complete_callback, ...))
+        local ok, iv = pcall(require, "ffi/inkview")
+        if ok and iv and iv.WiFiPower then pcall(iv.WiFiPower, 0) end
+        return table.unpack(res, 1, res.n)
+    end
+    return true
+end
+
 local function iface(d)
     local text = d.readFile("/proc/net/wireless")
     if not text then return nil end

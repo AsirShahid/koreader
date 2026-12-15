@@ -431,6 +431,7 @@ function PocketBook:initNetworkManager(NetworkMgr)
         if connected then
             keepWifiAlive()
         else
+            inkview.WiFiPower(0)
             logger.info("NetConnect failed")
         end
         if complete_callback then
@@ -440,6 +441,7 @@ function PocketBook:initNetworkManager(NetworkMgr)
 
     function NetworkMgr:turnOffWifi(complete_callback)
         inkview.NetDisconnect()
+        inkview.WiFiPower(0)
         if complete_callback then
             complete_callback()
         end

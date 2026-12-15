@@ -290,17 +290,41 @@ function News.titleUntitled(xml)
     return table.concat(out), added
 end
 
+--- Drops RSS <item> blocks that are paywall-only teaser stubs (e.g. Substack "This post is for paying subscribers only").
+function News.stripPaywallStubs(xml)
+    if type(xml) ~= "string" then return xml, 0 end
+    if not xml:find("This post is for paying subscribers only", 1, true) then return xml, 0 end
+    local out, pos, dropped = {}, 1, 0
+    while true do
+        local a = xml:find("<item[%s>]", pos)
+        if not a then break end
+        local _, c = xml:find("</item>", a, true)
+        if not c then break end
+        local item = xml:sub(a, c)
+        out[#out + 1] = xml:sub(pos, a - 1)
+        if item:find("This post is for paying subscribers only", 1, true) then
+            dropped = dropped + 1
+        else
+            out[#out + 1] = item
+        end
+        pos = c + 1
+    end
+    out[#out + 1] = xml:sub(pos)
+    return table.concat(out), dropped
+end
+
 --- What CrossPlay does to a feed's XML before News downloader reads it. Returns the XML and a note for the
 -- log (nil when nothing changed).
 function News.fixFeed(xml)
-    local wrapped, titled
+    local wrapped, titled, dropped
+    xml, dropped = News.stripPaywallStubs(xml)
     xml, wrapped = News.cdataRawHtml(xml)
     xml, titled = News.titleUntitled(xml)
-    local note
-    if wrapped > 0 or titled > 0 then
-        note = string.format("wrapped raw HTML in %d descriptions, gave %d untitled posts a title", wrapped, titled)
-    end
-    return xml, note
+    local parts = {}
+    if dropped > 0 then parts[#parts + 1] = string.format("dropped %d paywall stub(s)", dropped) end
+    if wrapped > 0 then parts[#parts + 1] = string.format("wrapped raw HTML in %d descriptions", wrapped) end
+    if titled > 0 then parts[#parts + 1] = string.format("gave %d untitled posts a title", titled) end
+    return xml, #parts > 0 and table.concat(parts, ", ") or nil
 end
 
 --- One line for the log and the summary.

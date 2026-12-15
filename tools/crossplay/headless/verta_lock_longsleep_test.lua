@@ -100,10 +100,19 @@ UI:scheduleIn(1.5, function()
     check('unlocked: CrossPlay never sleeps the reader itself', #calls == 0 and inner == 1)
 
     Core.sleep_guard_until = 0
+    local as_allowed = false
+    package.loaded['crossplay_power'] = { releaseAutoStandby = function() as_allowed = true; return true end }
+    setmodes = {}
     tap('Menu')
     check('locked', lock.locked)
+    check('Lock:enter() releases AutoStandby immediately', as_allowed)
+    check('Lock:enter() sets settle_until to bound InkView sleepmode', lock.settle_until ~= nil)
+    local lock_log = logged('LOCAL LOCK:') or ''
+    check('clock offset is logged in seconds, not microseconds', lock_log:find('clock offset %+0%.0 s') ~= nil, lock_log)
     waitOnce()
     check('not in the first seconds after the lock (screen still refreshing)', #calls == 0)
+    check('... and InkView sleepmode is held off during the short settle',
+        #setmodes == 2 and setmodes[1] == false and setmodes[2] == true)
     boot = boot + time.s(6)
     waitOnce()
     check('then it sleeps: 30 minutes, the shallow sleep (deep = 0)', #calls >= 1 and calls[1].ms == 30 * 60 * 1000
@@ -147,6 +156,15 @@ UI:scheduleIn(1.5, function()
     check('wake log counts the sleeps and the time asleep', wake:find('CrossPlay sleeps', 1, true) ~= nil, wake)
     waitOnce()
     check('awake again: no more sleeps', #calls == before_key)
+
+    -- Deep sleep probe (60 s RTC-bounded): early wake enables 2h deep=1 sleep.
+    behaviour = 'key'
+    G_reader_settings:saveSetting('crossplay_deep_sleep', false)
+    local probe_ok, probe_msg
+    Lock:probeDeepSleep(function(ok, msg) probe_ok, probe_msg = ok, msg end)
+    check('deep sleep probe ran with deep=1 and 60 s', probe_ok and calls[#calls].deep == 1 and calls[#calls].ms == 60 * 1000, tostring(probe_msg))
+    check('early wake from deep probe enables crossplay_deep_sleep', G_reader_settings:isTrue('crossplay_deep_sleep'))
+    G_reader_settings:saveSetting('crossplay_deep_sleep', false)
 
     -- Conditions that keep CrossPlay's hands off.
     behaviour = 'alarm'

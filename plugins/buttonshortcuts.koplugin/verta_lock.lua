@@ -382,13 +382,16 @@ end
 -- PocketBooks; it refuses by itself while the network, audio or a fresh input is busy. A button wakes it as now.
 -- Cost: PocketBook's auto power-off can come up to 30 minutes late while locked.
 Lock.LONG_SLEEP_MS = 30 * 60 * 1000
-Lock.SLEEP_SETTLE = time.s(5)   -- after the lock, let the sleep screen finish refreshing
+Lock.DEEP_SLEEP_MS = 2 * 60 * 60 * 1000
+Lock.SLEEP_SETTLE = time.s(2)   -- after the lock, let the sleep screen finish refreshing
 Lock.SLEEP_BACKOFF = time.s(10) -- after a refused sleep, wait this long before trying again
 Lock.SLEEP_RETRIES = 3          -- quick retries around a refusal; then leave the next sleep to InkView
 Lock.SLEEPS_PER_WAIT = 4        -- 2 hours, InkView's own cap under the keylock; then one normal wait
+Lock.DEEP_SLEEPS_PER_WAIT = 2   -- 2 * 2h = 4 hours before one normal wait
 
 -- The hw_* calls GoSleep itself tests before suspending (libinkview 6.11, GoSleep's disassembly). Only called to
 -- name the busy flag in a refused-sleep log line; names are for the log, unknown symbols are skipped.
+-- Note: hw_querynetwork() packs present hardware bits in 0x00FF and active connection bits in 0x0F00 (NET_CONNECTED).
 Lock.BUSY_FLAGS = {
     { 'player', 'hw_is_player_playing' }, { 'audiobook', 'hw_is_audio_book_playing' },
     { 'browser', 'hw_is_browser_playing' }, { 'reader-player', 'hw_is_reader_player_playing' },
@@ -396,7 +399,7 @@ Lock.BUSY_FLAGS = {
     { 'scanning', 'hw_isscanning' }, { 'adobe-scan', 'hw_isadobescanning' },
     { 'text-recognition', 'hw_istextrecognizing' }, { 'usb-sound', 'hw_isUsbSndAttached' },
     { 'usb-suspended', 'hw_isusblinked' }, { 'usb-memory', 'hw_isUsbStorMounted' },
-    { 'charging', 'hw_ischarging' }, { 'network', 'hw_querynetwork' }, { 'bt-busy', 'is_bt_busy' },
+    { 'charging', 'hw_ischarging' }, { 'network', 'hw_querynetwork', 0x0F00 }, { 'bt-busy', 'is_bt_busy' },
     { 'user-action', 'hw_useraction' }, { 'network-device', 'hw_check_net_dev_working' },
     { 'a2-update', 'IsInA2Update' }, { 'update-pending', 'hw_is_update_pending' },
 }
@@ -407,20 +410,24 @@ function Lock:busyReasons()
     local ok, ffi = pcall(require, 'ffi')
     local ok2, inkview = pcall(require, 'ffi/inkview')
     if not (ok and ok2) then return nil end
+    local bit = require('bit')
     local out = {}
     for _, flag in ipairs(Lock.BUSY_FLAGS) do
-        local name, symbol = flag[1], flag[2]
+        local name, symbol, mask = flag[1], flag[2], flag[3]
         pcall(ffi.cdef, 'int ' .. symbol .. '(void);')
         local okc, value = pcall(function() return inkview[symbol]() end)
-        if okc and value and value ~= 0 then out[#out + 1] = name end
+        local n = okc and tonumber(value) or nil
+        if n and ((mask and bit.band(n, mask) ~= 0) or (not mask and n ~= 0)) then
+            out[#out + 1] = name
+        end
     end
     return #out > 0 and table.concat(out, ', ') or nil
 end
 
---- The pause between two sleeps; KOReader's PocketBook input waits 100 ms after a real suspend too.
+--- The pause between two sleeps; 350 ms lets InkView's post-RTC-wakeup monitor settle before the next GoSleep.
 function Lock.pause()
     local ok, util = pcall(require, 'ffi/util')
-    if ok and util.usleep then util.usleep(100 * 1000) end
+    if ok and util.usleep then util.usleep(350 * 1000) end
 end
 
 --- InkView's sleep calls, or nil (desktop, older firmware). `sleep_api` is for tests.
@@ -450,14 +457,47 @@ function Lock:sleepApi()
     return self.sleep_api or nil
 end
 
+function Lock.deepEnabled()
+    return G_reader_settings and G_reader_settings:isTrue('crossplay_deep_sleep') or false
+end
+
+--- One-shot 60-second RTC-bounded probe for deep=1 sleep on PB635.
+-- Because GoSleep takes an explicit millisecond RTC alarm, the device wakes in 60 s even if Menu were masked.
+function Lock:probeDeepSleep(on_done)
+    local api = self:sleepApi()
+    if not api then
+        if on_done then on_done(false, 'InkView sleep API not available') end
+        return false
+    end
+    if api.wait_update then pcall(api.wait_update) end
+    local wall0, mono0 = now(), time.monotonic()
+    local ok, res = pcall(api.go, 60 * 1000, 1)
+    local slept_s = time.to_s((now() - wall0) - (time.monotonic() - mono0))
+    local alarm = slept_s >= 55
+    local woke_early = ok and res ~= 0 and slept_s >= 1 and not alarm
+    logger.info(string.format('ButtonShortcuts DEEP SLEEP PROBE: ok=%s res=%s slept=%.1f s (%s)',
+        tostring(ok), tostring(res), slept_s, alarm and 'RTC alarm' or (woke_early and 'early wake' or 'refused/short')))
+    if woke_early and G_reader_settings then
+        G_reader_settings:saveSetting('crossplay_deep_sleep', true)
+        G_reader_settings:flush()
+    end
+    if on_done then
+        on_done(ok and slept_s >= 1, string.format('Slept %.1f s (%s)', slept_s,
+            woke_early and 'woke early — 2h deep sleep enabled!'
+            or (alarm and 'woke by 60s RTC alarm' or 'refused or too short')))
+    end
+    return ok and slept_s >= 1
+end
+
 function Lock:longSleep()
-    for n = 1, Lock.SLEEPS_PER_WAIT do
+    local limit = Lock.deepEnabled() and Lock.DEEP_SLEEPS_PER_WAIT or Lock.SLEEPS_PER_WAIT
+    for n = 1, limit do
         if self:bandStale() then return 'status' end
         local outcome = self:sleepOnce()
         -- Only a full sleep (the alarm) goes straight back to sleep. A button, the charger or anything else
         -- that woke the reader early is read by the normal wait right after this.
         if outcome ~= 'alarm' then return end
-        if n < Lock.SLEEPS_PER_WAIT then Lock.pause() end
+        if n < limit then Lock.pause() end
     end
 end
 
@@ -478,19 +518,27 @@ function Lock:sleepOnce()
             logger.info('ButtonShortcuts LOCAL SLEEP: not used while locked: ' .. why)
         end
         self.sleep_not_before = now() + Lock.SLEEP_BACKOFF
+        self.sleep_attempts = (self.sleep_attempts or 0) + 1
+        if self.sleep_attempts <= Lock.SLEEP_RETRIES then
+            self.sleep_retry_at = self.sleep_not_before
+        else
+            self.sleep_retry_at = nil
+        end
         return
     end
     -- A status line that changes while asleep ("Focus ends" to "Focus done"): wake then to redraw it.
-    local ms = Lock.LONG_SLEEP_MS
+    local deep = Lock.deepEnabled() and 1 or 0
+    local ms = deep == 1 and Lock.DEEP_SLEEP_MS or Lock.LONG_SLEEP_MS
     local st = self.visual_kind ~= 'kept' and self:status()
     if st and st.next_change then
         local left = (st.next_change - Lock.wall()) * 1000
         if left <= 0 then return end
         ms = math.max(1000, math.min(ms, math.ceil(left)))
+        if left < Lock.LONG_SLEEP_MS then deep = 0 end
     end
     if api.wait_update then pcall(api.wait_update) end
     local wall0, mono0 = now(), time.monotonic()
-    local ok = pcall(api.go, ms, 0)
+    local ok = pcall(api.go, ms, deep)
     local slept = (now() - wall0) - (time.monotonic() - mono0)
     if not ok or slept < time.ms(100) then
         self.sleep_refused = self.sleep_refused + 1
@@ -655,7 +703,7 @@ function Lock:enter(label)
     local ok, kind, what = pcall(self.showScreen, self)
     if not ok then logger.warn('ButtonShortcuts LOCAL LOCK: sleep screen failed:', kind) end
     self.visual_kind = ok and kind or nil
-    self.settle_until = nil
+    self.settle_until = self.sleep_not_before
     local status = ''
     if self.visual_kind ~= 'kept' then
         local text = linesText(self:status())
@@ -665,6 +713,10 @@ function Lock:enter(label)
         end
         self.band_text = text
     end
+    local Power = package.loaded['crossplay_power']
+    if type(Power) == 'table' and type(Power.releaseAutoStandby) == 'function' then
+        pcall(Power.releaseAutoStandby)
+    end
     step(device._beforeSuspend, device, false)
     -- One line a hardware check can read: what asked, how long the reader had been quiet,
     -- the light as it was, and the wall-minus-monotonic offset (near zero while awake,
@@ -672,7 +724,7 @@ function Lock:enter(label)
     logger.info(string.format('ButtonShortcuts LOCAL LOCK: %s; %d s since input; light was %s (turned off); %s; clock offset %+.1f s; screen: %s%s',
         label, math.max(0, math.floor(time.to_s(gap))), tostring(self.light),
         self.touch_off and 'touch panel off' or (touch and 'touch panel unchanged (switch failed)' or 'touch panel unchanged (no switch)'),
-        now() - time.monotonic(), ok and tostring(what) or 'none (failed)', status))
+        time.to_s(now() - time.monotonic()), ok and tostring(what) or 'none (failed)', status))
 end
 
 function Lock:wake(key_name)
@@ -786,11 +838,12 @@ function Lock.install(core, device)
                 Lock:longSleep()
                 if Lock:bandStale() then Lock:redrawBand() return end
             end
+            local mono_now = time.now()
             if Lock.locked and Lock.sleep_retry_at and now() < Lock.sleep_retry_at then
-                deadline = math.min(deadline or math.huge, start + (Lock.sleep_retry_at - now()))
+                deadline = math.min(deadline or math.huge, mono_now + (Lock.sleep_retry_at - now()))
             end
             local at = Lock:lockedWakeAt()
-            if at then deadline = math.min(deadline or math.huge, start + math.max(0, at - now())) end
+            if at then deadline = math.min(deadline or math.huge, mono_now + math.max(0, at - now())) end
         end
         local left = Lock:remaining()
         if left then
@@ -801,10 +854,12 @@ function Lock.install(core, device)
             end
             deadline = math.min(deadline or math.huge, start + bound)
         end
-        -- Between a refused GoSleep and its retry, InkView's own auto-standby would take a 5-minute sleep
-        -- (causing another refusal on wake). Hold sleep mode off for that short wait only.
+        -- Between a lock/redraw settle or a refused GoSleep and its retry, InkView's own auto-standby would
+        -- take a 5-minute sleep (hijacking the CPU before GoSleep runs). Hold sleep mode off for that short wait only.
         local held, api
-        if Lock.locked and Lock.sleep_retry_at and Lock.sleep_retry_at > now() then
+        local short_wait = Lock.locked and ((Lock.sleep_retry_at and Lock.sleep_retry_at > now())
+            or (Lock.settle_until and Lock.settle_until > now()))
+        if short_wait then
             api = Lock:sleepApi()
             if api and api.set_mode then
                 local okm, mode = pcall(api.mode)

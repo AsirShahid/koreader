@@ -55,6 +55,7 @@ local Corner = require("crossplay_corner")
 local ShelfTweaks = require("crossplay_shelf_tweaks")
 local Touch = require("crossplay_touch")
 local Saves = require("crossplay_saves")
+local Power = require("crossplay_power")
 local Caps = require("crossplay_device")
 local SyncAll = require("crossplay_syncall")
 local Dictionary = require("crossplay_dict")
@@ -159,6 +160,9 @@ function CrossPlay:init()
     pcall(Hooks.probeLazy)
     -- PocketBook's own Wi-Fi menu is not a sleep and not a turn of the reader (crossplay_nativewifi.lua).
     NativeWifi.install(require("device"), NetworkMgr)
+    pcall(WifiSaver.install, require("device"), NetworkMgr)
+    pcall(Power.installAutoStandby, require("device"))
+    pcall(Power.installAudiobookOnDemand, require("device"), self.path)
     -- PocketBook's own control panel, light settings and Bluetooth from CrossPlay, under the same rules
     -- (crossplay_nativeapp.lua); and the light probe tells the reader when the firmware holds the level.
     pcall(function() require("crossplay_nativeapp").install(require("device")) end)
@@ -1095,6 +1099,8 @@ function CrossPlay:onSuspend()
     local okw, on = pcall(function() return require("ui/network/manager"):isWifiOn() end)
     self:noteBattery((okw and on or WifiSaver.on_since ~= nil) and "sleep, Wi-Fi was on" or "sleep")
     pcall(Corner.cancel)
+    pcall(Bg.stop, "news")
+    pcall(Bg.stop, "stats")
     pcall(QuietSync.onSuspend)
     if self.settings.wifi_saver ~= false and WifiSaver.applies(require("device")) then pcall(WifiSaver.onSuspend) end
 end
@@ -1778,6 +1784,58 @@ function CrossPlay:addToMainMenu(menu_items)
                             self:save()
                             UIManager:show(InfoMessage:new{ text = _("Takes effect the next time a book is opened."), timeout = 3 })
                         end,
+                    },
+                    {
+                        text = _("Deep sleep while locked (2 h)"),
+                        help_text = _("Uses InkView deep sleep (2-hour wakeup quantum instead of 30-minute shallow standby) when locked under Direct Startup. Run 'Test deep sleep (60 s)' first to verify hardware wake on your Verta."),
+                        enabled_func = function() return Caps.has("direct_boot_lock") end,
+                        checked_func = function() return G_reader_settings:isTrue("crossplay_deep_sleep") end,
+                        callback = function()
+                            G_reader_settings:flipNilOrFalse("crossplay_deep_sleep")
+                            G_reader_settings:flush()
+                        end,
+                        keep_menu_open = true,
+                    },
+                    {
+                        text = _("Test deep sleep (60 s)"),
+                        help_text = _("Safe 60-second deep sleep probe: puts the Verta into deep sleep with a 60-second RTC alarm. Press Power after 5 s to test waking; if Power does not wake it, the RTC alarm wakes it automatically in 60 s."),
+                        enabled_func = function() return Caps.has("direct_boot_lock") end,
+                        callback = function()
+                            UIManager:show(ConfirmBox:new{
+                                text = _("The Verta will enter deep sleep for up to 60 seconds.\n\nWait 5 seconds, then press Power to wake. If Power does not wake it, it will wake automatically after 60 seconds."),
+                                ok_text = _("Sleep 60 s"),
+                                ok_callback = function()
+                                    UIManager:nextTick(function()
+                                        local ok_l, Lock = pcall(require, "verta_lock")
+                                        if ok_l and type(Lock.probeDeepSleep) == "function" then
+                                            Lock:probeDeepSleep(function(_ok, msg)
+                                                UIManager:show(InfoMessage:new{ text = _("Deep sleep probe: ") .. tostring(msg), timeout = 5 })
+                                            end)
+                                        else
+                                            UIManager:show(InfoMessage:new{ text = _("Deep sleep probe is only available in Direct Startup."), timeout = 4 })
+                                        end
+                                    end)
+                                end,
+                            })
+                        end,
+                        keep_menu_open = true,
+                    },
+                    {
+                        text = _("Audiobook plugin (requires restart)"),
+                        help_text = _("Off by default on the Verta when unused, saving ~25 background shell checks per book open/close and 60-second timers. Turn on when using Audiobookshelf / Bluetooth read-along."),
+                        checked_func = function()
+                            local d = G_reader_settings:readSetting("plugins_disabled")
+                            return not (type(d) == "table" and d.audiobook)
+                        end,
+                        callback = function()
+                            local d = G_reader_settings:readSetting("plugins_disabled")
+                            if type(d) ~= "table" then d = {} end
+                            d.audiobook = not d.audiobook
+                            G_reader_settings:saveSetting("plugins_disabled", d)
+                            G_reader_settings:flush()
+                            UIManager:askForRestart(_("Restart KOReader to apply the Audiobook plugin change."))
+                        end,
+                        keep_menu_open = true,
                     },
                 },
             },
