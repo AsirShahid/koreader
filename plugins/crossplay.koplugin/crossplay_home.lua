@@ -202,15 +202,15 @@ function M.addBookshelfShortcuts()
     return #added > 0
 end
 
---- A second batch, for the things used often enough to be one tap from ☰: send the log, sync books (Asir, Dec 12:
---- sending the log took "settings, tools, second page, cross play, second page, send logs"). They run CrossPlay's
---- dispatcher actions, so they work from the shelf and from a book alike. Once (crossplay_bookshelf_shortcuts_rev 2),
---- after CrossPlay's own row; anything removed later stays removed.
+--- A second batch, for the things used often enough to be one tap from ☰: send the log (Asir, Dec 12:
+--- sending the log took "settings, tools, second page, cross play, second page, send logs"). It runs CrossPlay's
+--- dispatcher actions, so it works from the shelf and from a book alike. Once (crossplay_bookshelf_shortcuts_rev 2),
+--- after CrossPlay's own row; anything removed later stays removed. (Sync books was in this batch until Dec 15, when
+--- Asir said "The sync books in the hamburger menu should be the new sync everything thing": rev 4 turns it into
+--- Sync everything, or drops it where Sync everything is already a row.)
 M.BOOKSHELF_SHORTCUTS_2 = {
     { id = "cp_sendlog", type = "action", label = "Send log", icon = "\xEF\x81\xA2",     -- U+F062 arrow up
       action = { crossplay_send_log = true } },
-    { id = "cp_syncbooks", type = "action", label = "Sync books", icon = "\xEF\x80\xA1", -- U+F021 refresh
-      action = { crossplay_sync_books = true } },
 }
 function M.addBookshelfShortcuts2()
     if (tonumber(G_reader_settings:readSetting("crossplay_bookshelf_shortcuts_rev")) or 1) >= 2 then
@@ -280,6 +280,43 @@ function M.addBookshelfShortcuts3()
     G_reader_settings:saveSetting("crossplay_bookshelf_shortcuts_rev", 3)
     logger.info("CrossPlay HOME Bookshelf start menu (3): " .. (have and "Sync everything already there" or "added Sync everything"))
     return not have
+end
+
+--- The ☰ "Sync books" row is gone (crossplay_bookshelf_shortcuts_rev 4): Sync everything does its work and more
+--- (Asir, Dec 15: "The sync books in the hamburger menu should be the new sync everything thing"). Where Sync
+--- everything is already a row the old Sync books row is dropped; where it is not (the reader removed it), the
+--- Sync books row becomes Sync everything in its own place, so ☰ still has one sync row where they put it.
+function M.addBookshelfShortcuts4()
+    if (tonumber(G_reader_settings:readSetting("crossplay_bookshelf_shortcuts_rev")) or 1) >= 4 then
+        Hooks.probe("bookshelf.start_menu_shortcuts_4", DONE)
+        return false
+    end
+    local Model = Hooks.target("bookshelf.start_menu_shortcuts_4")
+    if not Model then return false end
+    Hooks.confirm("bookshelf.start_menu_shortcuts_4")
+    local items = Model.load()
+    local have_all, at = false, nil
+    for k, it in ipairs(items) do
+        if it.id == "cp_syncall" then have_all = true end
+        if it.id == "cp_syncbooks" then at = k end
+    end
+    local what = "nothing"
+    if at then
+        if have_all then
+            table.remove(items, at)
+            what = "removed Sync books (Sync everything is already there)"
+        else
+            local copy = {}
+            for k, v in pairs(M.BOOKSHELF_SHORTCUT_SYNCALL) do copy[k] = v end
+            copy.action = { crossplay_sync_all = true }
+            items[at] = copy
+            what = "Sync books is Sync everything now"
+        end
+        Model.save(items)
+    end
+    G_reader_settings:saveSetting("crossplay_bookshelf_shortcuts_rev", 4)
+    logger.info("CrossPlay HOME Bookshelf start menu (4): " .. what)
+    return what ~= "nothing"
 end
 
 --- Apply the one-time defaults. Returns true when something changed.

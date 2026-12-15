@@ -333,6 +333,9 @@ UIManager:scheduleIn(1.5, function()
         { id = "bookshelf.start_menu_shortcuts_3", mods = { ["lib/bookshelf_start_menu_model"] = without("lib/bookshelf_start_menu_model", { "load", "save" }) },
             pre = function() G_reader_settings:saveSetting("crossplay_bookshelf_shortcuts_rev", 2) end,
             run = function() Home.addBookshelfShortcuts3() end, want = "bookshelf_start_menu_model.load, bookshelf_start_menu_model.save missing" },
+        { id = "bookshelf.start_menu_shortcuts_4", mods = { ["lib/bookshelf_start_menu_model"] = without("lib/bookshelf_start_menu_model", { "save" }) },
+            pre = function() G_reader_settings:saveSetting("crossplay_bookshelf_shortcuts_rev", 3) end,
+            run = function() Home.addBookshelfShortcuts4() end, want = "bookshelf_start_menu_model.save missing" },
         { id = "bookshelf.library_corners", mods = { ["lib/bookshelf_widget"] = without("lib/bookshelf_widget", { "onSetRotationMode" }) },
             run = function() Hooks.probe("bookshelf.library_corners", { load = true }) end, want = "bookshelf_widget.onSetRotationMode missing" },
         { id = "bookshelf.library_corners", label = "(widget renamed)", mods = { ["lib/bookshelf_widget"] = (function()

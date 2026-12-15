@@ -232,6 +232,11 @@ function CrossPlay:init()
             logger.warn("CrossPlay HOME Bookshelf shortcuts (3) failed:", errb3)
             Hooks.note("bookshelf.start_menu_shortcuts_3", "skipped", "raised: " .. tostring(errb3):sub(1, 100))
         end
+        local okb4, errb4 = pcall(Home.addBookshelfShortcuts4)
+        if not okb4 then
+            logger.warn("CrossPlay HOME Bookshelf shortcuts (4) failed:", errb4)
+            Hooks.note("bookshelf.start_menu_shortcuts_4", "skipped", "raised: " .. tostring(errb4):sub(1, 100))
+        end
     end
     if start_log then start_log() end
 end
