@@ -16,7 +16,11 @@ Dispatcher action crossplay_sync_all), with ONE Wi-Fi question (NativeWifi.runMa
   5. news      feeds that are due, only when turned on in the profile (off by default: it is the slow one);
   6. dictionary the general English dictionary, once, when the reader has none (crossplay_dict.lua; 22 MB, so it
                comes after the quick stages and before the log, which then carries its lines);
-  7. log       the new part of crash.log (PUT /inbox/log).
+  7. log       the new part of crash.log (PUT /inbox/log);
+  8. update    GitHub for a newer CrossPlay release. When there is one, the same install question the old
+               Check for CrossPlay updates row asked; installing replaces the plugins and restarts KOReader at
+               once (so the run stops there: no summary over the restart). No update: the summary says the
+               version is the newest; an update the reader declines is named in the summary.
 
 A stage that fails or is stopped does not stop the ones after it. The stages report into one closing summary instead
 of a box each. When this action is what turned Wi-Fi on, the summary offers to turn it off right away
@@ -41,7 +45,8 @@ local SyncAll = {
     last = nil,                -- { lines = { {id, label, state, text} }, wifi_by_us, seconds }
 }
 
-SyncAll.DEFAULTS = { progress = true, books = true, amboss = true, stats = true, news = false, dictionary = true, log = true }
+SyncAll.DEFAULTS = { progress = true, books = true, amboss = true, stats = true, news = false, dictionary = true,
+    log = true, update = true }
 
 SyncAll.STAGES = {
     { id = "progress", label = _("Reading progress") },
@@ -51,6 +56,7 @@ SyncAll.STAGES = {
     { id = "news", label = _("News") },
     { id = "dictionary", label = _("Dictionary") },
     { id = "log", label = _("Device log") },
+    { id = "update", label = _("CrossPlay updates") },
 }
 
 --- The stages to run: the defaults, with the user's own choices over them.
@@ -330,9 +336,82 @@ function SyncAll.stageLog(cp)
     return "ok", (r:gsub("^sent", _("Sent"))) .. ".", r
 end
 
+-- 8. CrossPlay updates ------------------------------------------------------------------------------------
+
+--- The old Check for CrossPlay updates check, now a stage of Sync everything: one GitHub lookup, and when a
+-- newer release exists, the same install question. Installing restarts KOReader on the spot, so the run stops
+-- there and shows no summary over the restart. A release found on USB storage is offered the same way.
+function SyncAll.stageUpdate(cp, ctx)
+    local Updater = require("crossplay_updater")
+    local VERSION = require("crossplay_version")
+    local MeterUI = require("crossplay_meterui")
+    local Trapper = require("ui/trapper")
+    local DataStorage = require("datastorage")
+    local plugins_dir = cp:pluginsDir()
+    local usb_zip = Updater.findLocalZip(plugins_dir)
+    if usb_zip then
+        local res = Updater.unpackZip(usb_zip, plugins_dir, false)
+        if not (res and res.ok) then
+            return "failed", T(_("Found an update on USB storage, but could not unpack it: %1"), res and res.err or "?")
+        end
+        local zver = res.version or _("unknown")
+        local go = Trapper:confirm(T(_("CrossPlay %1 found on USB storage (%2; you have %3).\n\nInstall it offline?"),
+            zver, usb_zip, VERSION), _("Not now"), _("Install"))
+        if not go then return "ok", T(_("CrossPlay %1 is on USB storage; not installed."), zver) end
+        ctx.restarting = true
+        if cp:finishPluginInstall(plugins_dir, res, zver) then os.remove(usb_zip) end
+        return "ok", T(_("CrossPlay %1 installed; restarting KOReader."), zver)
+    end
+    local completed, _c, rel = MeterUI.run(function()
+        return Updater.latest()
+    end, { title = _("CrossPlay updates"), detail = _("Checking GitHub for a newer release") })
+    if not completed then return "skipped", _("Stopped.") end
+    if not (rel and rel.ok) then
+        return "failed", T(_("Could not check for updates: %1"), rel and rel.err or "?")
+    end
+    cp.settings.last_update_check = os.time()
+    cp:save()
+    if not Updater.newer(rel.version, VERSION) then
+        return "ok", T(_("CrossPlay %1 is the newest release."), VERSION)
+    end
+    local ota_meta
+    if rel.ota_url then
+        local ok_o, meta = pcall(require("crossplay_net").getJSON, rel.ota_url, nil, "UPDATE")
+        if ok_o and type(meta) == "table" and meta.version and meta.sha256 and meta.url then
+            local cur_rev = ""
+            local rfh = io.open(DataStorage:getFullDataDir() .. "/git-rev", "r")
+            if rfh then cur_rev = (rfh:read("*l") or ""):gsub("%s+$", ""); rfh:close() end
+            if meta.version ~= cur_rev then ota_meta = meta end
+        end
+    end
+    local ota_note = ota_meta and ("\n" .. T(_("Also includes KOReader core %1."), ota_meta.version)) or ""
+    local go = Trapper:confirm(T(_("CrossPlay %1 is available (you have %2).\n\n%3%4\n\nInstall it?"),
+        rel.version, VERSION, rel.notes or "", ota_note), _("Not now"), _("Install"))
+    if not go then
+        return "ok", T(_("CrossPlay %1 is available; not installed."), rel.version)
+    end
+    local done, _c2, res = MeterUI.run(function()
+        local r = Updater.fetch(rel, plugins_dir)
+        if r and r.ok and ota_meta then
+            local ok_s, s_err = Updater.stageKoreaderOta(ota_meta, DataStorage:getDataDir() .. "/ota")
+            if not ok_s then logger.warn("CrossPlay OTA stage skipped:", s_err) end
+        end
+        return r
+    end, { title = _("CrossPlay updates"), detail = T(_("Downloading CrossPlay %1"), rel.version),
+        total = tonumber(rel.bytes) })
+    if not done then return "skipped", _("Stopped.") end
+    if not (res and res.ok) then
+        return "failed", T(_("The update failed: %1"), res and res.err or "?")
+    end
+    ctx.restarting = true
+    cp:finishPluginInstall(plugins_dir, res, rel.version)
+    return "ok", T(_("CrossPlay %1 installed; restarting KOReader."), rel.version)
+end
+
 SyncAll.RUN = {
     progress = SyncAll.stageProgress, books = SyncAll.stageBooks, amboss = SyncAll.stageAmboss,
     stats = SyncAll.stageStats, news = SyncAll.stageNews, dictionary = SyncAll.stageDictionary, log = SyncAll.stageLog,
+    update = SyncAll.stageUpdate,
 }
 
 -- The run --------------------------------------------------------------------------------------------------
@@ -401,6 +480,7 @@ function SyncAll.run(cp, CP, creds, wifi_off_before, after)
                         ok and detail or text))
                 end
                 lines[#lines + 1] = { id = st.id, label = st.label, state = state, text = text }
+                if ctx.restarting then break end
             end
         end)
         if not ok_all then logger.err("CrossPlay SYNCALL: stopped:", err_all) end
@@ -413,7 +493,7 @@ function SyncAll.run(cp, CP, creds, wifi_off_before, after)
         cp:save()
         logger.info(string.format("CrossPlay SYNCALL: done in %d s%s", SyncAll.last.seconds,
             wifi_by_us and "; offering to turn Wi-Fi off" or ""))
-        SyncAll.showSummary(SyncAll.last)
+        if not ctx.restarting then SyncAll.showSummary(SyncAll.last) end
         if after then pcall(after) end
     end)
 end

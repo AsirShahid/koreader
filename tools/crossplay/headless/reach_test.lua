@@ -79,7 +79,7 @@ local function stub()
     CP = getmetatable(FM.instance.crossplay)
     CP.sendLogNow = function() calls.log = calls.log + 1 end
     CP.syncBooks = function() calls.sync = calls.sync + 1 end
-    CP.checkForUpdates = function() calls.update = calls.update + 1 end
+    CP.syncEverything = function() calls.all = calls.all + 1 end
 end
 
 local SP
@@ -123,40 +123,34 @@ local function listChecks(where, tag)
     for k, it in ipairs(list.items) do names[k] = text(it) end
     check(where .. ": Sync everything now is the first row", (names[1] or ""):find("^Sync everything now") ~= nil, tostring(names[1]))
     check(where .. ": the whole list fits on one page (no second page)", list.pages == 1, list.pages .. " pages, " .. #list.items .. " rows of " .. list.per_page .. ": " .. table.concat(names, " | "))
-    local want = { "Sync everything includes", "Send device log now", "Sync just one", "Check for CrossPlay updates", "Home screen" }
+    local want = { "Sync everything includes", "Send device log now", "Sync just one", "Home screen" }
     local ok = true
     for k, w in ipairs(want) do if not (names[k + 1] or ""):find(w, 1, true) then ok = false end end
-    check(where .. ": then what it includes, the log, Sync just one, updates and Home screen", ok, table.concat(names, " | "))
+    check(where .. ": then what it includes, the log, Sync just one and Home screen", ok, table.concat(names, " | "))
+    check(where .. ": Check for CrossPlay updates is gone from the menu (Sync everything checks instead)",
+        not table.concat(names, " | "):find("Check for CrossPlay updates", 1, true), table.concat(names, " | "))
     -- 0.3.21 put "Start straight into KOReader" (item 47) after the corner switch; 0.4 (item 73) made it the group
     -- "Direct startup, USB, Bluetooth" with PocketBook's desktop and windows, so the list stays one page.
-    local groups = (names[7] or "") .. "|" .. (names[8] or "") .. "|" .. (names[9] or "") .. "|" .. (names[10] or "") .. "|" .. (names[11] or "")
+    local groups = (names[6] or "") .. "|" .. (names[7] or "") .. "|" .. (names[8] or "") .. "|" .. (names[9] or "")
+        .. "|" .. (names[10] or "")
     check(where .. ": then the corner switch, direct startup and three named groups",
         groups == "Corner shortcuts in a book|Direct startup, USB, Bluetooth|Books and news|Wi-Fi and battery|Log and diagnostics", groups)
     shot("reach-" .. tag .. "-crossplay")
     return true
 end
 
--- Send and Check are not navigation. After dismissing their result, the same
--- list should be on top and Back should go up one level, not to the book.
+-- Send is not navigation. After dismissing its result, the same list should be on top and Back should go up a
+-- level, not to the book. (Check for CrossPlay updates is now the last stage of Sync everything, not a row.)
 local function checkStay(where, tag)
     if not listChecks(where, tag) then return end
     local list = top()
-    local function action(row, key, label)
-        local before = calls[key]
-        tapAt(300, list.header_h + math.floor(list.row_h * (row - 0.5)))
-        check(where .. ": " .. label .. " runs once", calls[key] == before + 1)
-        clear()
-        check(where .. ": " .. label .. " keeps CrossPlay open", top() == list, topName())
-    end
-    action(3, "log", "Send log")
-    if top() ~= list then
-        -- Also catch Check closing the menu if Send is broken independently.
-        viaSettings(where, tag)
-        list = top()
-    end
-    action(5, "update", "Check for updates")
+    local before = calls.log
+    tapAt(300, list.header_h + math.floor(list.row_h * (3 - 0.5)))
+    check(where .. ": Send log runs once", calls.log == before + 1)
+    clear()
+    check(where .. ": Send log keeps CrossPlay open", top() == list, topName())
     if top() == list then
-        shot("reach-" .. tag .. "-after-check")
+        shot("reach-" .. tag .. "-after-log")
         list:onBack()
         check(where .. ": Back returns to Settings", topName() == "kinda_settings", topName())
         SP.close_all()
@@ -200,13 +194,13 @@ step(1, function()
     check("Library: explicitly closing Settings returns to Bookshelf", topName() == "bookshelf", topName())
     -- Dispatcher actions (gestures, ☰)
     local Dispatcher = require("dispatcher")
-    local b = { log = calls.log, sync = calls.sync, update = calls.update }
+    local b = { log = calls.log, sync = calls.sync, all = calls.all }
     Dispatcher:execute({ crossplay_send_log = true })
     Dispatcher:execute({ crossplay_sync_books = true })
     Dispatcher:execute({ crossplay_check_updates = true })
-    check("Library: gesture/☰ actions reach CrossPlay (log, sync, updates)",
-        calls.log == b.log + 1 and calls.sync == b.sync + 1 and calls.update == b.update + 1,
-        string.format("log+%d sync+%d update+%d", calls.log - b.log, calls.sync - b.sync, calls.update - b.update))
+    check("Library: gesture/☰ actions reach CrossPlay (log, sync; check updates runs Sync everything)",
+        calls.log == b.log + 1 and calls.sync == b.sync + 1 and calls.all == b.all + 1,
+        string.format("log+%d sync+%d all+%d", calls.log - b.log, calls.sync - b.sync, calls.all - b.all))
 end)
 step(0.5, function()
     -- ☰ shortcuts
@@ -342,13 +336,13 @@ end)
 step(1, function()
     check("In a book: explicitly closing Settings returns to the page", topName() == "reader", topName())
     local Dispatcher = require("dispatcher")
-    local b = { log = calls.log, sync = calls.sync, update = calls.update }
+    local b = { log = calls.log, sync = calls.sync, all = calls.all }
     Dispatcher:execute({ crossplay_send_log = true })
     Dispatcher:execute({ crossplay_sync_books = true })
     Dispatcher:execute({ crossplay_check_updates = true })
-    check("In a book: gesture/☰ actions reach CrossPlay (log, sync, updates)",
-        calls.log == b.log + 1 and calls.sync == b.sync + 1 and calls.update == b.update + 1,
-        string.format("log+%d sync+%d update+%d", calls.log - b.log, calls.sync - b.sync, calls.update - b.update))
+    check("In a book: gesture/☰ actions reach CrossPlay (log, sync; check updates runs Sync everything)",
+        calls.log == b.log + 1 and calls.sync == b.sync + 1 and calls.all == b.all + 1,
+        string.format("log+%d sync+%d all+%d", calls.log - b.log, calls.sync - b.sync, calls.all - b.all))
     -- The old route is still there: Tools > CrossPlay, with the same rows.
     local menu = ReaderUI.instance.menu
     local t
@@ -356,6 +350,6 @@ step(1, function()
         if tab.id == "tools" then for _, it in ipairs(tab) do if it.id == "crossplay" then t = it end end end
     end
     local first = t and t.sub_item_table and text(t.sub_item_table[1]) or "?"
-    check("Tools > CrossPlay (KOReader's own menu) has the same list", first:find("^Sync everything now") ~= nil and #t.sub_item_table == 11, first .. " / " .. tostring(t and #t.sub_item_table))
+    check("Tools > CrossPlay (KOReader's own menu) has the same list", first:find("^Sync everything now") ~= nil and #t.sub_item_table == 10, first .. " / " .. tostring(t and #t.sub_item_table))
 end)
 run(1)

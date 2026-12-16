@@ -998,7 +998,9 @@ function CrossPlay:onCrossPlaySendLog()
 end
 
 function CrossPlay:onCrossPlayCheckUpdates()
-    self:checkForUpdates()
+    -- "a check for updates should also be a sync everything" (Asir, Dec 15): the action runs the whole sync,
+    -- whose last stage checks for a newer release; the separated Check for CrossPlay updates menu row is gone.
+    self:syncEverything()
     return true
 end
 
@@ -1589,6 +1591,7 @@ function CrossPlay:syncAllProfileMenu()
         news = _("News (feeds due; the slow one)"),
         dictionary = _("English dictionary (once, when there is none)"),
         log = _("Device log"),
+        update = _("CrossPlay updates (check GitHub; offer to install)"),
     }
     local rows = {}
     for _i, st in ipairs(SyncAll.STAGES) do
@@ -1630,7 +1633,7 @@ function CrossPlay:addToMainMenu(menu_items)
                     return last and T(_("Sync everything now (last %1)"), os.date("%b %d %H:%M", last))
                         or _("Sync everything now")
                 end,
-                help_text = _("One tap, one Wi-Fi question: reading positions up and the open book's newer one down, new and changed books, AMBOSS highlights, answers and plan, reading time both ways with the sync server (the X4's in, this reader's up), news when included, and the device log. One summary at the end; if this turned Wi-Fi on, it offers to turn it off. Also in Bookshelf's start menu, and as the action \"CrossPlay: sync everything now\" for Hold Home in Button shortcuts."),
+                help_text = _("One tap, one Wi-Fi question: reading positions up and the open book's newer one down, new and changed books, AMBOSS highlights, answers and plan, reading time both ways with the sync server (the X4's in, this reader's up), news when included, the device log, and a check for a newer CrossPlay release (with the install question). One summary at the end; if this turned Wi-Fi on, it offers to turn it off. Also in Bookshelf's start menu, and as the action \"CrossPlay: sync everything now\" for Hold Home in Button shortcuts."),
                 -- The menu stays open, as for the log and the update check: the run shows its own box and summary over
                 -- it (Asir, Dec 14: Sync books "kicked me out" of the menu back to the book page).
                 callback = function(touchmenu_instance)
@@ -1682,15 +1685,6 @@ function CrossPlay:addToMainMenu(menu_items)
                         keep_menu_open = true,
                     },
                 },
-            },
-            {
-                text = _("Check for CrossPlay updates"),
-                callback = function(touchmenu_instance)
-                    self:checkForUpdates()
-                    if touchmenu_instance then touchmenu_instance:updateItems() end
-                end,
-                keep_menu_open = true,
-                separator = true,
             },
             self:homeScreenMenu(),
             {
