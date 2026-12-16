@@ -232,8 +232,11 @@ function SyncAll.stageAmboss(cp)
     if actions > 0 then sent[#sent + 1] = T(_("%1 request(s)"), actions) end
     local text = #sent > 0 and T(_("Sent %1."), table.concat(sent, _(" and "))) or _("Nothing to send.")
     text = text .. " " .. (res.plan_updated and _("Plan updated.") or _("Plan unchanged (not reached)."))
-    return "ok", text, string.format("%d return(s), %d action(s) sent; plan %s", returns, actions,
-        res.plan_updated and "updated" or "kept")
+    local removed, kept = tonumber(res.removed_withdrawn) or 0, tonumber(res.kept_withdrawn) or 0
+    if removed > 0 then text = text .. " " .. T(_.ngettext("Removed %1 withdrawn copy.", "Removed %1 withdrawn copies.", removed), removed) end
+    if kept > 0 then text = text .. " " .. T(_.ngettext("Kept %1 withdrawn copy (opened here, or not the same file).", "Kept %1 withdrawn copies (opened here, or not the same file).", kept), kept) end
+    return "ok", text, string.format("%d return(s), %d action(s) sent; plan %s; withdrawn removed %d, kept %d",
+        returns, actions, res.plan_updated and "updated" or "kept", removed, kept)
 end
 
 -- 4. Reading time ------------------------------------------------------------------------------------------

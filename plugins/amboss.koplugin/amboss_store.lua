@@ -545,6 +545,84 @@ function Store.findLocalArticleByEid(eid)
     return nil, art
 end
 
+local function currentOpenFile()
+    local ok, ReaderUI = pcall(require, "apps/reader/readerui")
+    local ui = ok and type(ReaderUI) == "table" and ReaderUI.instance or nil
+    return ui and ui.document and ui.document.file or nil
+end
+
+--- Removes AMBOSS copies the server has withdrawn (plan.withdrawn: { {book_id, path, sha256, bytes}, ... }),
+-- e.g. a duplicate revision delivered by mistake. Never touches anything with reading state. A listed file is
+-- deleted only when all hold:
+--   * its path is a FAT-safe .epub under AMBOSS/ and the plan does not list that path as a current article or
+--     review book;
+--   * its size and SHA-256 are exactly the withdrawn copy's (a different file at that path is left alone);
+--   * it is not the open book;
+--   * KOReader has no sidecar for it (never opened: no highlights, notes, bookmarks or position). The .sdr rule
+--     above stays: a copy that has a sidecar is kept and reported, never deleted.
+-- opts (optional): open_file (default ReaderUI's open book), hash_fn (default crossplay_booksync.fileSha256).
+-- @treturn table { removed = { book_id, ... }, kept = { { book_id = , reason = } }, absent = n }
+function Store.removeWithdrawnCopies(plan, opts)
+    opts = opts or {}
+    local out = { removed = {}, kept = {}, absent = 0 }
+    local list = type(plan) == "table" and plan.withdrawn or nil
+    if type(list) ~= "table" or #list == 0 then return out end
+    local BookSync = require("crossplay_booksync")
+    local hash_fn = type(opts.hash_fn) == "function" and opts.hash_fn or BookSync.fileSha256
+    local open_file = opts.open_file
+    if open_file == nil then open_file = currentOpenFile() end
+    local open_real = open_file and (ffiUtil.realpath(open_file) or open_file) or nil
+
+    local current = {}
+    for _e, art in pairs(type(plan.articles) == "table" and plan.articles or {}) do
+        if type(art) == "table" and type(art.relpath) == "string" then current[art.relpath] = true end
+    end
+    for _i, rb in ipairs(type(plan.review_books) == "table" and plan.review_books or {}) do
+        if type(rb) == "table" and type(rb.relpath) == "string" then current[rb.relpath] = true end
+    end
+
+    local bdir = Store.booksDir()
+    for _i, w in ipairs(list) do
+        local entry = type(w) == "table" and w or {}
+        local id = tostring(entry.book_id or entry.path or "?")
+        local rel = BookSync.cardPath(entry.path)
+        local want = BookSync.normalizeSha(entry.sha256)
+        local reason
+        if not rel or rel ~= entry.path or not rel:match("^AMBOSS/") or not rel:lower():match("%.epub$") or not want then
+            reason = "not a valid withdrawn entry"
+        elseif current[rel] then
+            reason = "the plan lists this file as current"
+        else
+            local full = bdir .. "/" .. rel
+            local attr = lfs.attributes(full)
+            if not (attr and attr.mode == "file") then
+                out.absent = out.absent + 1
+            elseif open_real and (ffiUtil.realpath(full) or full) == open_real then
+                reason = "open"
+            elseif DocSettings:hasSidecarFile(full) then
+                reason = "has reading state (opened on this reader)"
+            elseif tonumber(entry.bytes) and tonumber(entry.bytes) > 0 and attr.size ~= tonumber(entry.bytes) then
+                reason = "a different file is at this path"
+            elseif BookSync.normalizeSha(hash_fn(full)) ~= want then
+                reason = "a different file is at this path"
+            else
+                local ok, err = os.remove(full)
+                if ok then
+                    out.removed[#out.removed + 1] = id
+                    logger.info("AMBOSS: removed withdrawn copy " .. id)
+                else
+                    reason = "could not delete: " .. tostring(err)
+                end
+            end
+        end
+        if reason then
+            out.kept[#out.kept + 1] = { book_id = id, reason = reason }
+            logger.info("AMBOSS: kept withdrawn copy " .. id .. " (" .. reason .. ")")
+        end
+    end
+    return out
+end
+
 --- Safe subprocess/inline sync of queued returns, actions, and latest plan.
 function Store.syncWithServer(creds, net_override)
     local Net = net_override or require("crossplay_net")
@@ -623,8 +701,16 @@ function Store.syncWithServer(creds, net_override)
 
     -- 3. Pull latest lecture plan
     local plan, err = Net.getJSON(creds.server .. "/inbox/amboss/plan", headers, "AMBOSS-PLAN")
+    local removed_n, kept_n = 0, 0
     if plan and type(plan) == "table" then
         Store.savePlan(plan)
+        -- 4. Remove copies the server withdrew (never one with reading state; see removeWithdrawnCopies).
+        local okc, cleanup = pcall(Store.removeWithdrawnCopies, plan)
+        if okc and type(cleanup) == "table" then
+            removed_n, kept_n = #cleanup.removed, #cleanup.kept
+        else
+            logger.warn("AMBOSS: withdrawn-copy cleanup failed: " .. tostring(cleanup))
+        end
     end
 
     return {
@@ -632,6 +718,8 @@ function Store.syncWithServer(creds, net_override)
         sent_returns = sent_returns,
         sent_actions = sent_actions,
         plan_updated = plan ~= nil,
+        removed_withdrawn = removed_n,
+        kept_withdrawn = kept_n,
         err = err,
     }
 end

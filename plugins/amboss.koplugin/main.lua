@@ -546,9 +546,17 @@ function Amboss:runInteractiveSync(after)
             BS.notifyChanged(self.ui)
             if after then after(res) end
             if res and res.ok then
+                local msg = T(_("AMBOSS sync complete.\nUploaded %1 book return(s) and %2 action(s)."),
+                    tonumber(res.sent_returns) or 0, tonumber(res.sent_actions) or 0)
+                local removed, kept = tonumber(res.removed_withdrawn) or 0, tonumber(res.kept_withdrawn) or 0
+                if removed > 0 then
+                    msg = msg .. "\n" .. T(_.ngettext("Removed %1 withdrawn copy.", "Removed %1 withdrawn copies.", removed), removed)
+                end
+                if kept > 0 then
+                    msg = msg .. "\n" .. T(_.ngettext("Kept %1 withdrawn copy (opened here, or not the same file).", "Kept %1 withdrawn copies (opened here, or not the same file).", kept), kept)
+                end
                 UIManager:show(InfoMessage:new{
-                    text = T(_("AMBOSS sync complete.\nUploaded %1 book return(s) and %2 action(s)."),
-                        tonumber(res.sent_returns) or 0, tonumber(res.sent_actions) or 0),
+                    text = msg,
                     timeout = 3,
                 })
             else
