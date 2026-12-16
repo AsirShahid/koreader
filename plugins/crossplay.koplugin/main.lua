@@ -181,6 +181,8 @@ function CrossPlay:init()
     pcall(ShelfTweaks.installPark, require("device"))
     -- Bookshelf's start menu opens on its first page, not its last (crossplay_shelf_tweaks.lua).
     pcall(ShelfTweaks.installStartMenuFirstPage, require("device"))
+    -- One tap on a book in a Bookshelf list opens it; covers keep preview-then-open (crossplay_shelf_tweaks.lua).
+    pcall(ShelfTweaks.installListTapOpens, require("device"))
     -- A steady tap on the Verta passed KOReader's 500 ms hold line and opened the shelf editor or a book's
     -- details (crossplay_touch.lua). 900 ms, once, before any viewer reads it.
     pcall(Touch.install, require("device"))

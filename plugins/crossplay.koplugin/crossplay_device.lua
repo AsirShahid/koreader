@@ -51,6 +51,7 @@ local PROFILES = {
         kinda_lock_overlay_off = true,    -- Kinda's time, date and quote stay off the sleep picture
         disable_wipe_anim = true,         -- Bookshelf's start menu opens in one refresh, no "Closing book..." box
         shelf_follows_rotation = true,    -- leaving a book turned in another orientation parks it
+        list_tap_opens = true,            -- one tap on a book in a Bookshelf list opens it (no preview tap first)
         manual_wifi_only = true,          -- Wi-Fi only comes up by an explicit control or an accepted confirmation
         native_wifi_menu = true,          -- PocketBook's own Wi-Fi list must not look like a sleep or a turn
         touch_hold_ms = 900,              -- a steady tap is not a long press (KOReader's own is 500)

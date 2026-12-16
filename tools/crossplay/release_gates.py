@@ -24,7 +24,7 @@ def jobs():
     out.append(("logic shelf core", ["sh", "-c", "for t in tools/crossplay/shelf/tests/*_core_test.lua; do "
                                      "tools/crossplay/shelf/run_core_test.sh \"$t\" || exit 1; done"], {}))
     for n in ["bg", "books", "booksync", "controlcentre", "corner", "hybrid", "layout", "menus", "meter", "nativewifi",
-              "kosyncplace", "nav", "news", "quietsync", "reach", "rotation", "shelfpark", "startmenupage", "syncall", "touchtoggle", "wifisaver",
+              "kosyncplace", "listtap", "nav", "news", "quietsync", "reach", "rotation", "shelfpark", "startmenupage", "syncall", "touchtoggle", "wifisaver",
               "x4stats"]:
         out.append(("e2e " + n, [str(T / n / "run_e2e.sh"), str(W / ("e2e-" + n))], {}))
     out.append(("e2e quietsync legacy", [str(T / "quietsync/run_e2e.sh"), str(W / "e2e-legacy")], {"QUIET_OLD": "1"}))
@@ -59,7 +59,7 @@ def run(job):
     i, (label, cmd, extra) = job
     env = dict(os.environ, KO_DISPLAY=":" + str(300 + i), HYBRID_DISPLAY=str(400 + i), SHELFPARK_DISPLAY=str(450 + 2 * i),
                NAV_DISPLAY=str(520 + i), CC_DISPLAY=str(560 + i), REACH_DISPLAY=str(600 + i), BOOKS_DISPLAY=str(640 + i),
-               SM_PAGE_DISPLAY=str(740 + i),
+               SM_PAGE_DISPLAY=str(740 + i), LISTTAP_DISPLAY=str(860 + 2 * i),
                BGEXIT_DISPLAY=":" + str(680 + i), **extra)
     t0 = time.time()
     try:

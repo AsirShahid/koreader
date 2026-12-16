@@ -181,7 +181,7 @@ UIManager:scheduleIn(1.5, function()
     -- only the capabilities those hooks hang on, so the rest of init stays on the emulator's rules.
     local Caps = require("crossplay_device")
     local real_has = Caps.has
-    local VERTA_HOOK_CAPS = { disable_wipe_anim = true, shelf_follows_rotation = true }
+    local VERTA_HOOK_CAPS = { disable_wipe_anim = true, shelf_follows_rotation = true, list_tap_opens = true }
     local function asVerta(on)
         Caps.has = on and function(name, D)
             if VERTA_HOOK_CAPS[name] then return true end
@@ -344,6 +344,15 @@ UIManager:scheduleIn(1.5, function()
         { id = "bookshelf.start_menu_first_page", mods = { ["lib/bookshelf_start_menu"] = without("lib/bookshelf_start_menu", { "_build" }) },
             pre = function() asVerta(true) end, post = function() asVerta(false) end,
             run = function() ShelfTweaks.installStartMenuFirstPage({ model = "PB635" }) end, want = "bookshelf_start_menu._build missing" },
+        { id = "bookshelf.list_tap_opens", mods = { ["lib/bookshelf_list_row"] = without("lib/bookshelf_list_row", { "new" }) },
+            pre = function() asVerta(true) end, post = function() asVerta(false) end,
+            run = function() ShelfTweaks.installListTapOpens({ model = "PB635" }) end, want = "bookshelf_list_row.new missing" },
+        -- Bookshelf stops handing a book row's tap to opts.on_book_tap: the copy's tap would never be asked.
+        { id = "bookshelf.list_tap_opens", label = "(tap dispatch renamed)", mods = {},
+            pre = function() Hooks.SPECS["bookshelf.list_tap_opens"].text[1] = "return opts.on_item_tap, opts.on_book_hold" end,
+            post = function() Hooks.SPECS["bookshelf.list_tap_opens"].text[1] = "return opts.on_book_tap, opts.on_book_hold" end,
+            run = function() Hooks.probe("bookshelf.list_tap_opens", { load = true }) end,
+            want = '"return opts.on_item_tap, opts.on_book_hold" not in bookshelf_list_row' },
         { id = "bookshelf.library_corners", mods = { ["lib/bookshelf_widget"] = without("lib/bookshelf_widget", { "onSetRotationMode" }) },
             run = function() Hooks.probe("bookshelf.library_corners", { load = true }) end, want = "bookshelf_widget.onSetRotationMode missing" },
         { id = "bookshelf.library_corners", label = "(widget renamed)", mods = { ["lib/bookshelf_widget"] = (function()

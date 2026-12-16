@@ -242,4 +242,76 @@ function ShelfTweaks.installStartMenuFirstPage(Device, SM)
     return true
 end
 
+--- Bookshelf's list view: one tap on a book opens it.
+-- In the normal (collapsed) shelf Bookshelf makes the first tap on a book a preview: the book goes into the top
+-- panel, and a second tap on it opens it ("preview, then commit", on_book_tap in bookshelf_widget.lua). On covers
+-- that is how a book's title and blurb get read. A list row shows them already, and the preview changes only the
+-- top panel, so on the Verta the first tap on a row looked like nothing. The firmer second press it invited
+-- passed the 900 ms hold line and opened the book's details on their Edit tab (Asir, Dec 16: "If I click the
+-- description, then it opens that first screen page. Click not hold. ... a click there should open the book
+-- instead. But if the book I'm clicking is also the one I'm seeing up top ... It opens the book as it should").
+-- Wraps ListRow.new once: a book row gets a copy of its options whose on_book_tap opens the book through
+-- Bookshelf's own direct open (BookshelfWidget:_openOnDoubleTap, what a double tap does). Left to Bookshelf:
+-- the expanded shelf (its own tap setting), a bulk selection (a tap picks), catalogue and source records (a tap
+-- there downloads or describes), groups, a long-press (the details) and a double tap. Covers keep the preview.
+-- `LR` (a stand-in ListRow) and `BW` (a stand-in widget class) are for tests; nil = the real modules.
+ShelfTweaks.LIST_TAP_ID = "bookshelf.list_tap_opens"
+
+-- What ListRow's handlersFor sends to on_book_tap: a record with a path that is not a group of any kind.
+local GROUP_KINDS = { folder = true, opds_nav = true, author = true, genre = true, tag = true, language = true }
+function ShelfTweaks.isBookItem(item)
+    return type(item) == "table" and type(item.filepath) == "string" and not GROUP_KINDS[item.kind]
+        and item.books == nil
+end
+
+--- Opens `book` when a tap on its list row should; false leaves the tap to Bookshelf.
+function ShelfTweaks.openFromList(book, BW)
+    BW = BW or package.loaded["lib/bookshelf_widget"]
+    local bw = type(BW) == "table" and BW.live or nil
+    if type(bw) ~= "table" or bw._closed then return false end
+    if type(book) ~= "table" or type(book.filepath) ~= "string" or book.skeleton then return false end
+    if bw._expanded then return false end
+    local sel = bw._selection
+    if type(sel) == "table" and type(sel.isActive) == "function" and sel:isActive() then return false end
+    if type(bw._isRemoteRecord) == "function" and bw:_isRemoteRecord(book) then return false end
+    if type(bw._openOnDoubleTap) ~= "function" then return false end
+    bw:_openOnDoubleTap(book)
+    return true
+end
+
+function ShelfTweaks.installListTapOpens(Device, LR, BW)
+    local id = ShelfTweaks.LIST_TAP_ID
+    local reported = LR == nil
+    if not (Device ~= nil and Caps.has("list_tap_opens", Device)) then
+        if reported then Hooks.note(id, "n/a", "not the Verta") end
+        return false
+    end
+    LR = LR or Hooks.target(id, { load = true })
+    if not LR then return false end
+    if LR._crossplay_tap_opens then
+        if reported then Hooks.confirm(id) end
+        return false
+    end
+    if type(LR.new) ~= "function" then return false end
+    local orig_new = LR.new
+    LR.new = function(opts, ...)
+        local tap = type(opts) == "table" and opts.on_book_tap or nil
+        if type(tap) ~= "function" or not ShelfTweaks.isBookItem(opts.item) then
+            return orig_new(opts, ...)
+        end
+        -- A copy: Bookshelf builds every row of a page from one options table, changing only .item.
+        local o = {}
+        for k, v in pairs(opts) do o[k] = v end
+        o.on_book_tap = function(book, ...)
+            if ShelfTweaks.openFromList(book, BW) then return end
+            return tap(book, ...)
+        end
+        return orig_new(o, ...)
+    end
+    LR._crossplay_tap_opens = true
+    if reported then Hooks.confirm(id) end
+    logger.info("CrossPlay SHELF tweaks: one tap on a book in a list opens it (covers still preview first)")
+    return true
+end
+
 return ShelfTweaks

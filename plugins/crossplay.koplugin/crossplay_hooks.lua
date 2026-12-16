@@ -85,6 +85,14 @@ Hooks.SPECS = {
     ["bookshelf.start_menu_first_page"] = { plugin = "bookshelf", module = "lib/bookshelf_start_menu",
         needs = { "init", "_build", "_pagerRow", "_pageSlice" },
         text = { "self._page     = #self._items", "self:_build()", "Pages are tiled from the BOTTOM" } },
+    -- One tap on a book in a list opens it (crossplay_shelf_tweaks.lua installListTapOpens wraps ListRow.new and
+    -- gives a book row a copy of its options whose on_book_tap opens through BookshelfWidget:_openOnDoubleTap).
+    -- Rests on the row handing a book's tap to opts.on_book_tap, on the widget's direct open and remote-record
+    -- test, and on BookshelfWidget.live naming the shelf on screen.
+    ["bookshelf.list_tap_opens"] = { plugin = "bookshelf", module = "lib/bookshelf_list_row", needs = { "new" },
+        text = { "return opts.on_book_tap, opts.on_book_hold", "function row:onTap", "tap_cb == opts.on_book_tap" },
+        text_in = { ["lib/bookshelf_widget"] = { "function BookshelfWidget:_openOnDoubleTap",
+            "function BookshelfWidget:_isRemoteRecord", "BookshelfWidget.live = self", "bw._expanded" } } },
     ["amboss.tab_model"] = { plugin = "bookshelf", module = "lib/bookshelf_tab_model", needs = { "load", "save" } },
     ["amboss.start_menu"] = { plugin = "bookshelf", module = "lib/bookshelf_start_menu_model", needs = { "load", "save" } },
     ["amboss.module_kit"] = { plugin = "bookshelf", module = "lib/bookshelf_module_kit", needs = { "valueCard" } },

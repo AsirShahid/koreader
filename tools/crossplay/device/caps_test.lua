@@ -13,7 +13,7 @@ local function other(model) return { model = model, isPocketBook = function() re
 -- What the PocketBook family has and the Verta adds. Written out in full on purpose: changing one is a decision.
 local FAMILY = { "light_probe", "pocketbook", "pocketbook_menu", "quiet_sync", "wifi_saver" }
 local VERTA_ONLY = { "direct_boot_lock", "disable_wipe_anim", "fast_autostandby", "gsensor_log", "gsensor_sync", "kinda_lock_overlay_off",
-    "manual_wifi_only", "native_wifi_menu", "page_button_rotation_fix", "power_is_menu", "shelf_follows_rotation",
+    "list_tap_opens", "manual_wifi_only", "native_wifi_menu", "page_button_rotation_fix", "power_is_menu", "shelf_follows_rotation",
     "sleep_action_fix", "supports_guarded_boot", "touch_hold_ms", "touch_toggle" }
 local function join(a) return table.concat(a, ",") end
 
