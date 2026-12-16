@@ -351,7 +351,7 @@ function SyncAll.stageUpdate(cp, ctx)
     local Trapper = require("ui/trapper")
     local DataStorage = require("datastorage")
     local plugins_dir = cp:pluginsDir()
-    local usb_zip = Updater.findLocalZip(plugins_dir)
+    local usb_zip = not ctx.usb_declined and Updater.findLocalZip(plugins_dir) or nil
     if usb_zip then
         local res = Updater.unpackZip(usb_zip, plugins_dir, false)
         if not (res and res.ok) then
@@ -360,7 +360,10 @@ function SyncAll.stageUpdate(cp, ctx)
         local zver = res.version or _("unknown")
         local go = Trapper:confirm(T(_("CrossPlay %1 found on USB storage (%2; you have %3).\n\nInstall it offline?"),
             zver, usb_zip, VERSION), _("Not now"), _("Install"))
-        if not go then return "ok", T(_("CrossPlay %1 is on USB storage; not installed."), zver) end
+        if not go then
+            require("ffi/util").purgeDir(plugins_dir .. "/.crossplay-staging")
+            return "ok", T(_("CrossPlay %1 is on USB storage; not installed."), zver)
+        end
         ctx.restarting = true
         if cp:finishPluginInstall(plugins_dir, res, zver) then os.remove(usb_zip) end
         return "ok", T(_("CrossPlay %1 installed; restarting KOReader."), zver)
@@ -450,7 +453,7 @@ end
 
 --- Runs the stages; call where the network is up (NativeWifi.runManual's callback). CP is the CrossPlay class,
 -- whose syncing / news_running flags keep the single actions from starting meanwhile.
-function SyncAll.run(cp, CP, creds, wifi_off_before, after)
+function SyncAll.run(cp, CP, creds, wifi_off_before, after, opts)
     local MeterUI = require("crossplay_meterui")
     local WifiSaver = require("crossplay_wifisaver")
     local NetworkMgr = require("ui/network/manager")
@@ -461,7 +464,8 @@ function SyncAll.run(cp, CP, creds, wifi_off_before, after)
     CP.syncing = true
     WifiSaver.hold(SyncAll.KEY)
     local started = os.time()
-    local ctx = { creds = creds, profile = SyncAll.profile(cp.settings), CP = CP }
+    local ctx = { creds = creds, profile = SyncAll.profile(cp.settings), CP = CP,
+        usb_declined = type(opts) == "table" and opts.usb_declined or nil }
     local lines = {}
     logger.info("CrossPlay SYNCALL: start; Wi-Fi " .. (wifi_off_before and "turned on for it" or "was already on"))
     MeterUI.wrap(function()
@@ -501,6 +505,45 @@ function SyncAll.run(cp, CP, creds, wifi_off_before, after)
     end)
 end
 
+--- The campus USB route: a crossplay-plugins.zip on the Verta drive is offered before the Wi-Fi question, as the
+-- old Check for CrossPlay updates row did, so it installs with no network at all (eduroam refuses the Verta).
+-- Install restarts KOReader and no sync runs; Not now (or a tap outside) clears the staging folder and continues
+-- with go({ usb_declined = true }), so the update stage does not offer the same zip again. A zip that cannot be
+-- unpacked is reported and the sync continues. Returns true when it took over the tap.
+function SyncAll.offerUsbFirst(cp, go)
+    local Updater = require("crossplay_updater")
+    local plugins_dir = cp:pluginsDir()
+    local usb_zip = Updater.findLocalZip(plugins_dir)
+    if not usb_zip then return false end
+    local InfoMessage = require("ui/widget/infomessage")
+    local res = Updater.unpackZip(usb_zip, plugins_dir, false)
+    if not (res and res.ok) then
+        logger.warn("CrossPlay SYNCALL: USB update could not be unpacked: " .. tostring(res and res.err))
+        UIManager:show(InfoMessage:new{
+            text = T(_("Found an update on USB storage, but could not unpack it: %1"), res and res.err or "?"),
+            timeout = 4,
+        })
+        go({ usb_declined = true })
+        return true
+    end
+    local zver = res.version or _("unknown")
+    logger.info("CrossPlay SYNCALL: USB update " .. tostring(zver) .. " offered before Wi-Fi")
+    UIManager:show(require("ui/widget/confirmbox"):new{
+        text = T(_("CrossPlay %1 found on USB storage (%2; you have %3).\n\nInstall it offline?"),
+            zver, usb_zip, require("crossplay_version")),
+        ok_text = _("Install"),
+        cancel_text = _("Not now"),
+        ok_callback = function()
+            if cp:finishPluginInstall(plugins_dir, res, zver) then os.remove(usb_zip) end
+        end,
+        cancel_callback = function()
+            require("ffi/util").purgeDir(plugins_dir .. "/.crossplay-staging")
+            go({ usb_declined = true })
+        end,
+    })
+    return true
+end
+
 --- The tap (menu row, start-menu row, Hold Home): one Wi-Fi question, then the run.
 function SyncAll.start(cp, CP, after)
     local InfoMessage = require("ui/widget/infomessage")
@@ -512,18 +555,22 @@ function SyncAll.start(cp, CP, after)
         UIManager:show(InfoMessage:new{ text = _("A sync or refresh is already running. Try again when it ends."), timeout = 3 })
         return
     end
-    local creds, err = cp:getCredentials()
-    if not creds then
-        UIManager:show(InfoMessage:new{ text = err })
-        return
-    end
     local NetworkMgr = require("ui/network/manager")
-    local wifi_off_before = not NetworkMgr:isWifiOn()
-    SyncAll.pending_until = os.time() + SyncAll.PENDING_S
-    logger.info("CrossPlay SYNCALL: tap; Wi-Fi " .. (wifi_off_before and "off" or "on"))
-    require("crossplay_nativewifi").runManual(function()
-        SyncAll.run(cp, CP, creds, wifi_off_before, after)
-    end, "sync everything")
+    local function go(opts)
+        local creds, err = cp:getCredentials()
+        if not creds then
+            UIManager:show(InfoMessage:new{ text = err })
+            return
+        end
+        local wifi_off_before = not NetworkMgr:isWifiOn()
+        SyncAll.pending_until = os.time() + SyncAll.PENDING_S
+        logger.info("CrossPlay SYNCALL: tap; Wi-Fi " .. (wifi_off_before and "off" or "on"))
+        require("crossplay_nativewifi").runManual(function()
+            SyncAll.run(cp, CP, creds, wifi_off_before, after, opts)
+        end, "sync everything")
+    end
+    if SyncAll.profile(cp.settings).update and SyncAll.offerUsbFirst(cp, go) then return end
+    go()
 end
 
 return SyncAll
