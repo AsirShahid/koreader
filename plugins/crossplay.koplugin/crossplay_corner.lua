@@ -217,20 +217,28 @@ end
 -- ("The rotating from the top menu is still useless", Asir, Dec 13). The FileManager does own
 -- SetRotationMode, so this menu calls it directly, and keeps the library's own rotation the way
 -- FileManager:setRotationMode reads it back (fm_rotation_mode), unless the rotation is locked.
-local function showLibraryRotation(ges)
+-- rotateLibrary turns the visible library surface (the file browser, or Bookshelf over it) by step: -1 left,
+-- 1 right, 2 upside down. Button shortcuts' Rotate left / Rotate right (held page buttons) use it too.
+-- Returns the new mode.
+function Corner.rotateLibrary(visible, step)
     local Screen = require("device").screen
+    local fm = require("apps/filemanager/filemanager").instance
+    local mode = bit.band(Screen:getRotationMode() + step, 3)
+    -- Bookshelf rebuilds its own layout. Keep the browser and its touch zones
+    -- underneath it sized correctly as well, including the next corner tap.
+    visible:onSetRotationMode(mode)
+    if fm and visible ~= fm then fm:rotate() end
+    if not G_reader_settings:isTrue("lock_rotation") then
+        G_reader_settings:saveSetting("fm_rotation_mode", mode)
+    end
+    return mode
+end
+
+local function showLibraryRotation(ges)
     return rotationMenu(function(step)
         local visible = Corner.libraryOnTop()
         if not visible then return end
-        local fm = require("apps/filemanager/filemanager").instance
-        local mode = bit.band(Screen:getRotationMode() + step, 3)
-        -- Bookshelf rebuilds its own layout. Keep the browser and its touch zones
-        -- underneath it sized correctly as well, including the next corner tap.
-        visible:onSetRotationMode(mode)
-        if visible ~= fm then fm:rotate() end
-        if not G_reader_settings:isTrue("lock_rotation") then
-            G_reader_settings:saveSetting("fm_rotation_mode", mode)
-        end
+        local mode = Corner.rotateLibrary(visible, step)
         logger.info("CrossPlay CORNER library: rotation " .. mode)
     end)
 end

@@ -41,8 +41,17 @@ Settings are stored in G_reader_settings under "buttonshortcuts":
     actions = { hold_home = <dispatcher table>, hold_menu = ..., hold_page_back = ...,
                 hold_page_fwd = ..., combo = ..., hold_combo = ... } }
 The dispatcher tables are the same format gestures and profiles use.
-Defaults: both page buttons = full refresh; hold forward = next chapter, hold back = previous chapter;
+Defaults: both page buttons = full refresh; hold forward = rotate right (90° clockwise), hold back = rotate left
+(90° counter-clockwise), in a book and in the library (Asir, Dec 16: "hold page up or page down and have my verta
+change orientation in that direction"); before revision 3 the holds were next chapter / previous chapter;
 press both page buttons twice = Toggle touch screen on the Verta.
+
+Rotate left / Rotate right (actions "crossplay_rotate_left" / "crossplay_rotate_right"): KOReader's own rotation
+actions only reach the reader, so in the library (and Bookshelf over it) they turn through CrossPlay's corner code,
+the same path as the rotation menu. On the Verta the page buttons swap names between some rotations
+(Core.VERTA_PAGE_SWAP), so a hold that turned the screen gets its repeats and release under the other key's name;
+that release is matched back to the held key (Core.adoptTurnedHold), or the held state would stick and the next
+press of the other button would run the both-buttons combo instead of turning a page.
 
 Toggle touch screen (action "crossplay_toggle_touch"): while on, touch gestures (taps, holds, swipes, pins,
 two-finger gestures) are dropped in CrossPlay's input router before any widget or corner shortcut sees them;
@@ -75,16 +84,22 @@ local DEFAULTS = {
     undo_first_turn = true,
     nav_keys = true,
     instant_page_turn = false,
-    defaults_rev = 2,
+    defaults_rev = 3,
     actions = {
         combo = { full_refresh = true },
-        hold_page_fwd = { next_chapter = true },
-        hold_page_back = { prev_chapter = true },
+        hold_page_fwd = { crossplay_rotate_right = true },
+        hold_page_back = { crossplay_rotate_left = true },
     },
 }
 -- Revision 2 added the chapter holds and button navigation. Settings saved before it get them once;
 -- a hold the user had already assigned is kept.
-local DEFAULTS_REV = 2
+-- Revision 3 turned the holds into Rotate right / Rotate left. Only a hold still on its old default (exactly
+-- next chapter / previous chapter) is changed; anything the user assigned or cleared is kept.
+local DEFAULTS_REV = 3
+local REV3_REPLACES = {
+    hold_page_fwd = "next_chapter",
+    hold_page_back = "prev_chapter",
+}
 
 -- key name -> trigger used for its hold action
 local HOLD_TRIGGER = {
@@ -152,11 +167,29 @@ local function getConf()
     end
     if type(conf.actions) ~= "table" then conf.actions = {} end
     if type(conf.hold_time) ~= "number" then conf.hold_time = DEFAULT_HOLD_TIME end
-    if (tonumber(conf.defaults_rev) or 1) < DEFAULTS_REV then
-        for _i, trig in ipairs({ "hold_page_fwd", "hold_page_back" }) do
-            if conf.actions[trig] == nil then conf.actions[trig] = util.tableDeepCopy(DEFAULTS.actions[trig]) end
+    local rev = tonumber(conf.defaults_rev) or 1
+    if rev < DEFAULTS_REV then
+        if rev < 2 then
+            for _i, trig in ipairs({ "hold_page_fwd", "hold_page_back" }) do
+                if conf.actions[trig] == nil then conf.actions[trig] = util.tableDeepCopy(DEFAULTS.actions[trig]) end
+            end
+            if conf.nav_keys == nil then conf.nav_keys = true end
         end
-        if conf.nav_keys == nil then conf.nav_keys = true end
+        if rev < 3 then
+            for trig, old in pairs(REV3_REPLACES) do
+                local t = conf.actions[trig]
+                local only_old = type(t) == "table" and t[old] == true
+                if only_old then
+                    for k in pairs(t) do
+                        if k ~= old and k ~= "settings" then only_old = false break end
+                    end
+                end
+                if only_old then
+                    conf.actions[trig] = util.tableDeepCopy(DEFAULTS.actions[trig])
+                    logger.info("ButtonShortcuts defaults: " .. trig .. " was " .. old .. ", now " .. next(DEFAULTS.actions[trig]))
+                end
+            end
+        end
         conf.defaults_rev = DEFAULTS_REV
         G_reader_settings:saveSetting(SETTING, conf)
     end
@@ -635,6 +668,59 @@ function Core.execute(trigger)
     if not ok then
         logger.err("buttonshortcuts: action failed for", trigger, err)
     end
+end
+
+local function currentRota()
+    local ok, rota = pcall(function() return require("device").screen:getRotationMode() end)
+    return ok and rota or nil
+end
+
+--- Rotate left (-1), right (1) or upside down (2), in a book or in the library. KOReader's own IterateRotation
+-- only reaches the reader (DeviceListener); with the file browser or Bookshelf on top, the screen turns through
+-- the corner code's library path, as the rotation menu's does. Without CrossPlay, KOReader's event is sent.
+function Core.rotate(step)
+    step = tonumber(step) or 1
+    local before = currentRota()
+    local w = topWidget()
+    local FileManager = package.loaded["apps/filemanager/filemanager"]
+    local fm = FileManager and FileManager.instance
+    if w and fm and (w == fm or (w.name == "bookshelf" and w.onSetRotationMode)) then
+        local okc, Corner = pcall(require, "crossplay_corner")
+        if okc and type(Corner) == "table" and type(Corner.rotateLibrary) == "function" then
+            local mode = Corner.rotateLibrary(w, step)
+            logger.info(string.format("ButtonShortcuts ROTATION library %s: %s -> %s", step < 0 and "left"
+                or (step == 2 and "upside down" or "right"), tostring(before), tostring(mode)))
+            return step
+        end
+    end
+    if step == 2 then
+        UIManager:broadcastEvent(Event:new("InvertRotation"))
+    else
+        UIManager:broadcastEvent(Event:new("IterateRotation", step < 0))
+    end
+    logger.info(string.format("ButtonShortcuts ROTATION %s: %s -> %s", step < 0 and "left"
+        or (step == 2 and "upside down" or "right"), tostring(before), tostring(currentRota())))
+    return step
+end
+
+--- A hold whose action turned the screen, its key still down. On the Verta the page buttons swap names between
+-- some rotations (Core.VERTA_PAGE_SWAP, or the firmware's own mapping), so the same physical key now repeats and
+-- releases under the other name. Without this its held state would stay behind, and the next press of the other
+-- button would count as both buttons (the combo) instead of a page turn. Hands the state to the new name.
+function Core.adoptTurnedHold(name)
+    if not PAGE_DIR[name] then return nil end
+    local rota = currentRota()
+    if rota == nil then return nil end
+    for other, st in pairs(Core.down) do
+        if other ~= name and PAGE_DIR[other] and st.fired and st.rota_fired ~= nil and st.rota_fired ~= rota then
+            Core.down[other] = nil
+            Core.down[name] = st
+            logger.info(string.format("ButtonShortcuts ROTATION held %s reads as %s after the turn (%d -> %d)",
+                other, name, st.rota_fired, rota))
+            return st
+        end
+    end
+    return nil
 end
 
 ----------------------------------------------------------------------------------------------------
@@ -1169,6 +1255,7 @@ function Core.onKey(handler, event)
             st.timer = function()
                 st.timer = nil
                 st.fired = true
+                st.rota_fired = currentRota() -- the turn a Rotate action makes renames the key on the Verta
                 Core.execute(trigger)
             end
             UIManager:scheduleIn(getConf().hold_time, st.timer)
@@ -1181,7 +1268,7 @@ function Core.onKey(handler, event)
         return false
 
     elseif handler == "onKeyRepeat" then
-        local st = Core.down[name]
+        local st = Core.down[name] or Core.adoptTurnedHold(name)
         if not st then return false end
         st.last = now
         if st.swallowed or st.combo then
@@ -1191,7 +1278,7 @@ function Core.onKey(handler, event)
         return false
 
     elseif handler == "onKeyRelease" then
-        local st = Core.down[name]
+        local st = Core.down[name] or Core.adoptTurnedHold(name)
         Core.down[name] = nil
         if not st then return false end
         cancelTimer(st)
@@ -1406,11 +1493,16 @@ function Core.stageTrace(event, _handler)
 end
 
 --- Stage 2: the power key as sleep.
-function Core.stagePower(_event, handler)
+function Core.stagePower(event, handler)
     if handler == "onCrossPlayToggleTouch" then
         -- Taken here like the Sleep action: it must work with any window on top.
         local ok, err = pcall(Core.toggleTouch)
         if not ok then logger.err("buttonshortcuts: toggle touch error", err) end
+        return true
+    end
+    if handler == "onCrossPlayRotate" then
+        local ok, err = pcall(Core.rotate, event and event.args and event.args[1])
+        if not ok then logger.err("buttonshortcuts: rotate error", err) end
         return true
     end
     if handler == "onRequestSuspend" and Core.sleep_action then
@@ -1441,6 +1533,11 @@ function Core.install()
     -- Offered wherever the other actions are; on a reader without the switch it says so and does nothing.
     Dispatcher:registerAction("crossplay_toggle_touch", { category = "none", event = "CrossPlayToggleTouch",
         title = _("Toggle touch screen"), general = true })
+    -- Rotate the book or the library (KOReader's own rotation actions do nothing on the library screen).
+    Dispatcher:registerAction("crossplay_rotate_left", { category = "none", event = "CrossPlayRotate", arg = -1,
+        title = _("Rotate left (book or library)"), general = true })
+    Dispatcher:registerAction("crossplay_rotate_right", { category = "none", event = "CrossPlayRotate", arg = 1,
+        title = _("Rotate right (book or library)"), general = true })
     -- When the firmware's Wi-Fi menu has closed (crossplay_nativewifi.lua), read the G-sensor again: the sensor
     -- turns held back meanwhile come out as a real turn of the reader only if the reader really was turned.
     local NW = nativeWifi()

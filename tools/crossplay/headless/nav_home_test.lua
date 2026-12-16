@@ -129,8 +129,8 @@ if phase == "a" then
         check("defaults: Bookshelf disabled for the next start", dis.bookshelf == true and not dis.kinda)
         check("defaults: applied once (crossplay_home_rev 1)", G_reader_settings:readSetting("crossplay_home_rev") == 1)
         local conf = core().getConf()
-        check("buttons: hold forward = next chapter", conf.actions.hold_page_fwd and conf.actions.hold_page_fwd.next_chapter == true)
-        check("buttons: hold back = previous chapter", conf.actions.hold_page_back and conf.actions.hold_page_back.prev_chapter == true)
+        check("buttons: hold forward = rotate right", conf.actions.hold_page_fwd and conf.actions.hold_page_fwd.crossplay_rotate_right == true)
+        check("buttons: hold back = rotate left", conf.actions.hold_page_back and conf.actions.hold_page_back.crossplay_rotate_left == true)
         check("buttons: both page buttons = full refresh", conf.actions.combo and conf.actions.combo.full_refresh == true)
         check("buttons: navigation on", conf.nav_keys == true)
         check("Kinda Home on top at start", topName() == "kinda_home", stack())
@@ -143,6 +143,10 @@ if phase == "a" then
     step(5, function()
         clearNotices()
         check("book open", topName() == "reader", stack())
+        -- The holds turn the screen by default (hold_rotate_test covers that). Chapters are one menu choice away;
+        -- the hold mechanism is checked with them here, where a page number shows the result.
+        local acts = core().getConf().actions
+        acts.hold_page_fwd, acts.hold_page_back = { next_chapter = true }, { prev_chapter = true }
         p0 = page()
         send("KeyPress", "RPgFwd")
         check("short press: page waits for the release (hold pending)", page() == p0, tostring(page()))
@@ -185,6 +189,8 @@ if phase == "a" then
     end)
     step(0.8, function()
         check("both page buttons: full refresh, no page turn", fulls > 0 and page() == p2, "fulls=" .. fulls .. " page=" .. tostring(page()))
+        local acts = core().getConf().actions
+        acts.hold_page_fwd, acts.hold_page_back = { crossplay_rotate_right = true }, { crossplay_rotate_left = true }
         ReaderUI.instance.menu:onShowMenu()
     end)
     step(1, function()
@@ -238,6 +244,7 @@ if phase == "a" then
         tap("LPgBack")
     end)
     -- Library ----------------------------------------------------------------------------------------
+    local lib_pg
     step(1.5, function()
         check("back on Home opens the Library", topName() == "library", stack())
         shot("library")
@@ -245,9 +252,18 @@ if phase == "a" then
         local pg = fc.page
         send("KeyPress", "LPgFwd")
         local st = core().down.LPgFwd
-        check("library: forward not held back (Next chapter cannot run here)", st and not st.swallowed, st and tostring(st.swallowed) or "no state")
-        check("library: the page turns on the press", fc.page == pg + 1 or (fc.page_num or 1) == 1, pg .. " -> " .. fc.page .. " of " .. tostring(fc.page_num))
+        check("library: forward waits for the release (Rotate right can run here)", st and st.swallowed, st and tostring(st.swallowed) or "no state")
+        check("library: no page turn on the press", fc.page == pg, pg .. " -> " .. fc.page)
+        lib_pg = pg
+    end)
+    step(0.15, function()
         send("KeyRelease", "LPgFwd")
+    end)
+    step(0.6, function()
+        local fc = FM.instance.file_chooser
+        check("library: a short press turns the page on the release", fc.page == lib_pg + 1 or (fc.page_num or 1) == 1,
+            lib_pg .. " -> " .. fc.page .. " of " .. tostring(fc.page_num))
+        check("library: still portrait (a short press is not a hold)", require("device").screen:getRotationMode() == 0)
     end)
     step(0.8, function()
         tap("Home")
@@ -349,8 +365,8 @@ if phase == "a" then
         G_reader_settings:saveSetting("buttonshortcuts", { hold_time = 0.7, actions = { combo = { full_refresh = true }, hold_page_back = { toggle_bookmark = true } } })
         local conf = core().getConf()
         check("migration: kept the user's hold back (bookmark)", conf.actions.hold_page_back.toggle_bookmark == true and conf.actions.hold_page_back.prev_chapter == nil)
-        check("migration: added hold forward = next chapter", conf.actions.hold_page_fwd and conf.actions.hold_page_fwd.next_chapter == true)
-        check("migration: navigation on, runs once", conf.nav_keys == true and conf.defaults_rev == 2)
+        check("migration: added hold forward = rotate right", conf.actions.hold_page_fwd and conf.actions.hold_page_fwd.crossplay_rotate_right == true)
+        check("migration: navigation on, runs once", conf.nav_keys == true and conf.defaults_rev == 3)
         G_reader_settings:saveSetting("buttonshortcuts", saved)
     end)
 elseif phase == "b" then

@@ -122,6 +122,10 @@ step(2.5, function()
     reader():handleEvent(Event:new("GotoPage", math.floor((total() or 20) / 2)))
     UIManager:forceRePaint()
     check("moved into the book", (page() or 0) > 5, tostring(page()))
+    -- The holds turn the screen by default since Dec 16 (hold_rotate_test); this test is about a held key's
+    -- repeats, so it holds with the chapter actions, where the page number shows what happened.
+    local acts = reader().buttonshortcuts.Core.getConf().actions
+    acts.hold_page_fwd, acts.hold_page_back = { next_chapter = true }, { prev_chapter = true }
 end)
 step(0.2, function()
     -- Page back held 3 s: the hold action is Previous chapter (0.7 s), then the repeats must not page.

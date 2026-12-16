@@ -127,9 +127,9 @@ step(4, function()
     check("the reader has its own Button shortcuts instance on the same Core", plugin ~= nil and plugin.Core == Core)
     check("the emulator is not a Verta: hold both page buttons has no default",
         conf().actions.hold_combo == nil and conf().touch_toggle_rev == 1, tostring(conf().actions.hold_combo))
-    check("the other defaults stay: both buttons refresh, holds are chapters",
+    check("the other defaults stay: both buttons refresh, holds turn the screen",
         conf().actions.combo and conf().actions.combo.full_refresh == true
-        and conf().actions.hold_page_fwd and conf().actions.hold_page_fwd.next_chapter == true)
+        and conf().actions.hold_page_fwd and conf().actions.hold_page_fwd.crossplay_rotate_right == true)
     check("Toggle touch screen is registered with the dispatcher", Dispatcher:menuTextFunc({ crossplay_toggle_touch = true }):find("Toggle touch screen", 1, true) ~= nil,
         Dispatcher:menuTextFunc({ crossplay_toggle_touch = true }))
     local labels = {}
