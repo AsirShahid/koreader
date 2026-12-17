@@ -240,6 +240,21 @@ end
 function GameScreen:onSetRotationMode()
     self:rebuild()
     self:refresh("full")
+    -- Events go from the top widget down, so the library or the reader under this screen turns the display
+    -- after this handler ran: the layout above was made for the old size, and stayed (a screen open across a
+    -- turn kept its portrait layout on a landscape display). Once every handler is done, lay out again if the
+    -- display is no longer the size this was built for.
+    UIManager:nextTick(function()
+        local shown = false
+        for _i, w in ipairs(UIManager._window_stack or {}) do
+            if w.widget == self then shown = true break end
+        end
+        if not shown or not self.dimen then return end
+        if self.dimen.w ~= Screen:getWidth() or self.dimen.h ~= Screen:getHeight() then
+            self:rebuild()
+            self:refresh("full")
+        end
+    end)
 end
 GameScreen.onScreenResize = GameScreen.onSetRotationMode
 

@@ -54,6 +54,12 @@ Hooks.SPECS = {
         needs = { "check", "install", "enabled", "is_custom" }, text = { "kinda_custom_layout", "copt_font_size" } },
     ["kinda.reader"] = { plugin = "kinda", module = "kinda/reader",
         needs = { "install" }, text = { "kinda_bottom_swipe", "kinda_bottom_pan" } },
+    -- Kinda's Reading stats (its Settings row and library menu) opens the one Reading Stats screen
+    -- (crossplay_stats.lua installKinda wraps show; both callers require the module at the tap).
+    ["kinda.reading_stats"] = { plugin = "kinda", module = "kinda/reading_stats", needs = { "show", "load_stats" },
+        text = { "kinda_reading_stats" },
+        text_in = { ["kinda/settings_page"] = { 'require("kinda/reading_stats").show()' },
+                    ["kinda/library_menu"] = { 'require("kinda/reading_stats").show()' } } },
     ["bookshelf.image_fallback"] = { plugin = "bookshelf", module = "lib/bookshelf_book_repository",
         needs = { "currentFilepath", "isBookFile" } },
     ["bookshelf.cache_drop"] = { plugin = "bookshelf", module = "lib/bookshelf_book_repository", lazy = true,

@@ -1,15 +1,22 @@
--- UI test for Reading Stats in headless KOReader, on fixture statistics databases.
+-- UI test for the one Reading Stats screen in headless KOReader, on fixture statistics databases.
 --   KO_DISPLAY=:119 tools/crossplay/headless/run.sh tools/crossplay/shelf/tests/readingstats_ui_test.lua <shots dir> 300
+-- Every tab in portrait and in landscape, every tap target (looked up by the id it was painted under), the page
+-- buttons' walk through the whole screen, a day, a book, the states with nothing to show, and no paint error
+-- anywhere (a paint that raises is drawn as "Drawing failed" by the shelf, so the test counts them itself).
 local H = dofile(os.getenv("CROSSPLAY_ROOT") .. "/tools/crossplay/shelf/harness.lua")
 local Core = require("shelf/items/readingstats/core")
 local DB = require("shelf/items/readingstats/db")
+local Device = require("device")
+local Event = require("ui/event")
 local SQ3 = require("lua-ljsqlite3/init")
+local UIManager = require("ui/uimanager")
 
 local DIR = (os.getenv("KO_HOME") or "/tmp") .. "/rstats_fixtures"
 os.execute("rm -rf '" .. DIR .. "'; mkdir -p '" .. DIR .. "'")
 local civil = Core.daysFromCivil
 local function utc(y, m, d, hh, mi) return civil(y, m, d) * 86400 + (hh or 0) * 3600 + (mi or 0) * 60 end
-local NOW = utc(2026, 11, 18, 14, 0)
+local NOW = utc(2026, 11, 18, 14, 0) -- a Wednesday
+local TODAY = civil(2026, 11, 18)
 DB.now_override = NOW
 DB.modifier = "+0 hours"
 
@@ -22,46 +29,82 @@ local SCHEMA = {
     "CREATE INDEX page_stat_data_start_time ON page_stat_data(start_time);",
 }
 
-local function makeDb(name, books, minutes_by_days_ago, finished)
+local CURRENT = 16 -- the book being read: every minute of the last two weeks is its
+
+--- `minutes_by_days_ago`: the current book's minutes a day. `finished`: { book, time } rows that reached the last
+--- page. `extra`: { book, time, minutes } more reading, 5 minutes a page from page 300 on.
+local function makeDb(name, books, minutes_by_days_ago, finished, extra)
     local path = DIR .. "/" .. name
     local conn = SQ3.open(path)
     for _i, sql in ipairs(SCHEMA) do conn:exec(sql) end
-    local st = conn:prepare("INSERT INTO book (id, title, authors, pages, md5) VALUES (?, ?, 'A', 400, ?)")
-    for id, title in ipairs(books) do st:reset():bind(id, title, "md5-" .. id):step() end
+    local st = conn:prepare("INSERT INTO book (id, title, authors, pages, md5, highlights, notes) VALUES (?, ?, ?, 400, ?, ?, ?)")
+    for id, title in ipairs(books) do
+        st:reset():bind(id, title, id == CURRENT and "Ann Author" or "N/A", "md5-" .. id, id == CURRENT and 7 or 0, id == CURRENT and 2 or 0):step()
+    end
     st:close()
     local ins = conn:prepare("INSERT INTO page_stat_data (id_book, page, start_time, duration, total_pages) VALUES (?, ?, ?, ?, 400)")
+    local agos = {}
+    for ago in pairs(minutes_by_days_ago) do agos[#agos + 1] = ago end
+    table.sort(agos, function(a, b) return a > b end) -- oldest first, so the page read last is the furthest
     local page = 1
-    for ago, minutes in pairs(minutes_by_days_ago) do
+    for _i, ago in ipairs(agos) do
         local day_start = utc(2026, 11, 18) - ago * 86400
-        local left = minutes * 60
+        local left = minutes_by_days_ago[ago] * 60
         local k = 0
         while left > 0 do
             local d = math.min(left, 300)
-            ins:reset():bind(1, page, day_start + 8 * 3600 + k * 400, d):step()
+            ins:reset():bind(CURRENT, page, day_start + 8 * 3600 + k * 400, d):step()
             page = page + 1
             k = k + 1
             left = left - d
         end
     end
-    for _i, f in ipairs(finished) do
+    for _i, f in ipairs(finished or {}) do
         ins:reset():bind(f[1], 400, f[2], 0):step()
+    end
+    for _i, e in ipairs(extra or {}) do
+        local left, k = e[3] * 60, 0
+        while left > 0 do
+            local d = math.min(left, 300)
+            ins:reset():bind(e[1], 300 + k, e[2] + k * 400, d):step()
+            k = k + 1
+            left = left - d
+        end
     end
     ins:close()
     conn:close()
     return path
 end
 
+local LONG = "A Very Long Title Indeed: The Complete and Unabridged History of Everything That Happened in a Small Village During One Rather Cold Winter"
 local TITLES = {
-    "Dune", "Moby-Dick; or, The Whale", "The Secret History", "A Very Long Title Indeed: The Complete and Unabridged History of Everything That Happened in a Small Village During One Rather Cold Winter",
+    "Dune", "Moby-Dick; or, The Whale", "The Secret History", LONG,
     "\u{0412}\u{043e}\u{0439}\u{043d}\u{0430} \u{0438} \u{043c}\u{0438}\u{0440}", "Piranesi", "The Left Hand of Darkness", "Pride and Prejudice",
     "Thinking, Fast and Slow", "Gödel, Escher, Bach: an Eternal Golden Braid", "Middlemarch", "The Dispossessed", "Kitchen Confidential", "Ulysses", "Last Year's Book",
+    "The Current Read",
 }
-local FINISHED = {}
+-- Books 1 to 13 were finished this year, on these days; 15 last year.
+local FINISHED, EXTRA = {}, {}
 local days = { { 11, 17 }, { 11, 9 }, { 10, 30 }, { 10, 2 }, { 9, 14 }, { 8, 21 }, { 7, 4 }, { 6, 1 }, { 5, 5 }, { 4, 12 }, { 3, 3 }, { 2, 14 }, { 1, 2 } }
-for i, md in ipairs(days) do FINISHED[#FINISHED + 1] = { i, utc(2026, md[1], md[2], 10, 0) } end
-FINISHED[#FINISHED + 1] = { 15, utc(2025, 12, 30, 10, 0) } -- last year: not listed
+for i, md in ipairs(days) do
+    FINISHED[#FINISHED + 1] = { i, utc(2026, md[1], md[2], 10, 0) }
+    -- 40 minutes on the day each was finished, for the ones outside the chart's fortnight.
+    if i >= 3 then EXTRA[#EXTRA + 1] = { i, utc(2026, md[1], md[2], 9, 0), 40 } end
+end
+FINISHED[#FINISHED + 1] = { 15, utc(2025, 12, 30, 10, 0) }
+EXTRA[#EXTRA + 1] = { 1, utc(2026, 10, 20, 9, 0), 50 }   -- Dune, before its last page
+EXTRA[#EXTRA + 1] = { 2, utc(2026, 10, 21, 9, 0), 30 }   -- Moby-Dick
+EXTRA[#EXTRA + 1] = { 15, utc(2025, 12, 30, 9, 0), 40 }  -- last year's book
 local MINUTES = { [0] = 25, [1] = 48, [2] = 12, [3] = 95, [4] = 130, [6] = 60, [7] = 33, [8] = 5, [9] = 70, [10] = 22, [12] = 41, [13] = 17 }
-local FULL = makeDb("full.sqlite3", TITLES, MINUTES, FINISHED)
+local CURRENT_MIN = 0
+for _ago, m in pairs(MINUTES) do CURRENT_MIN = CURRENT_MIN + m end
+local ALL_SECS = (CURRENT_MIN + 11 * 40 + 50 + 30 + 40) * 60 + 30
+local FULL = makeDb("full.sqlite3", TITLES, MINUTES, FINISHED, EXTRA)
+do -- Ulysses: half a minute on 1 November, the one thing read for under a minute
+    local conn = SQ3.open(FULL)
+    conn:exec(string.format("INSERT INTO page_stat_data (id_book, page, start_time, duration, total_pages) VALUES (14, 2, %d, 30, 400)", utc(2026, 11, 1, 9, 0)))
+    conn:close()
+end
 local FEW = makeDb("few.sqlite3", TITLES, { [0] = 7, [1] = 3, [2] = 40 }, { { 1, utc(2026, 11, 1, 10, 0) }, { 2, utc(2026, 11, 10, 10, 0) } })
 local OLD = makeDb("old.sqlite3", TITLES, { [1100] = 30 }, {})
 local EMPTY = makeDb("empty.sqlite3", TITLES, {}, {})
@@ -71,6 +114,57 @@ local f = io.open(JUNK, "wb") f:write(string.rep("not a database ", 100)) f:clos
 DB.path_override = FULL
 
 local S
+local paint_errors = {}
+
+--- Counts paints that raise (the shelf would only draw "Drawing failed" and carry on).
+local function watchPaint(s)
+    local paint = s.paintBody
+    s.paintBody = function(self, ...)
+        local ok, err = pcall(paint, self, ...)
+        if not ok then
+            paint_errors[#paint_errors + 1] = tostring(err)
+            H.say("PAINT ERROR", self.tab, self.day, err)
+            error(err, 0)
+        end
+    end
+end
+
+local function paint() UIManager:forceRePaint() end
+
+--- Taps the middle of the rectangle painted under `id`. False when nothing was painted under it.
+local function tapHit(id)
+    paint()
+    local r = S:hitRect(id)
+    if not r then return false end
+    H.tapBody(r.x + r.w / 2, r.y + r.h / 2)
+    paint()
+    return true
+end
+
+local function hasHit(id)
+    paint()
+    return S:hitRect(id) ~= nil
+end
+
+local function countHits(prefix)
+    paint()
+    local n = 0
+    for _i, r in ipairs(S.hits) do if r.id:sub(1, #prefix) == prefix then n = n + 1 end end
+    return n
+end
+
+local function at(tab, page) return S.tab == tab and S.day == nil and (page == nil or S.books_page == page) end
+
+local function shootTabs(tag)
+    for _i, t in ipairs({ "overview", "book", "calendar", "books", "totals" }) do
+        S:goTo({ tab = t })
+        H.shot(tag .. "-" .. t)
+    end
+    S:goTo({ tab = "day", day = TODAY - 4 })
+    H.shot(tag .. "-day")
+    S:goTo({ tab = "overview" })
+end
+
 H.run({
     { 0.5, function()
         local shelf = H.shelf()
@@ -84,102 +178,282 @@ H.run({
         H.shot("rs-00-apps-shelf")
         H.closeDialogs()
         S = H.open("readingstats")
-        H.check("screen opened with data", S and S.item_id == "readingstats" and S.tally ~= nil)
+        watchPaint(S)
+        H.check("screen opened with data, on Overview", S and S.item_id == "readingstats" and S.data ~= nil and at("overview"))
         local t = S.tally
         H.check("week total is 3 hours (180 min)", t:weekSeconds() == 180 * 60, t:weekSeconds())
         H.check("streak is 5 days", t:streak() == 5, t:streak())
-        local cells = t:chart()
         local ok = true
-        for i, c in ipairs(cells) do
-            local ago = 14 - i
-            if c.seconds ~= (MINUTES[ago] or 0) * 60 then ok = false end
+        for i, c in ipairs(t:chart()) do
+            if c.seconds ~= (MINUTES[14 - i] or 0) * 60 then ok = false end
         end
         H.check("every chart cell matches the fixture", ok)
         H.check("13 books finished this year (last year's excluded)", #t:books() == 13, #t:books())
-        H.check("newest finished book first", t:books()[1].title == "Dune" and t:books()[1].day == civil(2026, 11, 17))
-        H.shot("rs-01-main")
+        H.check("today, this month and all time", S.periods.today.secs == 25 * 60 and S.periods.month.secs == CURRENT_MIN * 60 + 30
+            and S.periods.all.secs == ALL_SECS, S.periods.all.secs)
+        H.check("best day and longest streak", S.records.best.day == TODAY - 4 and S.records.best.secs == 130 * 60
+            and S.records.longest.len == 5 and S.records.longest.to == TODAY, S.records.longest.len)
+        local b = S:currentBook()
+        H.check("the card is the book read last: The Current Read", b and b.title == "The Current Read" and not b.open and b.secs == CURRENT_MIN * 60,
+            b and b.title)
+        H.check("the screen is the one on show", require("shelf/items/readingstats/screen").live == S)
+        H.shot("rs-01-overview")
     end },
+
+    -- Tabs by tap.
     { 0.5, function()
-        local w, h = S:bodySize()
-        local L = S:mainLayout(w, h)
-        H.check("not every book fits, so the last row is a door", L.door and L.rows >= 2 and L.rows < 13, tostring(L.rows))
-        local d = L.door_rect
-        H.tapBody(d.x + d.w / 2, d.y + d.h / 2)
-        H.check("tapping the door opens the book list", S.view == "books" and S.books_page == 1)
-        H.check("status shows the page", tostring(S.status):find("Page 1 of 2") ~= nil, S.status)
-        H.shot("rs-02-books-page1")
+        H.check("five tabs are painted", countHits("tab:") == 5)
+        for _i, id in ipairs({ "book", "calendar", "books", "totals", "overview" }) do
+            H.check("a tap on the " .. id .. " tab shows it", tapHit("tab:" .. id) and at(id))
+        end
+        H.check("a tap on the tab already shown changes nothing", tapHit("tab:overview") and at("overview"))
     end },
-    { 0.8, function()
-        H.press("Next")
-        H.check("Next goes to page 2", S.books_page == 2)
-        H.shot("rs-03-books-page2")
-        H.press("Previous")
-        H.check("Previous goes back", S.books_page == 1)
-        H.key("LPgFwd")
-        H.check("page button turns the page", S.books_page == 2)
-        S:onBodySwipe("east")
-        H.check("swipe turns back", S.books_page == 1)
+
+    -- The page buttons walk through everything and wrap; a swipe does the same.
+    { 0.5, function()
+        local pages = S:bookPages()
+        H.check("the books need two pages", pages == 2, pages)
+        local walk = { { "book" }, { "calendar" }, { "books", 1 }, { "books", 2 }, { "totals" }, { "overview" } }
+        local ok = true
+        for _i, w in ipairs(walk) do
+            H.key("LPgFwd")
+            if not at(w[1], w[2]) then ok = false H.say("forward walk off at", w[1], w[2], "is", S.tab, S.books_page) end
+        end
+        H.check("page forward: Book, Calendar, Books 1, Books 2, Totals, and round to Overview", ok)
+        ok = true
+        for i = #walk - 1, 1, -1 do
+            H.key("LPgBack")
+            local w = walk[i]
+            if not at(w[1], w[2]) then ok = false H.say("back walk off at", w[1], w[2], "is", S.tab, S.books_page) end
+        end
         H.key("LPgBack")
-        H.check("nothing wraps before page 1", S.books_page == 1)
+        H.check("page back: the same walk the other way, and back to Overview", ok and at("overview"))
+        H.key("LPgBack")
+        H.check("page back from Overview wraps to Totals", at("totals"))
+        S:onBodySwipe("west")
+        H.check("a swipe left is page forward", at("overview"))
+        S:onBodySwipe("east")
+        H.check("a swipe right is page back", at("totals"))
+        S:goTo({ tab = "overview" })
     end },
+
+    -- Overview's own targets.
     { 0.5, function()
+        H.check("a tap on the book card opens the Book tab", tapHit("now") and at("book") and S:book().title == "The Current Read")
+        H.shot("rs-02-book")
+        local facts = S:bookFacts(S:book())
+        local by = {}
+        for _i, fct in ipairs(facts) do by[fct[1]] = fct[2] end
+        H.check("Book: time read, pages, days", by["Time read"] == Core.durationText(CURRENT_MIN * 60) and by["Days read"] == "12"
+            and tonumber(by["Pages read"]) == S:book().read_pages, by["Time read"] .. " / " .. tostring(by["Days read"]))
+        H.check("Book: a time left and a finish estimate", by["Time left"]:match("^about ") ~= nil and by["Done in, at your pace"]:match("^about %d+ days?$") ~= nil,
+            by["Time left"] .. " / " .. by["Done in, at your pace"])
+        H.check("Book: started 5 Nov, last read 18 Nov, 7 highlights and 2 notes", by["Started"] == "5 Nov" and by["Last read"] == "18 Nov"
+            and by["Highlights, notes"] == "7, 2", by["Started"] .. " / " .. by["Last read"])
+        S:goTo({ tab = "overview" })
+        H.check("a tap on Today opens today", tapHit("card:today") and S.day == TODAY)
+        H.shot("rs-03-today")
         H.key("Back")
+        H.check("Back from a day lands on the calendar, the screen still up", at("calendar") and H.top() == S)
+        S:goTo({ tab = "overview" })
+        H.check("a tap on a bar of the chart opens that day", tapHit("day:" .. (TODAY - 4)) and S.day == TODAY - 4)
+        S:goTo({ tab = "overview" })
+        H.check("a day with nothing read has no target in the chart", not hasHit("day:" .. (TODAY - 5)))
     end },
-    { 0.8, function()
-        H.check("Back from the list returns to the main screen", S.view == "main" and H.top() == S)
+
+    -- Calendar.
+    { 0.5, function()
+        S:goTo({ tab = "calendar" })
+        H.check("the calendar opens on this month", S.cal_year == 2026 and S.cal_month == 11)
+        H.check("12 days of November can be opened (a minute or more each)", countHits("day:") == 12, countHits("day:"))
+        H.check("there is no later month to go to", not hasHit("month:next") and hasHit("month:prev"))
+        H.shot("rs-04-calendar-november")
+        H.check("the left arrow goes to October", tapHit("month:prev") and S.cal_month == 10 and at("calendar"))
+        H.check("October: its four days", countHits("day:") == 4, countHits("day:"))
+        H.shot("rs-05-calendar-october")
+        H.check("and the right arrow comes back", tapHit("month:next") and S.cal_month == 11)
+        local guard = 0
+        while tapHit("month:prev") and guard < 40 do guard = guard + 1 end
+        H.check("the calendar stops at the month of the first day read (December 2025)", S.cal_year == 2025 and S.cal_month == 12 and guard == 11,
+            S.cal_year .. "-" .. S.cal_month)
+        H.shot("rs-06-calendar-first-month")
+        S:goTo({ tab = "calendar" })
+        S.cal_year, S.cal_month = 2026, 11
+        H.check("a tap on the 14th opens that day", tapHit("day:" .. (TODAY - 4)) and S.day == TODAY - 4)
+        local det = S:dayDetail(S.day)
+        H.check("the day: 2 hr 10 min of one book, from 8:00", det and det.secs == 130 * 60 and #det.books == 1 and det.books[1].from == 480,
+            det and det.secs)
+        H.shot("rs-07-day")
+        H.key("LPgFwd")
+        H.check("inside a day the page buttons step a day: forward to the 15th", S.day == TODAY - 3)
+        H.key("LPgBack"); H.key("LPgBack")
+        H.check("... and back to the 13th, a day with nothing read", S.day == TODAY - 5 and S:dayDetail(S.day).secs == 0)
+        H.shot("rs-08-day-empty")
+        S:openDay(TODAY)
+        H.key("LPgFwd")
+        H.check("there is no day after today", S.day == TODAY and not hasHit("day:next") and hasHit("day:prev"))
+        H.check("the arrow steps back a day", tapHit("day:prev") and S.day == TODAY - 1)
+        H.check("a tap on a book of the day opens it on the Book tab", tapHit("book:" .. CURRENT) and at("book") and S:book().id == CURRENT)
+        S:goTo({ tab = "day", day = TODAY - 19 }) -- 30 October: The Secret History's last 40 minutes
+        H.check("30 October: one book, the one finished that day", #S:dayDetail(S.day).books == 1 and S:dayDetail(S.day).books[1].title == "The Secret History")
+        H.check("the button at the bottom goes back to the calendar, on that day's month", tapHit("day:back") and at("calendar") and S.cal_month == 10)
+    end },
+
+    -- Books.
+    { 0.5, function()
+        S:goTo({ tab = "books" })
+        local rows = S:bookRows()
+        H.check("16 rows: 15 titles and one row for what was read under a minute", #rows == 16 and rows[#rows].short and rows[#rows].count == 1
+            and S.rows_cache.listed == 15, #rows)
+        H.check("the one read last is first", rows[1].title == "The Current Read" and rows[2].title == "Dune" and rows[3].title == "Moby-Dick; or, The Whale")
+        H.check("last year's book is there, last of the titles", rows[15].title == "Last Year's Book" and rows[15].finished == civil(2025, 12, 30))
+        local per = S:booksPerPage()
+        H.check("page 1 shows as many rows as fit", countHits("book:") == math.min(per, 15), countHits("book:") .. " of " .. per)
+        H.shot("rs-09-books-page1")
+        H.key("LPgFwd")
+        H.check("page 2 shows the rest; the short row is no target", at("books", 2) and countHits("book:") == 15 - per, countHits("book:"))
+        H.shot("rs-10-books-page2")
+        H.key("LPgBack")
+        H.check("a tap on Dune opens it on the Book tab", tapHit("book:1") and at("book") and S:book().title == "Dune")
+        local b = S:book()
+        H.check("Dune: finished 17 Nov, 50 minutes", b.finished == TODAY - 1 and b.progress == 1 and b.secs == 50 * 60)
+        H.shot("rs-11-book-finished")
+        H.check("the way back to the book being read is offered", hasHit("book:current"))
+        H.check("... and takes it", tapHit("book:current") and S:book().title == "The Current Read" and not hasHit("book:current"))
+        S:goTo({ tab = "book", book = 4 })
+        H.check("a very long title still paints", S:book().title:sub(1, 22) == "A Very Long Title Inde" and #paint_errors == 0)
+        H.shot("rs-12-book-long-title")
+        S:goTo({ tab = "book", book = 5 })
+        H.shot("rs-13-book-cyrillic")
+        S.book_id = nil
+    end },
+
+    -- Totals.
+    { 0.5, function()
+        S:goTo({ tab = "totals" })
+        local P = S.periods
+        H.check("Totals: this week 180 min over 4 days, last week 320 min over 6", P.week.secs == 180 * 60 and P.week.days == 4 and P.last_week.days == 6
+            and P.last_week.secs == (130 + 60 + 33 + 5 + 70 + 22) * 60, P.last_week.secs)
+        H.check("Totals: October is last month, 2 hr 40 min over 4 days", S:periodLabel("last_month") == "October" and P.last_month.secs == 160 * 60
+            and P.last_month.days == 4, P.last_month.secs)
+        H.check("Totals: this year leaves last year's 40 minutes out", P.all.secs - P.year.secs == 40 * 60)
+        local rec = S:recordLines()
+        H.check("Records: best day and longest streak in words", rec[1][2] == "2 hr 10 min on 14 Nov" and rec[2][2] == "5 days, 14 Nov to 18 Nov",
+            rec[1][2] .. " / " .. rec[2][2])
+        H.check("When you read: everything is in the morning hours of the fixture", (S.data.hours[8] or 0) > 0 and S.data.hours[20] == nil)
+        H.shot("rs-14-totals")
         S:showMenu()
     end },
     { 0.8, function()
-        H.shot("rs-04-menu")
+        H.shot("rs-15-menu")
         H.closeDialogs()
-        -- a few books: no door
+        local texts = {}
+        for _i, it in ipairs(S:getMenuItems()) do texts[#texts + 1] = it.text end
+        H.check("menu: read again, KOReader's own screens, where the numbers come from", texts[1] == "Read the statistics again"
+            and texts[2] == "KOReader's own statistics screens" and texts[3] == "Where do the numbers come from?", table.concat(texts, " | "))
+        H.check("KOReader's own screens are listed (no book open: four)", #S:ownScreens() == 4, #S:ownScreens())
+    end },
+
+    -- Landscape: every tab again, nothing raises.
+    { 0.5, function()
+        shootTabs("rs-20-portrait")
+        UIManager:broadcastEvent(Event:new("SetRotationMode", Device.screen.DEVICE_ROTATED_CLOCKWISE or 1))
+    end },
+    { 1.0, function()
+        local w, h = S:bodySize()
+        H.check("turned while open: the screen is laid out again for the new size", w > h and w == Device.screen:getWidth(), w .. "x" .. h)
+        shootTabs("rs-21-landscape")
+        S:goTo({ tab = "books" })
+        H.check("landscape: fewer rows a page, so more pages; the walk still covers them", S:bookPages() >= 3 and #Core.sequence(S:bookPages()) == S:bookPages() + 4,
+            S:bookPages())
+        S:goTo({ tab = "calendar" })
+        H.check("landscape: the calendar's days are still targets", countHits("day:") == 12)
+        H.check("landscape: a tap on the Totals tab", tapHit("tab:totals") and at("totals"))
+        UIManager:broadcastEvent(Event:new("SetRotationMode", Device.screen.DEVICE_ROTATED_UPRIGHT or 0))
+    end },
+
+    -- Little or nothing to show.
+    { 1.0, function()
+        local w, h = S:bodySize()
+        H.check("portrait again", h > w)
         DB.path_override = FEW
         S:reload()
-        S:applyChrome()
-        local w, h = S:bodySize()
-        local L = S:mainLayout(w, h)
-        H.check("few books: no door, all rows shown", not L.door and L.rows == 2 and #S.tally:books() == 2)
-        H.check("few books: week total 50 min", S.tally:weekSeconds() == 50 * 60)
-        H.shot("rs-05-few-books")
+        S:goTo({ tab = "overview" })
+        H.check("few days: week total 50 min, one book, one page of Books", S.tally:weekSeconds() == 50 * 60 and #S.data.books == 1 and S:bookPages() == 1)
+        shootTabs("rs-30-few")
+        H.key("LPgFwd"); H.key("LPgFwd"); H.key("LPgFwd"); H.key("LPgFwd"); H.key("LPgFwd")
+        H.check("few days: five presses go round (Books is one page)", at("overview"))
     end },
     { 0.8, function()
         DB.path_override = OLD
-        S:reload(); S:applyChrome()
-        H.check("old data only: no session in the window", S.tally and not S.tally:anySession() and #S.tally:books() == 0)
-        H.shot("rs-06-nothing-recent")
+        S:reload()
+        S:goTo({ tab = "overview" })
+        H.check("old data only: nothing in the fortnight, but it is all time", S.tally and not S.tally:anySession() and S.periods.all.secs == 30 * 60
+            and S.periods.year.secs == 0)
+        shootTabs("rs-31-old")
+        S:goTo({ tab = "calendar" })
+        H.check("old data only: the calendar can go back to it", hasHit("month:prev"))
     end },
     { 0.8, function()
         DB.path_override = DIR .. "/missing.sqlite3"
-        S:reload(); S:applyChrome()
-        H.check("missing database shows a clear message", S.tally == nil and S.err_kind == "missing")
-        H.shot("rs-07-missing")
+        S:reload()
+        S:refresh()
+        H.check("missing database shows a clear message, and no tabs", S.data == nil and S.tally == nil and S.err_kind == "missing" and countHits("tab:") == 0)
+        H.shot("rs-32-missing")
+        H.key("LPgFwd")
+        H.check("the page buttons do nothing there", S.err_kind == "missing" and #paint_errors == 0)
     end },
     { 0.8, function()
         DB.path_override = EMPTY
-        S:reload(); S:applyChrome()
-        H.check("empty database says no stats yet", S.tally == nil and S.err_kind == "empty")
+        S:reload(); S:refresh()
+        H.check("empty database says no stats yet", S.data == nil and S.err_kind == "empty")
         DB.path_override = JUNK
-        S:reload(); S:applyChrome()
-        H.check("unreadable database says so", S.tally == nil and S.err_kind == "unreadable")
-        H.shot("rs-08-unreadable")
+        S:reload(); S:refresh()
+        H.check("unreadable database says so", S.data == nil and S.err_kind == "unreadable")
+        H.shot("rs-33-unreadable")
         DB.path_override = FULL
         DB.now_override = 1000
-        S:reload(); S:applyChrome()
-        H.check("unset clock says no date yet", S.tally == nil and S.err_kind == "no_date")
-        H.shot("rs-09-no-date")
+        S:reload(); S:refresh()
+        H.check("unset clock says no date yet", S.data == nil and S.err_kind == "no_date")
+        H.shot("rs-34-no-date")
         DB.now_override = NOW
     end },
     { 0.8, function()
         S:close()
     end },
     { 0.8, function()
+        H.check("closed: nothing left on show", require("shelf/items/readingstats/screen").live == nil and H.top() ~= S)
         S = H.open("readingstats")
-        H.check("reopened screen reads the database again", S.tally ~= nil and S.tally:weekSeconds() == 180 * 60 and S.tally:streak() == 5)
-        H.shot("rs-10-reopened")
+        watchPaint(S)
+        H.check("reopened screen reads the database again", S.data ~= nil and S.tally:weekSeconds() == 180 * 60 and S.tally:streak() == 5 and at("overview"))
+        H.shot("rs-40-reopened")
+        local again = H.shelf():openReadingStats({ tab = "calendar" })
+        H.check("opened again while up: the same screen, on the tab asked for", again == S and at("calendar"))
+        local today = H.shelf():openReadingStats({ tab = "day" })
+        H.check("asked for today: today, inside the calendar", today == S and S.day == TODAY)
+        local odd = H.shelf():openReadingStats({ tab = "no-such-tab" })
+        H.check("an unknown tab is the Overview", odd == S and at("overview"))
+        S:goTo({ tab = "day", day = TODAY - 1 })
+        H.check("the Calendar tab, tapped inside a day, shows the month again", tapHit("tab:calendar") and at("calendar"))
+        S:goTo({ tab = "day", day = TODAY - 1 })
+        S.title_bar.close_callback()
+    end },
+    { 0.8, function()
+        H.check("the X closes the whole screen in one tap, even inside a day", require("shelf/items/readingstats/screen").live == nil and H.top() ~= S)
+        S = H.open("readingstats")
+        watchPaint(S)
+        S:goTo({ tab = "day", day = TODAY - 1 })
+        H.key("Home")
+    end },
+    { 0.8, function()
+        H.check("Home closes it too, from inside a day", require("shelf/items/readingstats/screen").live == nil and H.top() ~= S)
+        S = H.open("readingstats")
+        watchPaint(S)
         H.key("Back")
     end },
     { 0.8, function()
-        H.check("Back on the main screen leaves the app", H.top() ~= S)
+        H.check("Back on a tab leaves the app", H.top() ~= S)
+        H.check("no paint raised an error anywhere", #paint_errors == 0, paint_errors[1])
         os.execute("rm -rf '" .. DIR .. "'")
     end },
 })

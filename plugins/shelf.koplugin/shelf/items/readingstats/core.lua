@@ -364,4 +364,228 @@ function Core.breakWords(text, maxw, measure)
     return lines
 end
 
+-- The one screen: periods, records, months and a book's pace ------------------------------------------
+--
+-- `days` is every day with reading, all time: { [day number] = { secs = n, pages = n } }. The Tally above
+-- still feeds the headline week, the streak and the fortnight chart; these add what KOReader's own five
+-- screens and Kinda's showed (periods, a month at a time, a single book) so one screen can hold them all.
+
+local MONTH_NAMES = { "January", "February", "March", "April", "May", "June", "July", "August", "September",
+    "October", "November", "December" }
+
+function Core.monthName(month) return MONTH_NAMES[month] end
+
+--- "Wed 16 Dec 2026"
+function Core.formatLongDay(day)
+    local y, m, d = Core.civilFromDays(day)
+    return string.format("%s %d %s %d", Core.weekdayName(day), d, MONTHS[m], y)
+end
+
+--- "16 Dec", or "16 Dec 2025" when the day is not in `this_year`.
+function Core.formatDayYear(day, this_year)
+    local y, m, d = Core.civilFromDays(day)
+    if y == this_year then return string.format("%d %s", d, MONTHS[m]) end
+    return string.format("%d %s %d", d, MONTHS[m], y)
+end
+
+--- Seconds, pages and counted days (a whole minute or more) from `from` through `to`, both included; nil for
+--- an open end.
+function Core.sumDays(days, from, to)
+    local secs, pages, n = 0, 0, 0
+    for day, v in pairs(days or {}) do
+        if (not from or day >= from) and (not to or day <= to) then
+            secs = secs + (v.secs or 0)
+            pages = pages + (v.pages or 0)
+            if (v.secs or 0) >= Core.COUNTED_SECONDS then n = n + 1 end
+        end
+    end
+    return secs, pages, n
+end
+
+--- The first day of the month `day` is in.
+function Core.monthStart(day)
+    local y, m = Core.civilFromDays(day)
+    return Core.daysFromCivil(y, m, 1)
+end
+
+--- Year and month `delta` months away.
+function Core.monthShift(year, month, delta)
+    local n = year * 12 + (month - 1) + delta
+    return floor(n / 12), n % 12 + 1
+end
+
+--- The rows of the Totals table, in the order they are shown: today, yesterday, this week (Sunday through
+--- today), last week, this month, last month, this year, all time. Each { key, secs, pages, days }.
+function Core.periods(days, today)
+    local week = today - Core.weekday(today)
+    local month = Core.monthStart(today)
+    local last_month = Core.monthStart(month - 1)
+    local year = Core.daysFromCivil(Core.yearOf(today), 1, 1)
+    local spans = {
+        { "today", today, today }, { "yesterday", today - 1, today - 1 },
+        { "week", week, today }, { "last_week", week - 7, week - 1 },
+        { "month", month, today }, { "last_month", last_month, month - 1 },
+        { "year", year, today }, { "all", nil, today },
+    }
+    local out = {}
+    for i, s in ipairs(spans) do
+        local secs, pages, n = Core.sumDays(days, s[2], s[3])
+        out[i] = { key = s[1], from = s[2], to = s[3], secs = secs, pages = pages, days = n }
+        out[s[1]] = out[i]
+    end
+    return out
+end
+
+--- All-time records: the best day, the longest run of counted days (the later one on a tie), how many days
+--- were read on, the first of them, and the average on a day with reading.
+function Core.records(days, today)
+    local list = {}
+    for day, v in pairs(days or {}) do
+        if day <= today and (v.secs or 0) > 0 then list[#list + 1] = day end
+    end
+    table.sort(list)
+    -- first_day: the first day that counts (a whole minute), so it agrees with the calendar and the streak.
+    local r = { days_read = 0, total_secs = 0, total_pages = 0, first_day = nil, first_any = list[1] }
+    local run, run_from = 0, nil
+    local prev
+    for _i, day in ipairs(list) do
+        local v = days[day]
+        r.total_secs = r.total_secs + v.secs
+        r.total_pages = r.total_pages + (v.pages or 0)
+        if not r.best or v.secs >= r.best.secs then r.best = { day = day, secs = v.secs } end
+        if v.secs >= Core.COUNTED_SECONDS then
+            r.days_read = r.days_read + 1
+            r.first_day = r.first_day or day
+            if prev and day == prev + 1 then run = run + 1 else run, run_from = 1, day end
+            prev = day
+            if not r.longest or run >= r.longest.len then r.longest = { len = run, from = run_from, to = day } end
+        end
+    end
+    r.first_day = r.first_day or r.first_any
+    r.avg_read_day = r.days_read > 0 and floor(r.total_secs / r.days_read) or 0
+    return r
+end
+
+--- A month as the calendar draws it, Sunday first: { year, month, first, last, weeks = { { day or false x 7 } } }.
+function Core.monthGrid(year, month)
+    local first = Core.daysFromCivil(year, month, 1)
+    local ny, nm = Core.monthShift(year, month, 1)
+    local last = Core.daysFromCivil(ny, nm, 1) - 1
+    local lead = Core.weekday(first)
+    local weeks = {}
+    local day = first - lead
+    while day <= last do
+        local row = {}
+        for c = 1, 7 do
+            row[c] = (day >= first and day <= last) and day or false
+            day = day + 1
+        end
+        weeks[#weeks + 1] = row
+    end
+    return { year = year, month = month, first = first, last = last, weeks = weeks }
+end
+
+--- How dark a calendar day is drawn: 0 nothing, 1 under 15 minutes, 2 under 30, 3 under an hour, 4 an hour or more.
+function Core.heat(secs)
+    if not secs or secs < Core.COUNTED_SECONDS then return 0 end
+    if secs < 15 * 60 then return 1 end
+    if secs < 30 * 60 then return 2 end
+    if secs < 60 * 60 then return 3 end
+    return 4
+end
+
+--- "45m", "1h 5m", "2h": a duration for a calendar cell or a table column.
+function Core.shortDuration(seconds)
+    local minutes = floor((seconds or 0) / 60)
+    if minutes < 60 then return string.format("%dm", minutes) end
+    if minutes % 60 == 0 then return string.format("%dh", minutes / 60) end
+    return string.format("%dh %dm", floor(minutes / 60), minutes % 60)
+end
+
+--- "8:05 PM" or "20:05" from minutes after midnight.
+function Core.clockText(minutes, twelve_hour)
+    local h, m = floor(minutes / 60) % 24, minutes % 60
+    if not twelve_hour then return string.format("%d:%02d", h, m) end
+    local suffix = h < 12 and "AM" or "PM"
+    local h12 = h % 12
+    if h12 == 0 then h12 = 12 end
+    return string.format("%d:%02d %s", h12, m, suffix)
+end
+
+--- The label under an hour of the day in the "when you read" chart: "6 AM" or "06".
+function Core.hourLabel(hour, twelve_hour)
+    if not twelve_hour then return string.format("%02d", hour) end
+    local h12 = hour % 12
+    if h12 == 0 then h12 = 12 end
+    return string.format("%d %s", h12, hour < 12 and "AM" or "PM")
+end
+
+--- Where a book stands. `book` = { secs, read_pages, covered (the share of the book its read pages make up,
+--- 0..1), progress (0..1, the place last read) }. Returns { progress, per_page (seconds, or nil), per_hour
+--- (pages, or nil), left (seconds, or nil when nothing says) }. The time left is the book's own pace over what
+--- is left of it: seconds per share of the book read, times the share still ahead.
+function Core.bookPace(book)
+    local secs = book.secs or 0
+    local progress = math.min(math.max(book.progress or 0, 0), 1)
+    local out = { progress = progress }
+    local pages = book.read_pages or 0
+    if pages > 0 and secs > 0 then
+        out.per_page = secs / pages
+        out.per_hour = pages * 3600 / secs
+    end
+    local covered = book.covered or 0
+    if secs >= Core.COUNTED_SECONDS and covered > 0 then
+        if progress >= 1 then
+            out.left = 0
+        else
+            out.left = floor(secs / math.min(covered, 1) * (1 - progress) + 0.5)
+        end
+    end
+    return out
+end
+
+--- Days until a book is done at `daily` seconds of reading a day (the last two weeks' average), or nil.
+function Core.daysToFinish(left_secs, daily_secs)
+    if not left_secs or left_secs <= 0 or not daily_secs or daily_secs < 60 then return nil end
+    return math.max(1, math.ceil(left_secs / daily_secs))
+end
+
+--- A chart of the fortnight ending `today` from a days map (the Book tab draws one book's days with it).
+function Core.chartCells(days, today)
+    local cells = {}
+    local week_start = today - Core.weekday(today)
+    for i = 1, Core.CHART_DAYS do
+        local day = today - (Core.CHART_DAYS - i)
+        local v = days and days[day]
+        cells[i] = {
+            day = day,
+            seconds = v and v.secs or 0,
+            letter = Core.weekdayLetter(day),
+            date = Core.dayOfMonth(day),
+            today = day == today,
+            this_week = day >= week_start and day <= today,
+        }
+    end
+    return cells
+end
+
+--- The pages the page buttons walk through, in order: Overview, Book, Calendar, every page of Books, Totals.
+function Core.sequence(book_pages)
+    local seq = { { tab = "overview" }, { tab = "book" }, { tab = "calendar" } }
+    for p = 1, math.max(1, book_pages or 1) do seq[#seq + 1] = { tab = "books", page = p } end
+    seq[#seq + 1] = { tab = "totals" }
+    return seq
+end
+
+--- The page `delta` steps from (tab, page) in that walk; it wraps at both ends.
+function Core.stepSequence(seq, tab, page, delta)
+    local at = 1
+    for i, s in ipairs(seq) do
+        if s.tab == tab and (s.page or 1) == (page or 1) then at = i break end
+        if s.tab == tab then at = i end
+    end
+    local to = (at - 1 + delta) % #seq + 1
+    return seq[to].tab, seq[to].page or 1
+end
+
 return Core

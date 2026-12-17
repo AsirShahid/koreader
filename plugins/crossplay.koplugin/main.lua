@@ -60,6 +60,7 @@ local Power = require("crossplay_power")
 local Caps = require("crossplay_device")
 local SyncAll = require("crossplay_syncall")
 local Dictionary = require("crossplay_dict")
+local OneStats = require("crossplay_stats")
 
 -- Home-screen defaults (crossplay_home.lua) at load time, before any plugin's init runs: Kinda reads its
 -- update-check setting in its own init.
@@ -159,6 +160,9 @@ function CrossPlay:init()
     pcall(KindaFix.installReaderSwipeZones)
     -- Verta reading UX defaults (partial rerender off, gesture-anchored highlights, faster long-hold).
     pcall(ReaderUX.install, require("device"))
+    -- One Reading Stats screen: KOReader's five statistics screens, Kinda's Reading stats and Bookshelf's streak
+    -- and calendar all open it (crossplay_stats.lua).
+    pcall(OneStats.install, self, UIManager)
     -- The Kinda settings CrossPlay writes still exist (crossplay_kinda.lua), and the hooks whose target loads
     -- later (Bookshelf's start menu, the caches the book sync drops) are waiting until it does (crossplay_hooks.lua).
     pcall(KindaFix.probeSettings)

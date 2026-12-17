@@ -392,6 +392,238 @@ do
     T.ok(dt < 1.0, string.format("big database loads in under 1 s of CPU (%.2f s)", dt))
 end
 
+-- The one screen: periods, records, months, a book's pace --------------------------------------------
+do
+    local today = civil(2026, 11, 18) -- a Wednesday
+    local days = {
+        [today] = { secs = 960, pages = 13 }, [today - 1] = { secs = 1200, pages = 10 },
+        [today - 2] = { secs = 59, pages = 1 },                      -- under a minute: time counts, the day does not
+        [civil(2026, 11, 10)] = { secs = 900, pages = 10 }, [civil(2026, 11, 9)] = { secs = 300, pages = 5 },
+        [civil(2026, 10, 31)] = { secs = 3600, pages = 40 }, [civil(2025, 12, 31)] = { secs = 600, pages = 6 },
+        [today + 1] = { secs = 5000, pages = 50 },                   -- tomorrow (a clock that was wrong): never counted
+    }
+    local P = Core.periods(days, today)
+    T.eq(#P, 8, "eight periods")
+    T.eq({ P[1].key, P[2].key, P[3].key, P[4].key, P[5].key, P[6].key, P[7].key, P[8].key },
+        { "today", "yesterday", "week", "last_week", "month", "last_month", "year", "all" }, "in the order they are shown")
+    T.eq({ P.today.secs, P.today.pages, P.today.days }, { 960, 13, 1 }, "today")
+    T.eq({ P.yesterday.secs, P.yesterday.pages }, { 1200, 10 }, "yesterday")
+    T.eq({ P.week.secs, P.week.pages, P.week.days }, { 2219, 24, 2 }, "this week is Sunday through today; a 59 s day adds time, not a day")
+    T.eq({ P.last_week.secs, P.last_week.pages, P.last_week.days }, { 1200, 15, 2 }, "last week is the seven days before")
+    T.eq({ P.month.secs, P.month.days }, { 3419, 4 }, "this month starts on the 1st")
+    T.eq({ P.last_month.secs, P.last_month.days }, { 3600, 1 }, "last month ends the day before it")
+    T.eq({ P.year.secs, P.year.days }, { 7019, 5 }, "this year starts 1 January")
+    T.eq({ P.all.secs, P.all.pages, P.all.days }, { 7619, 85, 6 }, "all time stops at today")
+    local jan = Core.periods(days, civil(2026, 1, 1))
+    T.eq({ jan.last_month.secs, jan.year.secs, jan.all.secs }, { 600, 0, 600 }, "on 1 January last month is December of last year")
+
+    local R = Core.records(days, today)
+    T.eq({ R.best.day, R.best.secs }, { civil(2026, 10, 31), 3600 }, "best day")
+    T.eq({ R.longest.len, R.longest.from, R.longest.to }, { 2, today - 1, today }, "longest streak: the later of two equal runs")
+    T.eq({ R.days_read, R.total_secs, R.total_pages }, { 6, 7619, 85 }, "days read, and the totals up to today")
+    T.eq(R.first_day, civil(2025, 12, 31), "the first counted day")
+    T.eq(R.avg_read_day, math.floor(7619 / 6), "average on a day with reading")
+    local none = Core.records({}, today)
+    T.ok(none.best == nil and none.longest == nil and none.days_read == 0 and none.first_day == nil and none.avg_read_day == 0, "no reading: no records")
+    local short = Core.records({ [today] = { secs = 30, pages = 1 } }, today)
+    T.ok(short.days_read == 0 and short.first_day == today and short.longest == nil and short.best.secs == 30,
+        "a day under a minute is no streak, but it is where the reading began")
+    local run = {}
+    for ago = 0, 9 do run[today - ago] = { secs = 600, pages = 5 } end
+    run[today - 20] = { secs = 9000, pages = 5 }
+    local RR = Core.records(run, today)
+    T.eq({ RR.longest.len, RR.longest.from, RR.longest.to, RR.best.secs }, { 10, today - 9, today, 9000 }, "a ten day run, and a best day outside it")
+
+    T.eq({ Core.sumDays(days, nil, nil) }, { 12619, 135, 7 }, "sumDays with both ends open takes everything")
+    T.eq({ Core.sumDays(nil, 1, 2) }, { 0, 0, 0 }, "sumDays of nothing")
+end
+
+do
+    local g = Core.monthGrid(2026, 11) -- November 2026 starts on a Sunday
+    T.eq({ #g.weeks, g.first, g.last }, { 5, civil(2026, 11, 1), civil(2026, 11, 30) }, "November 2026: five weeks")
+    T.eq({ g.weeks[1][1], g.weeks[1][7], g.weeks[5][2], g.weeks[5][3] }, { civil(2026, 11, 1), civil(2026, 11, 7), civil(2026, 11, 30), false },
+        "it starts in the first column and ends on a Monday")
+    local d = Core.monthGrid(2026, 12) -- starts on a Tuesday
+    T.eq({ #d.weeks, d.weeks[1][1], d.weeks[1][2], d.weeks[1][3] }, { 5, false, false, civil(2026, 12, 1) }, "December 2026 starts in the third column")
+    local a = Core.monthGrid(2026, 8) -- starts on a Saturday, 31 days: six weeks
+    T.eq({ #a.weeks, a.weeks[1][7], a.weeks[6][2], a.weeks[6][3] }, { 6, civil(2026, 8, 1), civil(2026, 8, 31), false }, "August 2026 needs six weeks")
+    local f = Core.monthGrid(2026, 2) -- starts on a Sunday, 28 days: four weeks
+    T.eq({ #f.weeks, f.weeks[4][7] }, { 4, civil(2026, 2, 28) }, "February 2026 fits four weeks")
+    T.eq(Core.monthGrid(2028, 2).last, civil(2028, 2, 29), "a leap February")
+    local cells = 0
+    for _i, week in ipairs(a.weeks) do for c = 1, 7 do if week[c] then cells = cells + 1 end end end
+    T.eq(cells, 31, "every day of the month is in the grid once")
+    T.eq({ Core.monthShift(2026, 12, 1) }, { 2027, 1 }, "the month after December")
+    T.eq({ Core.monthShift(2026, 1, -1) }, { 2025, 12 }, "the month before January")
+    T.eq({ Core.monthShift(2026, 5, -17) }, { 2024, 12 }, "seventeen months back")
+    T.eq(Core.monthStart(civil(2026, 11, 18)), civil(2026, 11, 1), "monthStart")
+    T.eq(Core.monthName(12), "December", "monthName")
+    T.eq(Core.formatLongDay(civil(2026, 12, 16)), "Wed 16 Dec 2026", "formatLongDay")
+    T.eq(Core.formatDayYear(civil(2026, 12, 16), 2026), "16 Dec", "formatDayYear in this year")
+    T.eq(Core.formatDayYear(civil(2025, 12, 16), 2026), "16 Dec 2025", "formatDayYear in another year")
+end
+
+do
+    T.eq({ Core.heat(nil), Core.heat(0), Core.heat(59), Core.heat(60), Core.heat(899), Core.heat(900), Core.heat(1799), Core.heat(1800),
+           Core.heat(3599), Core.heat(3600), Core.heat(86400) }, { 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4 }, "calendar shades: under 15, under 30, under 60, an hour or more")
+    T.eq({ Core.shortDuration(0), Core.shortDuration(59), Core.shortDuration(60), Core.shortDuration(3540), Core.shortDuration(3600),
+           Core.shortDuration(3900), Core.shortDuration(7200), Core.shortDuration(nil) }, { "0m", "0m", "1m", "59m", "1h", "1h 5m", "2h", "0m" }, "shortDuration")
+    T.eq({ Core.clockText(0, false), Core.clockText(605, false), Core.clockText(1439, false) }, { "0:00", "10:05", "23:59" }, "24 hour clock")
+    T.eq({ Core.clockText(0, true), Core.clockText(605, true), Core.clockText(720, true), Core.clockText(1210, true) },
+        { "12:00 AM", "10:05 AM", "12:00 PM", "8:10 PM" }, "12 hour clock")
+    T.eq({ Core.hourLabel(0, false), Core.hourLabel(18, false), Core.hourLabel(0, true), Core.hourLabel(6, true), Core.hourLabel(12, true), Core.hourLabel(18, true) },
+        { "00", "18", "12 AM", "6 AM", "12 PM", "6 PM" }, "hour labels")
+end
+
+do
+    -- 30 minutes over 20 pages that are a tenth of the book, now at 25%: the rest takes 30 min / 0.1 * 0.75.
+    local p = Core.bookPace({ secs = 1800, read_pages = 20, covered = 0.1, progress = 0.25 })
+    T.eq({ p.per_page, p.per_hour, p.left, p.progress }, { 90, 40, 13500, 0.25 }, "a book's pace and the time left")
+    T.eq(Core.bookPace({ secs = 1800, read_pages = 20, covered = 0.1, progress = 1 }).left, 0, "at the end nothing is left")
+    T.eq(Core.bookPace({ secs = 1800, read_pages = 20, covered = 0.1, progress = 1.7 }).progress, 1, "progress is held to 100%")
+    T.eq(Core.bookPace({ secs = 30, read_pages = 1, covered = 0.01, progress = 0.01 }).left, nil, "under a minute of reading says nothing about the rest")
+    T.eq(Core.bookPace({ secs = 1800, read_pages = 20, covered = 0, progress = 0.2 }).left, nil, "no page count, no estimate")
+    local z = Core.bookPace({ secs = 0, read_pages = 0, covered = 0, progress = 0 })
+    T.ok(z.per_page == nil and z.per_hour == nil and z.left == nil and z.progress == 0, "an unread book has no pace")
+    T.eq(Core.bookPace({ secs = 600, read_pages = 5, covered = 3, progress = 0.5 }).left, 300, "pages read twice over do not make the book longer")
+    T.eq({ Core.daysToFinish(13500, 1800), Core.daysToFinish(60, 1800), Core.daysToFinish(13500, 59), Core.daysToFinish(0, 1800), Core.daysToFinish(nil, 1800) },
+        { 8, 1, nil, nil, nil }, "days to finish at a daily pace")
+end
+
+do
+    local today = civil(2026, 11, 18)
+    local cells = Core.chartCells({ [today] = { secs = 600, pages = 3 }, [today - 13] = { secs = 60, pages = 1 }, [today - 14] = { secs = 999, pages = 1 } }, today)
+    T.eq({ #cells, cells[1].seconds, cells[14].seconds, cells[13].seconds }, { 14, 60, 600, 0 }, "chartCells: the fortnight ending today, nothing older")
+    T.ok(cells[14].today and cells[14].this_week and cells[11].this_week and not cells[10].this_week and cells[14].letter == "W" and cells[14].date == 18,
+        "chartCells mark today and this week as the tally's chart does")
+    T.eq(#Core.chartCells(nil, today), 14, "chartCells of nothing")
+
+    local seq = Core.sequence(3)
+    T.eq(#seq, 7, "the walk: Overview, Book, Calendar, three pages of Books, Totals")
+    T.eq({ Core.stepSequence(seq, "overview", 1, 1) }, { "book", 1 }, "forward from Overview")
+    T.eq({ Core.stepSequence(seq, "calendar", 1, 1) }, { "books", 1 }, "forward from Calendar is the first page of Books")
+    T.eq({ Core.stepSequence(seq, "books", 1, 1) }, { "books", 2 }, "forward inside Books")
+    T.eq({ Core.stepSequence(seq, "books", 3, 1) }, { "totals", 1 }, "forward from the last page of Books")
+    T.eq({ Core.stepSequence(seq, "totals", 1, 1) }, { "overview", 1 }, "forward from Totals wraps to Overview")
+    T.eq({ Core.stepSequence(seq, "overview", 1, -1) }, { "totals", 1 }, "back from Overview wraps to Totals")
+    T.eq({ Core.stepSequence(seq, "totals", 1, -1) }, { "books", 3 }, "back from Totals is the last page of Books")
+    T.eq({ Core.stepSequence(seq, "books", 9, 1) }, { "totals", 1 }, "a page past the end counts as the last")
+    T.eq(#Core.sequence(0), 5, "Books always has a page")
+end
+
+-- The one screen's reads: loadAll, a day, a book's days ------------------------------------------------
+local one
+do
+    local conn, path = newDb("one.sqlite3")
+    one = path
+    addBook(conn, 1, "Alpha")
+    addBook(conn, 2, "Beta")
+    addBook(conn, 3, "Tiny")
+    addBook(conn, 4, "Late")
+    addBook(conn, 5, "Unread")
+    conn:exec("UPDATE book SET authors = 'Ann Author', highlights = 3, notes = 1 WHERE id = 1")
+    conn:exec("UPDATE book SET authors = 'N/A' WHERE id = 2")
+    local list = {}
+    -- Alpha: today (the 18th, local) ten pages from 10:00 local, yesterday ten more from 20:00, and page 11 again today at 11:00.
+    for k = 0, 9 do list[#list + 1] = { 1, 1 + k, utc(2026, 11, 18, 8, 0) + k * 61, 60, 200 } end
+    for k = 0, 9 do list[#list + 1] = { 1, 11 + k, utc(2026, 11, 17, 18, 0) + k * 121, 120, 200 } end
+    list[#list + 1] = { 1, 11, utc(2026, 11, 18, 9, 0), 30, 200 }
+    -- Beta: five pages on the 9th when it had 100 pages, its last ten on the 10th when it had 50. Finished.
+    for k = 0, 4 do list[#list + 1] = { 2, 1 + k, utc(2026, 11, 9, 10, 0) + k * 61, 60, 100 } end
+    for k = 0, 9 do list[#list + 1] = { 2, 41 + k, utc(2026, 11, 10, 10, 0) + k * 91, 90, 50 } end
+    -- Tiny: 30 seconds at 23:30 local today. Late: five minutes at 00:30 local today (22:30 UTC the day before).
+    list[#list + 1] = { 3, 1, utc(2026, 11, 18, 21, 30), 30, 10 }
+    list[#list + 1] = { 4, 3, utc(2026, 11, 17, 22, 30), 300, 30 }
+    addRows(conn, list)
+    conn:close()
+end
+
+do
+    DB.path_override = one
+    local d, kind, msg = DB.loadAll({ now = NOW, modifier = MOD })
+    T.ok(d ~= nil, "loadAll reads the fixture" .. (d and "" or (" (" .. tostring(kind) .. ": " .. tostring(msg) .. ")")))
+    local today = civil(2026, 11, 18)
+    T.eq({ d.today, d.now }, { today, NOW }, "today and now")
+    T.eq({ d.tally:weekSeconds(), d.tally:streak() }, { 2160, 2 }, "the tally comes with it")
+    T.eq({ d.days[today].secs, d.days[today].pages }, { 960, 13 }, "today: four reads of three books, each book's pages counted once")
+    T.eq({ d.days[today - 1].secs, d.days[today - 1].pages }, { 1200, 10 }, "yesterday")
+    T.eq({ d.days[civil(2026, 11, 10)].secs, d.days[civil(2026, 11, 9)].pages }, { 900, 5 }, "the 10th and the 9th")
+    local n = 0
+    for _day in pairs(d.days) do n = n + 1 end
+    T.eq(n, 4, "four days with reading")
+    local P = Core.periods(d.days, d.today)
+    T.eq({ P.all.secs, P.all.pages, P.all.days, P.week.secs, P.last_week.secs }, { 3360, 38, 4, 2160, 1200 }, "periods from the database")
+
+    T.eq(#d.books, 4, "four books with reading time (the unread one is left out)")
+    T.eq({ d.books[1].title, d.books[2].title, d.books[3].title, d.books[4].title }, { "Tiny", "Alpha", "Late", "Beta" }, "the one read last first")
+    local alpha, beta, tiny, late = d.books[2], d.books[4], d.books[1], d.books[3]
+    T.eq({ alpha.secs, alpha.read_pages, alpha.page, alpha.total }, { 1830, 20, 11, 200 }, "Alpha: its time, its distinct pages, and the place read last")
+    T.ok(math.abs(alpha.covered - 0.1) < 1e-9 and math.abs(alpha.progress - 0.055) < 1e-9, "Alpha covers a tenth of the book and stands at 5.5%")
+    T.eq({ alpha.first, alpha.last, alpha.finished, alpha.authors, alpha.highlights, alpha.notes }, { today - 1, today, nil, "Ann Author", 3, 1 },
+        "Alpha: started yesterday, read today, not finished")
+    T.ok(math.abs(Core.bookPace(alpha).left - 17294) <= 1, "Alpha: about 4 hr 48 min left at its own pace")
+    T.eq({ beta.secs, beta.read_pages, beta.progress, beta.finished, beta.authors }, { 1200, 15, 1, civil(2026, 11, 10), nil },
+        "Beta: finished on the 10th; an author of N/A is no author")
+    T.ok(math.abs(beta.covered - 0.25) < 1e-9, "Beta: pages read under two page counts each count for their share (5/100 + 10/50)")
+    T.eq({ tiny.secs, late.secs, late.first, late.last }, { 30, 300, today, today }, "a read after midnight local time belongs to that day")
+    T.eq({ d.hours[0], d.hours[10], d.hours[11], d.hours[12], d.hours[20], d.hours[23], d.hours[9] }, { 300, 600, 30, 1200, 1200, 30, nil },
+        "the hours of the day, local time")
+
+    local det = DB.dayDetail(today, { now = NOW, modifier = MOD })
+    T.eq({ det.secs, det.pages, #det.books }, { 960, 13, 3 }, "a day: its time, its pages, its books")
+    T.eq({ det.books[1].title, det.books[2].title, det.books[3].title }, { "Late", "Alpha", "Tiny" }, "the book read first on top")
+    T.eq({ det.books[1].from, det.books[1].to, det.books[2].from, det.books[2].to, det.books[3].from }, { 30, 35, 600, 660, 1410 },
+        "from and to, in minutes after local midnight")
+    T.eq({ det.books[2].secs, det.books[2].pages }, { 630, 11 }, "Alpha that day")
+    T.eq({ det.hours[0], det.hours[10], det.hours[11], det.hours[23], det.hours[20] }, { 300, 600, 30, 30, nil }, "that day's hours")
+    local y = DB.dayDetail(today - 1, { now = NOW, modifier = MOD })
+    T.eq({ y.secs, #y.books, y.books[1].title, y.books[1].from, y.hours[20] }, { 1200, 1, "Alpha", 1200, 1200 }, "yesterday holds only what was read then")
+    local e = DB.dayDetail(today - 3, { now = NOW, modifier = MOD })
+    T.eq({ e.secs, e.pages, #e.books }, { 0, 0, 0 }, "a day with no reading is empty, not an error")
+
+    local bd, counted = DB.bookDays(1, { now = NOW, modifier = MOD })
+    T.eq({ bd[today].secs, bd[today].pages, bd[today - 1].secs, counted }, { 630, 11, 1200, 2 }, "a book's days")
+    local td, tcounted = DB.bookDays(3, { now = NOW, modifier = MOD })
+    T.eq({ td[today].secs, tcounted }, { 30, 0 }, "a day under a minute is there but does not count")
+    local nd, ncounted = DB.bookDays(999, { now = NOW, modifier = MOD })
+    T.ok(next(nd) == nil and ncounted == 0, "a book that is not there has no days")
+    local sd = DB.bookDays("1; DROP TABLE book", { now = NOW, modifier = MOD })
+    T.ok(sd ~= nil and next(sd) == nil and DB.loadAll({ now = NOW, modifier = MOD }) ~= nil, "an id that is not a number reads nothing and harms nothing")
+
+    -- In another time zone the same rows fall on other days.
+    local w = DB.loadAll({ now = NOW, modifier = "-5 hours" })
+    T.eq({ w.days[today].secs, w.days[today - 1].secs }, { 660, 1500 }, "UTC-5: the read just after midnight falls on the day before, the late one stays")
+
+    DB.path_override = tmp .. "/does-not-exist.sqlite3"
+    local m1, k1 = DB.loadAll({ now = NOW, modifier = MOD })
+    local m2, k2 = DB.dayDetail(today, { now = NOW, modifier = MOD })
+    local m3, k3 = DB.bookDays(1, { now = NOW, modifier = MOD })
+    T.ok(m1 == nil and k1 == "missing" and m2 == nil and k2 == "missing" and m3 == nil and k3 == "missing", "no database: every read says missing")
+    DB.path_override = tmp .. "/junk.sqlite3"
+    local j1, jk1 = DB.loadAll({ now = NOW, modifier = MOD })
+    local j2, jk2 = DB.dayDetail(today, { now = NOW, modifier = MOD })
+    T.ok(j1 == nil and jk1 == "unreadable" and j2 == nil and jk2 == "unreadable", "a file that is not a database: unreadable")
+    DB.path_override = one
+    local c1, ck1 = DB.loadAll({ now = 1000, modifier = MOD })
+    T.ok(c1 == nil and ck1 == "no_date", "an unset clock: no date")
+end
+
+do
+    -- Speed of the whole read on the big database made above (three years, 150k rows).
+    DB.path_override = tmp .. "/big.sqlite3"
+    local t0 = os.clock()
+    local d = DB.loadAll({ now = NOW, modifier = MOD })
+    local dt = os.clock() - t0
+    print(string.format("TIME loadAll of 150000 rows: %.3fs CPU", dt))
+    T.ok(d ~= nil and #d.books == 1 and d.books[1].read_pages == 400, "big database: loadAll reads it")
+    T.ok(dt < 2.5, string.format("big database: the whole read takes under 2.5 s of CPU (%.2f s)", dt))
+    t0 = os.clock()
+    local det = DB.dayDetail(d.today - 100, { now = NOW, modifier = MOD }) -- its rows end 54 days before now
+    local dt2 = os.clock() - t0
+    print(string.format("TIME dayDetail on 150000 rows: %.3fs CPU", dt2))
+    T.ok(det ~= nil and det.secs > 0 and dt2 < 0.2, string.format("big database: a day is read through the index (%.3f s)", dt2))
+end
+
 DB.path_override = nil
 os.execute("rm -rf '" .. tmp .. "'")
 T.done()

@@ -66,6 +66,7 @@ UIManager:scheduleIn(1.5, function()
     local Updater = require("crossplay_updater")
     local KindaFix = require("crossplay_kinda")
     local Books = require("crossplay_books")
+    local OneStats = require("crossplay_stats")
     local ShelfTweaks = require("crossplay_shelf_tweaks")
     local Home = require("crossplay_home")
     local fm = FM.instance
@@ -392,6 +393,14 @@ UIManager:scheduleIn(1.5, function()
             pre = function() table.insert(Hooks.SPECS["kinda.control_centre"].text, "_no_such_panel_") end,
             post = function() table.remove(Hooks.SPECS["kinda.control_centre"].text) end,
             run = function() KindaFix.installControlCentre() end, want = '"_no_such_panel_" not in control_centre' },
+        -- Kinda's Reading stats opens the one Reading Stats screen (crossplay_stats.lua): its show is gone, or a
+        -- caller no longer asks the module at the tap (it would keep Kinda's own show and miss the wrapper).
+        { id = "kinda.reading_stats", mods = { ["kinda/reading_stats"] = without("kinda/reading_stats", { "show" }) },
+            run = function() OneStats.installKinda() end, want = "reading_stats.show missing" },
+        { id = "kinda.reading_stats", label = "(a caller keeps its own copy)", mods = {},
+            pre = function() Hooks.SPECS["kinda.reading_stats"].text_in["kinda/library_menu"][1] = "_asks_at_the_tap_" end,
+            post = function() Hooks.SPECS["kinda.reading_stats"].text_in["kinda/library_menu"][1] = 'require("kinda/reading_stats").show()' end,
+            run = function() OneStats.installKinda() end, want = '"_asks_at_the_tap_" not in library_menu' },
         -- The module itself is gone (renamed upstream): the plugin is loaded, the file is not there.
         { id = "kinda.before_you_go", label = "(module renamed)", mods = {},
             pre = function() Hooks.SPECS["kinda.before_you_go"].module = "kinda/before_you_go_renamed" end,

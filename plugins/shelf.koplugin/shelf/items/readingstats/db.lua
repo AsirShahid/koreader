@@ -122,4 +122,168 @@ function DB.load(opts)
     return a, b, c
 end
 
+-- The whole picture, for the one Reading Stats screen ------------------------------------------------
+
+local function dayExpr(mod, col)
+    return string.format("strftime('%%Y-%%m-%%d', %s, 'unixepoch', '%s')", col or "start_time", mod)
+end
+
+--- Opens the database after the same checks as DB.load. Returns conn, now, mod or nil, kind, message.
+local function ready(opts)
+    opts = opts or {}
+    local path = DB.path()
+    local now = opts.now or DB.now_override or os.time()
+    local mod = opts.modifier or DB.modifier or "localtime"
+    local attr = lfs.attributes(path)
+    if not attr or attr.mode ~= "file" or attr.size == 0 then
+        return nil, "missing", "No reading statistics have been recorded yet."
+    end
+    if now < MIN_SANE_TIME then
+        return nil, "no_date", "The date on this device has not been set."
+    end
+    local conn, oerr = open(path)
+    if not conn then return nil, "unreadable", "The statistics database could not be opened: " .. tostring(oerr) end
+    return conn, now, mod
+end
+
+local function guarded(conn, fn)
+    local ok, a, b, c = pcall(fn)
+    conn:close()
+    if not ok then return nil, "unreadable", "The statistics database could not be read: " .. tostring(a):gsub("\n.*", "") end
+    return a, b, c
+end
+
+--[[--
+Everything the screen shows that does not depend on which day or book is looked at, in one read:
+
+    today, now      the day number and the time the read was made at
+    tally           the Core tally (this week, the streak, the fortnight chart, books finished this year)
+    days            { [day] = { secs, pages } } for every day with reading, all time
+    books           every book with reading time, the one read last first:
+                    { id, title, authors, md5, secs, read_pages, covered, first, last (day numbers), progress,
+                      page, total, finished (the day its last page was last reached, or nil), highlights, notes }
+    hours           { [0..23] = seconds } over the last DB.HOURS_DAYS days: when in the day the reading happens
+
+Pages of a day are the distinct pages of each book read that day. A book's `covered` is the share of it its
+read pages make up (each distinct page counts 1 / the page count it was read under, so a book re-rendered
+at another font size still adds up), and `progress` is the place of the row read last. Returns the table, or
+nil plus a kind and a message exactly as DB.load does.
+]]
+DB.HOURS_DAYS = 90
+
+function DB.loadAll(opts)
+    local tally, kind, msg = DB.load(opts)
+    if not tally then return nil, kind, msg end
+    local conn, now, mod = ready(opts)
+    if not conn then return nil, now, mod end
+    return guarded(conn, function()
+        local data = { today = tally.today, now = now, tally = tally, days = {}, books = {}, hours = {} }
+        local d = dayExpr(mod)
+        for _i, r in ipairs(rows(conn, string.format(
+            "SELECT d, SUM(dur), COUNT(*) FROM (SELECT %s AS d, id_book, page, SUM(duration) AS dur " ..
+            "FROM page_stat_data GROUP BY d, id_book, page) GROUP BY d", d))) do
+            local day = Core.parseDay(r[1])
+            if day and day <= data.today and (r[2] or 0) > 0 then
+                data.days[day] = { secs = math.min(r[2], Core.SECONDS_PER_DAY), pages = r[3] or 0 }
+            end
+        end
+
+        local covered, last, finished = {}, {}, {}
+        for _i, r in ipairs(rows(conn,
+            "SELECT id_book, SUM(1.0 / total_pages) FROM (SELECT DISTINCT id_book, page, total_pages " ..
+            "FROM page_stat_data WHERE total_pages > 0 AND duration > 0) GROUP BY id_book")) do
+            covered[r[1]] = r[2]
+        end
+        -- SQLite hands back the other columns of the row MAX() came from.
+        for _i, r in ipairs(rows(conn,
+            "SELECT id_book, page, total_pages, MAX(start_time) FROM page_stat_data GROUP BY id_book")) do
+            last[r[1]] = { page = r[2] or 0, total = r[3] or 0 }
+        end
+        for _i, r in ipairs(rows(conn, string.format(
+            "SELECT id_book, %s FROM page_stat_data WHERE total_pages > 0 AND page >= total_pages GROUP BY id_book",
+            dayExpr(mod, "MAX(start_time)")))) do
+            finished[r[1]] = Core.parseDay(r[2])
+        end
+        for _i, r in ipairs(rows(conn, string.format(
+            "SELECT b.id, b.title, b.authors, b.md5, b.highlights, b.notes, SUM(p.duration), COUNT(DISTINCT p.page), " ..
+            "%s, %s, MAX(p.start_time) AS latest " ..
+            "FROM page_stat_data p JOIN book b ON b.id = p.id_book GROUP BY b.id HAVING SUM(p.duration) > 0 " ..
+            "ORDER BY latest DESC, b.id DESC", dayExpr(mod, "MIN(p.start_time)"), dayExpr(mod, "MAX(p.start_time)")))) do
+            local at = last[r[1]] or { page = 0, total = 0 }
+            local authors = type(r[3]) == "string" and r[3] ~= "" and r[3] ~= "N/A" and Core.cleanTitle(r[3]) or nil
+            data.books[#data.books + 1] = {
+                id = r[1], title = Core.cleanTitle(r[2]), authors = authors, md5 = r[4],
+                highlights = tonumber(r[5]) or 0, notes = tonumber(r[6]) or 0,
+                secs = r[7] or 0, read_pages = r[8] or 0, covered = math.min(covered[r[1]] or 0, 1),
+                first = Core.parseDay(r[9]), last = Core.parseDay(r[10]),
+                page = at.page, total = at.total,
+                progress = at.total > 0 and math.min(at.page / at.total, 1) or 0,
+                finished = finished[r[1]],
+            }
+        end
+
+        for _i, r in ipairs(rows(conn, string.format(
+            "SELECT CAST(strftime('%%H', start_time, 'unixepoch', '%s') AS INTEGER) AS h, SUM(duration) " ..
+            "FROM page_stat_data WHERE start_time >= %d AND start_time <= %d GROUP BY h",
+            mod, now - DB.HOURS_DAYS * Core.SECONDS_PER_DAY, now + 2 * Core.SECONDS_PER_DAY))) do
+            if r[1] and r[1] >= 0 and r[1] <= 23 then data.hours[r[1]] = r[2] or 0 end
+        end
+        return data
+    end)
+end
+
+--- One day: { day, secs, pages, hours = { [0..23] = seconds }, books = { { id, title, secs, pages, from, to
+--- (minutes after midnight of its first row and of the end of its last) } } }, the book read first on top.
+function DB.dayDetail(day, opts)
+    local conn, now, mod = ready(opts)
+    if not conn then return nil, now, mod end
+    return guarded(conn, function()
+        local y, m, dd = Core.civilFromDays(day)
+        local key = string.format("%04d-%02d-%02d", y, m, dd)
+        -- The index is on start_time: two days either side of the day in UTC covers every time zone.
+        local from, to = (day - 2) * Core.SECONDS_PER_DAY, (day + 3) * Core.SECONDS_PER_DAY
+        local where = string.format("start_time >= %d AND start_time < %d AND %s = '%s'", from, to, dayExpr(mod), key)
+        local out = { day = day, secs = 0, pages = 0, hours = {}, books = {} }
+        local function minutes(col)
+            return string.format("CAST(strftime('%%H', %s, 'unixepoch', '%s') AS INTEGER) * 60 + " ..
+                "CAST(strftime('%%M', %s, 'unixepoch', '%s') AS INTEGER)", col, mod, col, mod)
+        end
+        for _i, r in ipairs(rows(conn, string.format(
+            "SELECT b.id, b.title, SUM(p.duration), COUNT(DISTINCT p.page), %s, %s, MIN(p.start_time) AS first " ..
+            "FROM page_stat_data p JOIN book b ON b.id = p.id_book WHERE %s GROUP BY b.id HAVING SUM(p.duration) > 0 " ..
+            "ORDER BY first", minutes("MIN(p.start_time)"), minutes("MAX(p.start_time + p.duration)"),
+            (where:gsub("start_time", "p.start_time"))))) do
+            out.books[#out.books + 1] = { id = r[1], title = Core.cleanTitle(r[2]), secs = r[3] or 0, pages = r[4] or 0,
+                from = r[5] or 0, to = r[6] or 0 }
+            out.secs = out.secs + (r[3] or 0)
+            out.pages = out.pages + (r[4] or 0)
+        end
+        for _i, r in ipairs(rows(conn, string.format(
+            "SELECT CAST(strftime('%%H', start_time, 'unixepoch', '%s') AS INTEGER) AS h, SUM(duration) " ..
+            "FROM page_stat_data WHERE %s GROUP BY h", mod, where))) do
+            if r[1] and r[1] >= 0 and r[1] <= 23 then out.hours[r[1]] = r[2] or 0 end
+        end
+        return out
+    end)
+end
+
+--- A book's days: { [day] = { secs, pages } }, and how many of them count (a whole minute or more).
+function DB.bookDays(id, opts)
+    local conn, now, mod = ready(opts)
+    if not conn then return nil, now, mod end
+    return guarded(conn, function()
+        local days, counted = {}, 0
+        for _i, r in ipairs(rows(conn, string.format(
+            "SELECT %s AS d, SUM(duration), COUNT(DISTINCT page) FROM page_stat_data WHERE id_book = %d GROUP BY d",
+            dayExpr(mod), tonumber(id) or -1))) do
+            local day = Core.parseDay(r[1])
+            if day and (r[2] or 0) > 0 then
+                days[day] = { secs = r[2], pages = r[3] or 0 }
+                if r[2] >= Core.COUNTED_SECONDS then counted = counted + 1 end
+            end
+        end
+        return days, counted
+    end)
+end
+
 return DB

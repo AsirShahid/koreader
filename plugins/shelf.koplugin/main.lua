@@ -91,6 +91,40 @@ function Shelf:onDispatcherRegisterActions()
     Dispatcher:registerAction("shelf_apps", { category = "none", event = "ShelfShowApps", title = _("Apps"), general = true })
     Dispatcher:registerAction("shelf_hoops", { category = "none", event = "ShelfShowHoops", title = _("HOOPS"), general = true })
     Dispatcher:registerAction("shelf_rss", { category = "none", event = "ShelfShowRss", title = _("RSS"), general = true })
+    Dispatcher:registerAction("shelf_reading_stats", { category = "none", event = "ShelfShowReadingStats", title = _("Reading Stats"), general = true })
+end
+
+--- The one Reading Stats screen (shelf/items/readingstats/screen.lua), from anywhere: the Apps folder, the action
+-- "Reading Stats", and every other way to statistics that CrossPlay sends here (crossplay_stats.lua).
+-- `opts` = { tab = "overview" | "book" | "calendar" | "day" | "books" | "totals", day = n, book = id }.
+-- One at a time: asked for again while it is up, the screen reads its numbers again and goes to that tab.
+function Shelf:openReadingStats(opts)
+    local StatsScreen = require("shelf/items/readingstats/screen")
+    local live = StatsScreen.live
+    if live then
+        -- Still on screen? (A screen closed without its close call would otherwise swallow every later open.)
+        local shown = false
+        for _i, w in ipairs(UIManager._window_stack or {}) do
+            if w.widget == live then shown = true break end
+        end
+        if not shown then
+            StatsScreen.live = nil
+            live = nil
+        end
+    end
+    if live then
+        live.shelf = self
+        live:reload()
+        live:goTo(opts)
+        return live
+    end
+    return StatsScreen:new{ item_id = "readingstats", title = _("Reading Stats"), shelf = self, start = opts }:show()
+end
+
+function Shelf:onShelfShowReadingStats()
+    local ok, err = pcall(self.openReadingStats, self)
+    if not ok then logger.err("shelf: Reading Stats could not open:", err) end
+    return true
 end
 
 function Shelf:openNews(group, folder)
