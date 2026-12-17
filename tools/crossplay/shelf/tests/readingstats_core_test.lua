@@ -648,8 +648,10 @@ do
     T.eq({ det.books[1].secs, det.books[2].secs, det.books[3].secs }, { 630, 300, 30 }, "... each with its time that day")
     T.eq({ det.books[2].from, det.books[2].to, det.books[1].from, det.books[1].to, det.books[3].from }, { 30, 35, 600, 660, 1410 },
         "from and to, in minutes after local midnight")
-    T.eq({ det.books[1].secs, det.books[1].pages }, { 630, 11 }, "Alpha that day")
+    T.eq({ det.books[1].secs, det.books[1].pages, det.books[1].article }, { 630, 11, false }, "Alpha that day (not an article)")
     T.eq({ det.hours[0], det.hours[10], det.hours[11], det.hours[23], det.hours[20] }, { 300, 600, 30, 30, nil }, "that day's hours")
+    local beta_day = DB.dayDetail(civil(2026, 11, 9), { now = NOW, modifier = MOD })
+    T.eq({ #beta_day.books, beta_day.books[1].title, beta_day.books[1].article }, { 1, "Beta", true }, "Beta (author N/A) is marked an article in dayDetail")
     local y = DB.dayDetail(today - 1, { now = NOW, modifier = MOD })
     T.eq({ y.secs, #y.books, y.books[1].title, y.books[1].from, y.hours[20] }, { 1200, 1, "Alpha", 1200, 1200 }, "yesterday holds only what was read then")
     local e = DB.dayDetail(today - 3, { now = NOW, modifier = MOD })
@@ -729,6 +731,63 @@ do
     print(string.format("TIME rangeDetail on 150000 rows: a week %.3fs, all of it %.3fs CPU", dt3, dt4))
     T.ok(wk ~= nil and #wk.books == 1 and dt3 < 0.3, string.format("big database: a week is read through the index (%.3f s)", dt3))
     T.ok(all ~= nil and #all.books == 1 and all.books[1].pages == 400 and dt4 < 2.5, string.format("big database: all time takes under 2.5 s of CPU (%.2f s)", dt4))
+end
+
+-- Approx duration, tiny duration, best week, time-of-day, weekday profile, and bookBars -------------
+do
+    T.eq({ Core.approxDurationText(0), Core.approxDurationText(45 * 60), Core.approxDurationText(119 * 60),
+           Core.approxDurationText(123 * 60), Core.approxDurationText((4 * 60 + 48) * 60),
+           Core.approxDurationText((8 * 60 + 22) * 60), Core.approxDurationText((14 * 60 + 20) * 60),
+           Core.approxDurationText((23 * 60 + 2) * 60), Core.approxDurationText((23 * 60 + 40) * 60) },
+        { "0 min", "45 min", "1 hr 59 min", "2 hr 5 min", "4 hr 50 min", "8 hr 15 min", "14 hr 30 min", "23 hr", "24 hr" },
+        "approxDurationText rounds multi-hour estimates cleanly")
+    T.eq({ Core.tinyDuration(0), Core.tinyDuration(30), Core.tinyDuration(59), Core.tinyDuration(60), Core.tinyDuration(3900) },
+        { "0m", "30s", "59s", "1m", "1h 5m" }, "tinyDuration shows seconds below one minute")
+    T.eq(Core.truncateText("Short", 10), "Short", "truncateText leaves short strings")
+    T.eq(Core.truncateText("A very long author name", 12), "A very lo...", "truncateText trims long strings")
+    local cyr = "\u{0412}\u{043e}\u{0439}\u{043d}\u{0430} \u{0438} \u{043c}\u{0438}\u{0440}"
+    T.ok(Core.truncateText(cyr, 10):sub(-3) == "...", "truncateText is UTF-8 safe")
+
+    local t = civil(2026, 11, 18) -- Wednesday
+    -- Two equal calendar weeks (Nov 1-7 and Nov 8-14, 1800s each) and a smaller current week (600s).
+    local wdays = {
+        [civil(2026, 11, 2)] = { secs = 1000, pages = 10 }, [civil(2026, 11, 4)] = { secs = 800, pages = 8 },
+        [civil(2026, 11, 8)] = { secs = 900, pages = 9 }, [civil(2026, 11, 14)] = { secs = 900, pages = 9 },
+        [t] = { secs = 600, pages = 6 },
+    }
+    local rw = Core.records(wdays, t)
+    T.eq({ rw.best_week.from, rw.best_week.to, rw.best_week.secs }, { civil(2026, 11, 8), civil(2026, 11, 14), 1800 },
+        "best_week picks the highest Sunday-Saturday week, later on a tie")
+    T.eq(Core.records({}, t).best_week, nil, "best_week is nil with no reading")
+
+    T.eq({ Core.hourSlotText(8, false), Core.hourSlotText(23, false), Core.hourSlotText(8, true), Core.hourSlotText(11, true), Core.hourSlotText(23, true) },
+        { "8:00\u{2013}9:00", "23:00\u{2013}0:00", "8\u{2013}9 AM", "11 AM\u{2013}12 PM", "11 PM\u{2013}12 AM" },
+        "hourSlotText formats 24h and 12h slots")
+    T.eq(Core.timeOfDaySummary({}, false), nil, "timeOfDaySummary of empty hours is nil")
+    T.eq(Core.timeOfDaySummary({ [8] = 1800, [9] = 600 }, false), "Morning 100% \u{00b7} peak 8:00\u{2013}9:00", "single-bucket summary")
+    T.eq(Core.timeOfDaySummary({ [21] = 2000, [8] = 1000 }, true), "Evening 67% \u{00b7} Morning 33% \u{00b7} peak 9\u{2013}10 PM", "multi-bucket 12h summary")
+
+    local wp = Core.weekdayProfile(wdays, t)
+    -- Weekdays: Mon 1000 + Wed 800 + Wed 600 = 2400; Weekend: Sun 900 + Sat 900 = 1800; total = 4200 (57% / 43%).
+    T.eq({ wp.total_secs, wp.weekday_pct, wp.weekend_pct, wp.peak_weekday }, { 4200, 57, 43, 3 }, "weekdayProfile aggregates by weekday")
+    T.eq(Core.weekdaySummary(wp), "Weekdays 57% \u{00b7} Weekends 43% \u{00b7} most on Wednesday", "weekdaySummary")
+    T.eq(Core.weekdaySummary(Core.weekdayProfile({}, t)), nil, "weekdaySummary is nil when empty")
+
+    local empty_bb = Core.bookBars({})
+    T.ok(#empty_bb.bars == 0 and empty_bb.from == nil, "bookBars of nothing is empty")
+    local one_bb = Core.bookBars({ [civil(2026, 10, 2)] = { secs = 2400, pages = 9 }, [civil(2026, 11, 17)] = { secs = 0, pages = 1 } })
+    T.eq({ one_bb.unit, #one_bb.bars, one_bb.from, one_bb.to, one_bb.bars[7].day, one_bb.bars[7].secs },
+        { "day", 7, civil(2026, 10, 2), civil(2026, 10, 2), civil(2026, 10, 2), 2400 },
+        "bookBars ignores 0-second days and pads a 1-day read to 7 days ending on that day")
+    local med_bb = Core.bookBars({ [civil(2026, 10, 1)] = { secs = 600 }, [civil(2026, 10, 20)] = { secs = 1200 } })
+    T.eq({ med_bb.unit, #med_bb.bars, med_bb.bars[1].day, med_bb.bars[20].day },
+        { "day", 20, civil(2026, 10, 1), civil(2026, 10, 20) }, "bookBars: 20-day span as daily bars")
+    local mo_bb = Core.bookBars({ [civil(2026, 3, 5)] = { secs = 600 }, [civil(2026, 6, 10)] = { secs = 1200 } })
+    T.eq({ mo_bb.unit, #mo_bb.bars, mo_bb.bars[1].label, mo_bb.bars[4].label },
+        { "month", 4, "Mar", "Jun" }, "bookBars: multi-month span as monthly bars")
+    local yr_bb = Core.bookBars({ [civil(2023, 1, 5)] = { secs = 600 }, [civil(2026, 6, 10)] = { secs = 1200 } })
+    T.eq({ yr_bb.unit, #yr_bb.bars, yr_bb.bars[1].label, yr_bb.bars[4].label },
+        { "year", 4, "2023", "2026" }, "bookBars: >24-month span as yearly bars")
 end
 
 DB.path_override = nil

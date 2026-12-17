@@ -64,6 +64,7 @@ end
 
 local MONTHS = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" }
 local WEEKDAYS = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" }
+local WEEKDAY_FULL = { "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday" }
 local LETTERS = { "S", "M", "T", "W", "T", "F", "S" }
 
 --- "12 Mar"
@@ -213,6 +214,14 @@ function Core.durationText(seconds)
     if minutes < 60 then return string.format("%d min", minutes) end
     if minutes % 60 == 0 then return string.format("%d hr", minutes / 60) end
     return string.format("%d hr %d min", floor(minutes / 60), minutes % 60)
+end
+
+--- Rounded estimate for multi-hour "about ... left" figures so 23 hr 2 min reads "23 hr".
+function Core.approxDurationText(seconds)
+    local minutes = floor((seconds or 0) / 60 + 0.5)
+    if minutes < 120 then return Core.durationText(minutes * 60) end
+    local step = minutes < 360 and 5 or (minutes < 720 and 15 or (minutes < 1200 and 30 or 60))
+    return Core.durationText(floor(minutes / step + 0.5) * step * 60)
 end
 
 --- A bar's number: minutes up to three digits, whole hours past that so it never runs wider than its column.
@@ -479,17 +488,27 @@ function Core.records(days, today)
     local r = { days_read = 0, total_secs = 0, total_pages = 0, first_day = nil, first_any = list[1] }
     local run, run_from = 0, nil
     local prev
+    local by_week, weeks = {}, {}
     for _i, day in ipairs(list) do
         local v = days[day]
         r.total_secs = r.total_secs + v.secs
         r.total_pages = r.total_pages + (v.pages or 0)
         if not r.best or v.secs >= r.best.secs then r.best = { day = day, secs = v.secs } end
+        local ws = day - Core.weekday(day)
+        if not by_week[ws] then weeks[#weeks + 1] = ws end
+        by_week[ws] = (by_week[ws] or 0) + v.secs
         if v.secs >= Core.COUNTED_SECONDS then
             r.days_read = r.days_read + 1
             r.first_day = r.first_day or day
             if prev and day == prev + 1 then run = run + 1 else run, run_from = 1, day end
             prev = day
             if not r.longest or run >= r.longest.len then r.longest = { len = run, from = run_from, to = day } end
+        end
+    end
+    for _i, ws in ipairs(weeks) do
+        local wsecs = by_week[ws]
+        if not r.best_week or wsecs >= r.best_week.secs then
+            r.best_week = { from = ws, to = math.min(ws + 6, today), secs = wsecs }
         end
     end
     r.first_day = r.first_day or r.first_any
@@ -533,6 +552,12 @@ function Core.shortDuration(seconds)
     return string.format("%dh %dm", floor(minutes / 60), minutes % 60)
 end
 
+--- Like shortDuration, but shows seconds ("30s") instead of "0m" for non-zero sub-minute totals.
+function Core.tinyDuration(seconds)
+    if (seconds or 0) > 0 and seconds < 60 then return string.format("%ds", floor(seconds)) end
+    return Core.shortDuration(seconds)
+end
+
 --- "8:05 PM" or "20:05" from minutes after midnight.
 function Core.clockText(minutes, twelve_hour)
     local h, m = floor(minutes / 60) % 24, minutes % 60
@@ -549,6 +574,158 @@ function Core.hourLabel(hour, twelve_hour)
     local h12 = hour % 12
     if h12 == 0 then h12 = 12 end
     return string.format("%d %s", h12, hour < 12 and "AM" or "PM")
+end
+
+--- A one-hour window: "8:00–9:00" (24h) or "8–9 AM" / "11 AM–12 PM" (12h).
+function Core.hourSlotText(hour, twelve_hour)
+    local hr = (hour or 0) % 24
+    local nh = (hr + 1) % 24
+    if not twelve_hour then return string.format("%d:00\u{2013}%d:00", hr, nh) end
+    local s1 = hr < 12 and "AM" or "PM"
+    local s2 = nh < 12 and "AM" or "PM"
+    local h1 = hr % 12 == 0 and 12 or hr % 12
+    local h2 = nh % 12 == 0 and 12 or nh % 12
+    if s1 == s2 then return string.format("%d\u{2013}%d %s", h1, h2, s1) end
+    return string.format("%d %s\u{2013}%d %s", h1, s1, h2, s2)
+end
+
+--- Plain-English summary of an hours map { [0..23] = seconds }: e.g. "Morning 68% · Evening 32% · peak 8:00–9:00".
+function Core.timeOfDaySummary(hours, twelve_hour)
+    local total, peak_hr, peak_secs = 0, nil, 0
+    local buckets = {
+        { name = "Morning", secs = 0, order = 1 },
+        { name = "Afternoon", secs = 0, order = 2 },
+        { name = "Evening", secs = 0, order = 3 },
+        { name = "Night", secs = 0, order = 4 },
+    }
+    for hr = 0, 23 do
+        local s = hours and hours[hr] or 0
+        if s > 0 then
+            total = total + s
+            if s > peak_secs then peak_secs, peak_hr = s, hr end
+            local bi = (hr >= 5 and hr <= 11) and 1 or (hr >= 12 and hr <= 16) and 2 or (hr >= 17 and hr <= 21) and 3 or 4
+            buckets[bi].secs = buckets[bi].secs + s
+        end
+    end
+    if total <= 0 or not peak_hr then return nil end
+    local active = {}
+    for _i, b in ipairs(buckets) do
+        if b.secs > 0 then
+            b.pct = floor(b.secs * 100 / total + 0.5)
+            active[#active + 1] = b
+        end
+    end
+    table.sort(active, function(a, b)
+        if a.secs ~= b.secs then return a.secs > b.secs end
+        return a.order < b.order
+    end)
+    local parts = {}
+    for i, b in ipairs(active) do
+        if i <= 2 or (i == 3 and b.pct >= 10) then
+            parts[#parts + 1] = string.format("%s %d%%", b.name, b.pct)
+        end
+    end
+    parts[#parts + 1] = "peak " .. Core.hourSlotText(peak_hr, twelve_hour)
+    return table.concat(parts, " \u{00b7} ")
+end
+
+--- Day-of-week totals (Sun..Sat) from a days map up through `today`.
+function Core.weekdayProfile(days, today)
+    local bars = {}
+    for w = 0, 6 do
+        bars[w + 1] = { weekday = w, label = WEEKDAYS[w + 1], letter = LETTERS[w + 1], secs = 0, days = 0 }
+    end
+    local total = 0
+    for day, v in pairs(days or {}) do
+        if day <= today and (v.secs or 0) > 0 then
+            local b = bars[Core.weekday(day) + 1]
+            b.secs = b.secs + v.secs
+            if v.secs >= Core.COUNTED_SECONDS then b.days = b.days + 1 end
+            total = total + v.secs
+        end
+    end
+    local peak_w, peak_secs = nil, 0
+    for i = 1, 7 do
+        if bars[i].secs > peak_secs then peak_secs, peak_w = bars[i].secs, bars[i].weekday end
+    end
+    local weekend = bars[1].secs + bars[7].secs
+    local we_pct = total > 0 and floor(weekend * 100 / total + 0.5) or 0
+    local wd_pct = total > 0 and (100 - we_pct) or 0
+    return { bars = bars, total_secs = total, peak_weekday = peak_w, weekday_pct = wd_pct, weekend_pct = we_pct }
+end
+
+function Core.weekdaySummary(profile)
+    if not profile or (profile.total_secs or 0) <= 0 or not profile.peak_weekday then return nil end
+    return string.format("Weekdays %d%% \u{00b7} Weekends %d%% \u{00b7} most on %s",
+        profile.weekday_pct, profile.weekend_pct, WEEKDAY_FULL[profile.peak_weekday + 1])
+end
+
+--- A book's own reading timeline across the days it actually has reading time (for books not read in the
+--- current fortnight). Returns { unit, bars, from, to }.
+function Core.bookBars(book_days)
+    local min_d, max_d
+    for day, v in pairs(book_days or {}) do
+        if (v.secs or 0) > 0 then
+            if not min_d or day < min_d then min_d = day end
+            if not max_d or day > max_d then max_d = day end
+        end
+    end
+    if not min_d then return { unit = "day", bars = {}, from = nil, to = nil } end
+    local span = max_d - min_d + 1
+    local bars = {}
+    if span <= 31 then
+        local from = span < 7 and (max_d - 6) or min_d
+        local to = max_d
+        local total_bars = to - from + 1
+        for day = from, to do
+            local v = book_days[day]
+            local secs = v and v.secs or 0
+            local b = { day = day, secs = secs }
+            if total_bars <= 14 then
+                b.label = Core.weekdayLetter(day)
+                b.sub = tostring(Core.dayOfMonth(day))
+                b.major = true
+            else
+                local _y, m, dom = Core.civilFromDays(day)
+                b.label = tostring(dom)
+                b.sub = (day == from or dom == 1) and MONTHS[m] or nil
+                b.major = day == from or day == to or dom == 1 or dom % 5 == 0
+            end
+            bars[#bars + 1] = b
+        end
+        return { unit = "day", bars = bars, from = min_d, to = max_d }
+    end
+    local by_month, by_year = {}, {}
+    for day, v in pairs(book_days or {}) do
+        if (v.secs or 0) > 0 then
+            local y, m = Core.civilFromDays(day)
+            by_month[y * 12 + m] = (by_month[y * 12 + m] or 0) + v.secs
+            by_year[y] = (by_year[y] or 0) + v.secs
+        end
+    end
+    local fy, fm = Core.civilFromDays(min_d)
+    local ly, lm = Core.civilFromDays(max_d)
+    local first_n, last_n = fy * 12 + fm, ly * 12 + lm
+    if last_n - first_n + 1 > Core.PERIOD_MAX_MONTHS then
+        for y = fy, ly do
+            bars[#bars + 1] = { year = y, secs = by_year[y] or 0, label = tostring(y), major = true }
+        end
+        return { unit = "year", bars = bars, from = min_d, to = max_d }
+    end
+    for n = first_n, last_n do
+        local y, m = floor((n - 1) / 12), (n - 1) % 12 + 1
+        bars[#bars + 1] = { year = y, month = m, secs = by_month[n] or 0, label = MONTHS[m],
+            sub = (m == 1 or n == first_n) and tostring(y) or nil, major = (m - 1) % 3 == 0 }
+    end
+    return { unit = "month", bars = bars, from = min_d, to = max_d }
+end
+
+--- UTF-8 safe byte truncation with "..." when longer than `max_bytes`.
+function Core.truncateText(s, max_bytes)
+    if type(s) ~= "string" or #s <= max_bytes then return s end
+    local room = math.max(1, max_bytes - 3)
+    local cut = cutAt(s, room)
+    return cut:gsub("%s+$", "") .. "..."
 end
 
 --- Where a book stands. `book` = { secs, read_pages, covered (the share of the book its read pages make up,

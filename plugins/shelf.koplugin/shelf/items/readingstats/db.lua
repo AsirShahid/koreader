@@ -251,12 +251,12 @@ function DB.dayDetail(day, opts)
                 "CAST(strftime('%%M', %s, 'unixepoch', '%s') AS INTEGER)", col, mod, col, mod)
         end
         for _i, r in ipairs(rows(conn, string.format(
-            "SELECT b.id, b.title, SUM(p.duration) AS secs, COUNT(DISTINCT p.page), %s, %s, MIN(p.start_time) AS first " ..
+            "SELECT b.id, b.title, SUM(p.duration) AS secs, COUNT(DISTINCT p.page), %s, %s, MIN(p.start_time) AS first, b.authors " ..
             "FROM page_stat_data p JOIN book b ON b.id = p.id_book WHERE %s GROUP BY b.id HAVING SUM(p.duration) > 0 " ..
             "ORDER BY secs DESC, first, b.id", minutes("MIN(p.start_time)"), minutes("MAX(p.start_time + p.duration)"),
             (where:gsub("start_time", "p.start_time"))))) do
             out.books[#out.books + 1] = { id = r[1], title = Core.cleanTitle(r[2]), secs = r[3] or 0, pages = r[4] or 0,
-                from = r[5] or 0, to = r[6] or 0 }
+                from = r[5] or 0, to = r[6] or 0, article = Core.isArticle(r[8]) }
             out.secs = out.secs + (r[3] or 0)
             out.pages = out.pages + (r[4] or 0)
         end

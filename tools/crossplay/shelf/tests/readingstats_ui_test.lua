@@ -285,10 +285,10 @@ H.run({
         S:goTo({ tab = "calendar" })
         H.check("the calendar opens on this month", S.cal_year == 2026 and S.cal_month == 11)
         H.check("12 days of November can be opened (a minute or more each)", countHits("day:") == 12, countHits("day:"))
-        H.check("there is no later month to go to", not hasHit("month:next") and hasHit("month:prev"))
+        H.check("there is no later month to go to, and no Today button on this month", not hasHit("month:next") and hasHit("month:prev") and not hasHit("cal:today"))
         H.shot("rs-04-calendar-november")
         H.check("the left arrow goes to October", tapHit("month:prev") and S.cal_month == 10 and at("calendar"))
-        H.check("October: its four days", countHits("day:") == 4, countHits("day:"))
+        H.check("October: its four days, and the Today button appears", countHits("day:") == 4 and hasHit("cal:today"), countHits("day:"))
         H.shot("rs-05-calendar-october")
         H.check("and the right arrow comes back", tapHit("month:next") and S.cal_month == 11)
         local guard = 0
@@ -296,6 +296,7 @@ H.run({
         H.check("the calendar stops at the month of the first day read (December 2025)", S.cal_year == 2025 and S.cal_month == 12 and guard == 11,
             S.cal_year .. "-" .. S.cal_month)
         H.shot("rs-06-calendar-first-month")
+        H.check("tapping Today jumps straight back to November 2026", tapHit("cal:today") and S.cal_year == 2026 and S.cal_month == 11 and not hasHit("cal:today"))
         S:goTo({ tab = "calendar" })
         S.cal_year, S.cal_month = 2026, 11
         H.check("a tap on the 14th opens that day", tapHit("day:" .. (TODAY - 4)) and S.day == TODAY - 4)
@@ -315,7 +316,7 @@ H.run({
         H.check("a tap on a book of the day opens that book, inside Books", tapHit("book:" .. CURRENT) and atBook(CURRENT))
         S:goTo({ tab = "day", day = TODAY - 19 }) -- 30 October: The Secret History's last 40 minutes
         H.check("30 October: one book, the one finished that day", #S:dayDetail(S.day).books == 1 and S:dayDetail(S.day).books[1].title == "The Secret History")
-        H.check("the button at the bottom goes back to the calendar, on that day's month", tapHit("day:back") and at("calendar") and S.cal_month == 10)
+        H.check("the Calendar button goes back to the calendar, on that day's month", tapHit("day:back") and at("calendar") and S.cal_month == 10)
     end },
 
     -- Books.
@@ -333,6 +334,16 @@ H.run({
         local per = S:booksPerPage()
         H.check("page 1 shows as many rows as fit", countHits("book:") == math.min(per, 15), countHits("book:") .. " of " .. per)
         H.shot("rs-09-books-page1")
+        H.check("tapping the next-page arrow turns to page 2", tapHit("bpage:next") and at("books", 2))
+        H.check("tapping the prev-page arrow turns back to page 1", tapHit("bpage:prev") and at("books", 1))
+        H.check("filter Books hides the two articles (13 books + 1 short)", tapHit("bfilter:books") and S.rows_cache.listed == 13 and #S:bookRows() == 14, S.rows_cache.listed)
+        H.shot("rs-10b-books-filtered")
+        H.check("filter Reading leaves only The Current Read (and 1 short)", tapHit("bfilter:reading") and S.rows_cache.listed == 1 and S:bookRows()[1].id == CURRENT, S.rows_cache.listed)
+        H.check("filter Finished shows the 14 finished titles", tapHit("bfilter:finished") and S.rows_cache.listed == 14 and #S:bookRows() == 14, S.rows_cache.listed)
+        H.check("sort Most time orders longest first (Dune 50m before Moby-Dick 30m)", tapHit("bfilter:all") and tapHit("bsort:time") and S:bookRows()[1].id == CURRENT
+            and S:bookRows()[2].id == 1 and S:bookRows()[15].id == 2, S:bookRows()[2].title)
+        H.shot("rs-10c-books-sorted-time")
+        H.check("sort Recent restores recent-first order", tapHit("bsort:recent") and S:bookRows()[2].id == 1 and S:bookRows()[3].id == 2)
         H.key("LPgFwd")
         H.check("page 2 shows the rest; the short row is no target", at("books", 2) and countHits("book:") == 15 - per, countHits("book:"))
         H.shot("rs-10-books-page2")
@@ -362,6 +373,11 @@ H.run({
         H.check("asked for a book and none named: the one read last", atBook(CURRENT))
         S:goTo({ tab = "book", book = 4 })
         H.check("a very long title still paints", S:book().title:sub(1, 22) == "A Very Long Title Inde" and #paint_errors == 0)
+        H.check("an older finished book shows its own timeline with a tappable day bar", hasHit("day:" .. civil(2026, 10, 2)))
+        local fby = {}
+        for _i, fct in ipairs(S:bookFacts(S:book())) do fby[fct[1]] = fct[2] end
+        H.check("a finished book shows Reading span instead of Done in", fby["Reading span"] == "1 day" and fby["Done in, at your pace"] == nil and fby["Highlights, notes"] == "None",
+            tostring(fby["Reading span"]))
         H.shot("rs-12-book-long-title")
         S:goTo({ tab = "book", book = 5 })
         H.shot("rs-13-book-cyrillic")
@@ -440,8 +456,18 @@ H.run({
         S:goTo({ tab = "totals" })
         H.check("Records: best day and longest streak in words", rec[1][2] == "2 hr 10 min on 14 Nov" and rec[2][2] == "5 days, 14 Nov to 18 Nov",
             rec[1][2] .. " / " .. rec[2][2])
+        H.check("Records: includes Best week and all-time Finished count", #rec == 6 and rec[5][1] == "Best week" and rec[6][1] == "Finished"
+            and rec[6][2] == "12 books, 2 articles", tostring(rec[6] and rec[6][2]))
         H.check("When you read: everything is in the morning hours of the fixture", (S.data.hours[8] or 0) > 0 and S.data.hours[20] == nil)
         H.shot("rs-14-totals")
+        H.check("When you read: Days toggle switches to weekday bars", tapHit("when:weekdays") and S.when_mode == "weekdays" and #paint_errors == 0)
+        H.shot("rs-14b-totals-weekdays")
+        H.check("When you read: Hours toggle switches back", tapHit("when:hours") and S.when_mode == "hours")
+        H.check("tapping Best day record opens that day", tapHit("record:best") and S.day == TODAY - 4)
+        S:goTo({ tab = "totals" })
+        H.check("tapping Finished record opens Books filtered to Finished", tapHit("record:finished") and at("books") and S.books_filter == "finished")
+        tapHit("bfilter:all")
+        S:goTo({ tab = "totals" })
         S:showMenu()
     end },
     { 0.8, function()
