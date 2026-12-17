@@ -159,7 +159,8 @@ function CrossPlay:init()
     pcall(KindaFix.installLockScreenDefault, require("device"))
     -- Kinda's bottom-fifth swipe/pan zones: leave the left/right edges for brightness and warmth (crossplay_kinda.lua).
     pcall(KindaFix.installReaderSwipeZones)
-    -- Verta reading UX defaults (partial rerender off, gesture-anchored highlights; a held word opens the dictionary).
+    -- Verta reading UX defaults (partial rerender off, gesture-anchored highlights; a held word opens the dictionary;
+    -- a swipe right goes back after a link).
     pcall(ReaderUX.install, require("device"))
     -- One Reading Stats screen: KOReader's five statistics screens, Kinda's Reading stats and Bookshelf's streak
     -- and calendar all open it (crossplay_stats.lua).

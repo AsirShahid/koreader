@@ -69,7 +69,7 @@ UIManager:scheduleIn(2, function()
     check("fresh Verta: the other two defaults are written",
         G_reader_settings:readSetting("cre_partial_rerendering") == false
         and G_reader_settings:readSetting("highlight_dialog_position") == "gesture")
-    check("fresh Verta: marked as rev 2", G_reader_settings:readSetting("crossplay_reader_ux_rev") == 2)
+    check("fresh Verta: marked with the current revision", G_reader_settings:readSetting("crossplay_reader_ux_rev") == ReaderUX.REV)
     check("it runs once", ReaderUX.install(VERTA) == false)
 
     state(1, 2.0)
@@ -77,7 +77,7 @@ UIManager:scheduleIn(2, function()
     check("a threshold he chose himself (2.0 s) is left alone", G_reader_settings:readSetting(KEY) == 2.0)
 
     state(2, 1.3)
-    ReaderUX.install(VERTA)
+    check("(a later revision's step still runs from rev 2)", ReaderUX.REV == 2 or ReaderUX.install(VERTA) == true)
     check("1.3 s chosen after rev 2 is his choice and stays", G_reader_settings:readSetting(KEY) == 1.3)
 
     state(1, 1.3)

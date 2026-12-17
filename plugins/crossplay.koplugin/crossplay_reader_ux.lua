@@ -15,22 +15,29 @@ second to lift the finger: an ordinary hold on a term got the menu, and the dict
 (Asir, Dec 17: "This should've automatically opened the dictionary"). Without the key KOReader's own 3 s
 applies. A value other than 1.3 is the reader's own choice (Taps and gestures > Long-press on text > Highlight very-long-press interval)
 and is left alone.
+
+Rev 3 adds `swipe_to_go_back = true` (KOReader: Taps and gestures > Links > Swipe to go back). After a link in
+a book ("Show labels" under an AMBOSS figure, a cross-reference, the table of contents) a swipe to the right
+returns to the page the reader came from; with nothing to go back to it is a page turn as before. Until then
+the only ways back were a two-direction swipe and a menu entry, neither of which he found (Asir, Dec 17: "there's
+no quick way to bring me back to the page I was reading on? Like a gesture or something").
 ]]
 local logger = require("logger")
 local Caps = require("crossplay_device")
 
 local ReaderUX = {
-    REV = 2,
+    REV = 3,
 }
 
 local DEFAULTS = {
     { key = "cre_partial_rerendering", value = false },
     { key = "highlight_dialog_position", value = "gesture" },
+    { key = "swipe_to_go_back", value = true },
 }
 
 -- Defaults an earlier revision wrote and this one takes back, when the value is still the one it wrote.
 local TAKEN_BACK = {
-    { key = "highlight_long_hold_threshold_s", value = 1.3, written_by_rev = 1 },
+    { key = "highlight_long_hold_threshold_s", value = 1.3, written_by_rev = 1, taken_back_in_rev = 2 },
 }
 
 function ReaderUX.install(Device)
@@ -48,7 +55,9 @@ function ReaderUX.install(Device)
         end
     end
     for _i, entry in ipairs(TAKEN_BACK) do
-        if had >= entry.written_by_rev and G_reader_settings:readSetting(entry.key) == entry.value then
+        -- (only on the way past that revision: the same value set later is the reader's own)
+        if had >= entry.written_by_rev and had < entry.taken_back_in_rev
+            and G_reader_settings:readSetting(entry.key) == entry.value then
             G_reader_settings:delSetting(entry.key)
             taken = taken + 1
         end
