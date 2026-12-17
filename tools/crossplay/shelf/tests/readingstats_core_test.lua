@@ -499,8 +499,9 @@ do
     T.eq(#Core.chartCells(nil, today), 14, "chartCells of nothing")
 
     local seq = Core.sequence(3)
-    T.eq(#seq, 7, "the walk: Overview, Book, Calendar, three pages of Books, Totals")
-    T.eq({ Core.stepSequence(seq, "overview", 1, 1) }, { "book", 1 }, "forward from Overview")
+    T.eq(#seq, 6, "the walk: Overview, Calendar, three pages of Books, Totals")
+    T.eq({ Core.stepSequence(seq, "overview", 1, 1) }, { "calendar", 1 }, "forward from Overview")
+    for _i, st in ipairs(seq) do T.ok(st.tab ~= "book", "no step of the walk is a Book tab") end
     T.eq({ Core.stepSequence(seq, "calendar", 1, 1) }, { "books", 1 }, "forward from Calendar is the first page of Books")
     T.eq({ Core.stepSequence(seq, "books", 1, 1) }, { "books", 2 }, "forward inside Books")
     T.eq({ Core.stepSequence(seq, "books", 3, 1) }, { "totals", 1 }, "forward from the last page of Books")
@@ -508,7 +509,7 @@ do
     T.eq({ Core.stepSequence(seq, "overview", 1, -1) }, { "totals", 1 }, "back from Overview wraps to Totals")
     T.eq({ Core.stepSequence(seq, "totals", 1, -1) }, { "books", 3 }, "back from Totals is the last page of Books")
     T.eq({ Core.stepSequence(seq, "books", 9, 1) }, { "totals", 1 }, "a page past the end counts as the last")
-    T.eq(#Core.sequence(0), 5, "Books always has a page")
+    T.eq(#Core.sequence(0), 4, "Books always has a page")
 end
 
 -- The one screen's reads: loadAll, a day, a book's days ------------------------------------------------

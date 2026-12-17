@@ -96,7 +96,8 @@ end
 
 --- The one Reading Stats screen (shelf/items/readingstats/screen.lua), from anywhere: the Apps folder, the action
 -- "Reading Stats", and every other way to statistics that CrossPlay sends here (crossplay_stats.lua).
--- `opts` = { tab = "overview" | "book" | "calendar" | "day" | "books" | "totals", day = n, book = id }.
+-- `opts` = { tab = "overview" | "calendar" | "day" | "books" | "book" | "totals", day = n, book = id }; "book" is one
+-- book inside Books (the one named, else the open one, else the one read last).
 -- One at a time: asked for again while it is up, the screen reads its numbers again and goes to that tab.
 function Shelf:openReadingStats(opts)
     local StatsScreen = require("shelf/items/readingstats/screen")

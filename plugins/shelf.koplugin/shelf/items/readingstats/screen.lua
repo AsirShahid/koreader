@@ -8,15 +8,19 @@ on the tab that matches what was asked:
 
     Overview   today, this week and the streak; minutes a day for the last two weeks; the book being read with
                its progress and the time left; this month, this year and all time
-    Book       one book: progress, time read and left, pages, pace, days, dates, and its own two weeks
     Calendar   a month at a time, each day shaded by how long was read; a tap on a day opens that day (its
                hours and its books)
-    Books      everything with reading time, the one read last first; a tap opens it on the Book tab
+    Books      everything with reading time, the one read last first; a tap on one opens that book (progress,
+               time read and left, pages, pace, days, dates, and its own two weeks)
     Totals     today to all time in one table, the records, and the hours of the day the reading happens in
 
-The page buttons (and a swipe) walk through all of it in that order and wrap at both ends; inside a day they
-step a day at a time. Inside a day, "Back to the calendar" (or the Back key, or the Calendar tab) returns to the
-month; the X and Home close the screen from anywhere.
+A book is a page inside Books as a day is a page inside the Calendar. Until 0.5.4 there was a "Book" tab beside
+"Books": two tabs a letter apart, one of them showing whichever book had been picked on the other (Asir, Dec 17:
+"The book and books tabs are kinda confusing").
+
+The page buttons (and a swipe) walk through the tabs in that order and wrap at both ends; inside a day they step
+a day at a time, inside a book a book at a time. "Back to the calendar" and "All books" (or the Back key, or the
+tab itself) return to the month and to the list; the X and Home close the screen from anywhere.
 
 Every tappable thing registers its rectangle while it is painted (self.hits, by id: "tab:calendar",
 "day:20438", "book:12", "month:prev", ...), so a tap is looked up in what is on the screen, and the tests tap
@@ -34,25 +38,22 @@ local _ = require("gettext")
 local Stats = GameScreen:extend{
     item_id = "readingstats",
     title = _("Reading Stats"),
-    start = nil, -- { tab = "overview" | "book" | "calendar" | "day" | "books" | "totals", day = n, book = id }
+    start = nil, -- { tab = "overview" | "calendar" | "day" | "books" | "book" | "totals", day = n, book = id }
     rules = _([[Reading Stats is the one place for your reading numbers. They come from KOReader's Statistics plugin, so only reading done with Statistics turned on is counted. Time your X4 Pro sent to the sync server is counted too once it has been brought in.
 
 Overview: today, this week (Sunday through today) and your streak, the minutes read each day for the last two weeks (black bars are this week, grey bars last week), the book you are reading with the time left at your own pace in it, and this month, this year and all time.
 
-Book: one book in full. It shows the open book, or the one read last; tap a book on the Books tab to see another.
-
 Calendar: a month at a time. The darker a day, the longer you read. Tap the arrows to change month, and a day to see its hours and its books.
 
-Books: everything with reading time, the one read last first. Things read for under a minute are added up in one row at the end.
+Books: everything with reading time, the one read last first. Tap a book to see it in full: progress, time read and left, your pace, and its last two weeks. All books goes back to the list, and the arrows beside it go to the next and the previous book. Things read for under a minute are added up in one row at the end of the list.
 
 Totals: every period side by side, your best day and longest streak, and the hours of the day you read in.
 
-The page buttons and a swipe go through all of it in order and wrap around. A streak is the number of days in a row, ending today (or yesterday, if you have not read yet today), with at least one minute of reading each. Pages you read for less than the Statistics plugin's minimum time are not recorded by it, so they are not counted here either.]]),
+The page buttons and a swipe go through the tabs in order and wrap around; inside a day they go a day at a time, and inside a book a book at a time. A streak is the number of days in a row, ending today (or yesterday, if you have not read yet today), with at least one minute of reading each. Pages you read for less than the Statistics plugin's minimum time are not recorded by it, so they are not counted here either.]]),
 }
 
 local TABS = {
     { id = "overview", text = _("Overview") },
-    { id = "book", text = _("Book") },
     { id = "calendar", text = _("Calendar") },
     { id = "books", text = _("Books") },
     { id = "totals", text = _("Totals") },
@@ -67,6 +68,9 @@ local GAP = Draw.S(10)
 -- A calendar day, by Core.heat: the fill and the ink on it.
 local HEAT_FILL = { Blitbuffer.COLOR_GRAY_D, Blitbuffer.COLOR_GRAY_B, Blitbuffer.COLOR_DARK_GRAY, Blitbuffer.COLOR_BLACK }
 local HEAT_INK = { Draw.BLACK, Draw.BLACK, Draw.BLACK, Draw.WHITE }
+-- Small print (a line under a title, a label over a figure). Not Draw.DARK: mid grey in thin letters this size
+-- all but vanishes on the Verta's panel (Asir's photo of Books, Dec 17: the line under each title unreadable).
+local SOFT = Blitbuffer.COLOR_GRAY_3 or Draw.BLACK
 local HEAT_LABEL = { _("under 15 min"), _("15 to 30"), _("30 to 60"), _("an hour or more") }
 
 local function F(units) return Draw.px2size(Draw.S(units)) end
@@ -175,16 +179,13 @@ function Stats:bookById(id)
     return nil
 end
 
---- The book the Book tab and the Overview's card show: the one picked on the Books tab, else the open one,
---- else the one read last.
+--- The book shown in full inside Books, or nil while Books shows its list.
 function Stats:book()
-    if not self.data then return nil end
-    if self.book_id then return self:bookById(self.book_id) end
-    if self.open_id then return self:bookById(self.open_id) end
-    return self.data.books[1]
+    if not (self.data and self.book_id) then return nil end
+    return self:bookById(self.book_id)
 end
 
---- The open book, else the one read last (the Overview's card never follows a pick on the Books tab).
+--- The open book, else the one read last (the Overview's card, and what "a book" means when none is named).
 function Stats:currentBook()
     if not self.data then return nil end
     if self.open_id then return self:bookById(self.open_id) end
@@ -243,22 +244,79 @@ end
 
 -- Moving about -------------------------------------------------------------------------------------
 
---- Shows a tab, a day or a book: { tab, day, book }. Unknown or nothing: the Overview.
+--- Shows a tab, a day or a book: { tab, day, book }. Unknown or nothing: the Overview. "book" is one book inside
+--- Books: the one named, else the open one, else the one read last.
 function Stats:goTo(opts, quiet)
     opts = opts or {}
     local tab = opts.tab or "overview"
     self.day = nil
+    self.book_id = nil
     if tab == "day" then
         self.tab = "calendar"
         if self.data then self:openDay(opts.day or self.data.today, true) end
+    elseif tab == "book" or (tab == "books" and opts.book) then
+        self.tab = "books"
+        local b = (opts.book and self:bookById(opts.book)) or (tab == "book" and self:currentBook()) or nil
+        if b then self:openBookPage(b.id, true) end
     else
         local known = false
         for _i, t in ipairs(TABS) do if t.id == tab then known = true end end
         self.tab = known and tab or "overview"
     end
-    if opts.book and self:bookById(opts.book) then self.book_id = opts.book end
-    if self.tab == "books" then self.books_page = math.min(opts.page or self.books_page or 1, self:bookPages()) end
+    if self.tab == "books" and not self.book_id then
+        self.books_page = math.min(opts.page or self.books_page or 1, self:bookPages())
+    end
     if not quiet and self.title_bar then self:refreshBody() end
+end
+
+--- The books a book's arrows and the page buttons step through: the list's own rows, in its order.
+function Stats:listedBooks()
+    local list = {}
+    for _i, b in ipairs(self:bookRows()) do
+        if not b.short then list[#list + 1] = b end
+    end
+    return list
+end
+
+--- Where the book shown is in that list, and how long the list is (nil, n when it is not in it: read for under
+--- a minute, or opened and nothing written yet).
+function Stats:bookPlace()
+    local list = self:listedBooks()
+    for i, b in ipairs(list) do
+        if b.id == self.book_id then return i, #list end
+    end
+    return nil, #list
+end
+
+--- Shows one book in full, inside Books. The list behind it turns to the page that book is on, so "All books"
+--- comes back to where it is.
+function Stats:openBookPage(id, quiet)
+    if not (self.data and self:bookById(id)) then return false end
+    self.day = nil
+    self.tab = "books"
+    self.book_id = id
+    local at = self:bookPlace()
+    if at then self.books_page = math.ceil(at / self:booksPerPage()) end
+    if not quiet and self.title_bar then self:refreshBody() end
+    return true
+end
+
+--- The next or the previous book of the list; it wraps at both ends, as the tabs do.
+function Stats:stepBook(delta)
+    local list = self:listedBooks()
+    if #list == 0 then return false end
+    local at = self:bookPlace()
+    local to = at and ((at - 1 + delta) % #list + 1) or (delta > 0 and 1 or #list)
+    if list[to].id == self.book_id then return false end
+    return self:openBookPage(list[to].id, true)
+end
+
+--- Back from a book to the list.
+function Stats:closeBookPage()
+    if not self.book_id then return false end
+    self.book_id = nil
+    self.books_page = math.min(math.max(self.books_page or 1, 1), self:bookPages())
+    return true
 end
 
 function Stats:openDay(day, quiet)
@@ -304,6 +362,7 @@ function Stats:step(delta)
         self:openDay(self.day + delta, true)
         return true
     end
+    if self.book_id then return self:stepBook(delta) end
     local seq = Core.sequence(self:bookPages())
     self.tab, self.books_page = Core.stepSequence(seq, self.tab, self.books_page, delta)
     return true
@@ -318,11 +377,16 @@ function Stats:onBodySwipe(direction)
     return false
 end
 
---- Back (the key, where a reader has one) leaves a day for the calendar first. The X in the corner and Home
---- always close the whole screen: on the Verta the X is the only way out, and it should not take two taps.
+--- Back (the key, where a reader has one) leaves a day for the calendar and a book for the list first. The X in
+--- the corner and Home always close the whole screen: on the Verta the X is the only way out, and it should not
+--- take two taps.
 function Stats:onShelfClose()
     if self.day then
         self.day = nil
+        self:refreshBody()
+        return true
+    end
+    if self:closeBookPage() then
         self:refreshBody()
         return true
     end
@@ -396,8 +460,8 @@ function Stats:paintBody(bb, x, y, w, h)
     self:paintTabs(bb, x, y, w)
     local cy, ch = y + TAB_H, h - TAB_H
     if self.day then return self:paintDay(bb, x, cy, w, ch) end
-    if self.tab == "book" then return self:paintBook(bb, x, cy, w, ch) end
     if self.tab == "calendar" then return self:paintCalendar(bb, x, cy, w, ch) end
+    if self.tab == "books" and self:book() then return self:paintBook(bb, x, cy, w, ch) end
     if self.tab == "books" then return self:paintBooks(bb, x, cy, w, ch) end
     if self.tab == "totals" then return self:paintTotals(bb, x, cy, w, ch) end
     return self:paintOverview(bb, x, cy, w, ch)
@@ -422,9 +486,9 @@ function Stats:paintMessage(bb, x, y, w, h)
     local ty = y + Draw.S(82)
     ty = ty + Draw.para(bb, more, x + MARGIN, ty, w - 2 * MARGIN, { size = F(24) }) + Draw.S(14)
     if self.err_msg and kind ~= "no_date" then
-        ty = ty + Draw.para(bb, self.err_msg, x + MARGIN, ty, w - 2 * MARGIN, { size = F(20), color = Draw.DARK }) + Draw.S(14)
+        ty = ty + Draw.para(bb, self.err_msg, x + MARGIN, ty, w - 2 * MARGIN, { size = F(20), color = SOFT }) + Draw.S(14)
     end
-    Draw.para(bb, _("Database: ") .. DB.path(), x + MARGIN, ty, w - 2 * MARGIN, { size = F(17), color = Draw.DARK })
+    Draw.para(bb, _("Database: ") .. DB.path(), x + MARGIN, ty, w - 2 * MARGIN, { size = F(17), color = SOFT })
 end
 
 function Stats:paintTabs(bb, x, y, w)
@@ -441,7 +505,7 @@ function Stats:paintTabs(bb, x, y, w)
             Draw.rect(bb, tx, y + Draw.S(10), 1, TAB_H - Draw.S(20), Draw.GRAY)
         end
         self:hit("tab:" .. t.id, tx, y, tw, TAB_H, function()
-            if self.tab == t.id and not self.day then return false end
+            if self.tab == t.id and not self.day and not self.book_id then return false end
             self:goTo({ tab = t.id }, true)
             return true
         end)
@@ -453,11 +517,11 @@ end
 function Stats:paintCard(bb, x, y, w, h, head, value, sub)
     local pad = Draw.S(9)
     Draw.frame(bb, x, y, w, h, line(0.8), Draw.DARK, Draw.S(6))
-    Draw.text(bb, head, x + pad, y + Draw.S(7), { size = F(14), bold = true, color = Draw.DARK, maxw = w - 2 * pad })
+    Draw.text(bb, head, x + pad, y + Draw.S(7), { size = F(14), bold = true, color = SOFT, maxw = w - 2 * pad })
     local vsize = Draw.fitSize(value, w - 2 * pad, Draw.S(34), { bold = true, max = F(29) })
     Draw.text(bb, value, x + pad, y + h * 0.5, { size = vsize, bold = true, valign = "middle" })
     if sub and sub ~= "" then
-        Draw.text(bb, sub, x + pad, y + h - Draw.S(7), { size = F(15), color = Draw.DARK, valign = "bottom", maxw = w - 2 * pad })
+        Draw.text(bb, sub, x + pad, y + h - Draw.S(7), { size = F(15), color = SOFT, valign = "bottom", maxw = w - 2 * pad })
     end
 end
 
@@ -509,9 +573,9 @@ function Stats:paintChart(bb, cells, cx, cy, cw, ch)
     for _i, v in ipairs(axis.ticks) do
         local gy = baseline - math.floor(v * 60 * scale)
         if v > 0 then Draw.rect(bb, plot_x, gy, plot_w, 1, Draw.LIGHT) end
-        Draw.text(bb, tostring(v), plot_x - Draw.S(5), gy, { size = num_size, align = "right", valign = "middle", color = Draw.DARK })
+        Draw.text(bb, tostring(v), plot_x - Draw.S(5), gy, { size = num_size, align = "right", valign = "middle", color = SOFT })
     end
-    Draw.text(bb, _("min"), cx, cy - Draw.S(2), { size = num_size, color = Draw.DARK })
+    Draw.text(bb, _("min"), cx, cy - Draw.S(2), { size = num_size, color = SOFT })
     local first_this
     for i, c in ipairs(cells) do if c.this_week then first_this = i break end end
     if first_this and first_this > 1 then
@@ -542,7 +606,7 @@ function Stats:paintChart(bb, cells, cx, cy, cw, ch)
         else
             Draw.text(bb, c.letter, lx, ly, { size = num_size, align = "center", bold = true })
         end
-        Draw.text(bb, tostring(c.date), lx, ly + num_h + Draw.S(1), { size = num_size, align = "center", color = Draw.DARK })
+        Draw.text(bb, tostring(c.date), lx, ly + num_h + Draw.S(1), { size = num_size, align = "center", color = SOFT })
         -- A day of the chart opens that day.
         if c.seconds >= Core.COUNTED_SECONDS then
             self:hit("day:" .. c.day, math.floor(plot_x + (i - 1) * col_w), plot_top, math.floor(col_w),
@@ -568,7 +632,7 @@ function Stats:paintChartBox(bb, cells, any, x, y, w, h, empty_text)
     if any then
         self:paintChart(bb, cells, x + inset, y + inset + Draw.S(2), w - 2 * inset, h - 2 * inset - Draw.S(2))
     else
-        Draw.text(bb, empty_text, x + w / 2, y + h / 2, { size = F(21), align = "center", valign = "middle", color = Draw.DARK,
+        Draw.text(bb, empty_text, x + w / 2, y + h / 2, { size = F(21), align = "center", valign = "middle", color = SOFT,
             maxw = w - 2 * inset })
     end
     bracketsFor(bb, x, y, w, h, Draw.S(14), Draw.S(2))
@@ -597,7 +661,7 @@ function Stats:paintHours(bb, hours, x, y, w, h, full)
         if hr % 6 == 0 then
             Draw.rect(bb, math.floor(x + hr * col_w), baseline, 1, Draw.S(5), Draw.BLACK)
             Draw.text(bb, Core.hourLabel(hr, twelve), math.floor(x + hr * col_w) + Draw.S(3), baseline + Draw.S(4),
-                { size = num_size, color = Draw.DARK })
+                { size = num_size, color = SOFT })
         end
     end
     Draw.rect(bb, x, baseline, w, math.max(2, Draw.S(1.2)), Draw.BLACK)
@@ -606,7 +670,7 @@ end
 local function heading(bb, text, x, y, w, right)
     Draw.text(bb, text, x, y + HEAD_H / 2, { size = F(19), bold = true, valign = "middle", maxw = w })
     if right then
-        Draw.text(bb, right, x + w, y + HEAD_H / 2, { size = F(18), align = "right", valign = "middle", color = Draw.DARK })
+        Draw.text(bb, right, x + w, y + HEAD_H / 2, { size = F(18), align = "right", valign = "middle", color = SOFT })
     end
     Draw.rect(bb, x, y + HEAD_H, w, 2, Draw.BLACK)
 end
@@ -640,11 +704,11 @@ function Stats:paintNowCard(bb, x, y, w, h)
     Draw.frame(bb, x, y, w, h, line(0.8), Draw.DARK, Draw.S(6))
     if not b then
         Draw.text(bb, _("The book you are reading shows up here"), x + w / 2, y + h / 2,
-            { size = F(20), align = "center", valign = "middle", color = Draw.DARK, maxw = w - 2 * pad })
+            { size = F(20), align = "center", valign = "middle", color = SOFT, maxw = w - 2 * pad })
         return
     end
-    Draw.text(bb, b.open and _("READING NOW") or _("LAST READ"), x + pad, y + Draw.S(7), { size = F(14), bold = true, color = Draw.DARK })
-    Draw.text(bb, _("Details"), x + w - pad - Draw.S(14), y + Draw.S(7), { size = F(14), color = Draw.DARK, align = "right" })
+    Draw.text(bb, b.open and _("READING NOW") or _("LAST READ"), x + pad, y + Draw.S(7), { size = F(14), bold = true, color = SOFT })
+    Draw.text(bb, _("Details"), x + w - pad - Draw.S(14), y + Draw.S(7), { size = F(14), color = SOFT, align = "right" })
     arrow(bb, x + w - pad - Draw.S(5), y + Draw.S(15), Draw.S(5), 1, Draw.DARK)
     Draw.text(bb, b.title, x + pad, y + Draw.S(26), { size = F(23), bold = true, maxw = w - 2 * pad })
     local pct = string.format("%d%%", math.floor(b.progress * 100 + 0.5))
@@ -652,7 +716,6 @@ function Stats:paintNowCard(bb, x, y, w, h)
     paintBar(bb, x + pad, y + Draw.S(62), w - 2 * pad - pw - Draw.S(10), Draw.S(11), b.progress)
     Draw.text(bb, self:bookLine(b), x + pad, y + h - Draw.S(8), { size = F(17), valign = "bottom", maxw = w - 2 * pad })
     self:hit("now", x, y, w, h, function()
-        self.book_id = nil
         self:goTo({ tab = "book" }, true)
         return true
     end)
@@ -752,12 +815,44 @@ function Stats:bookFacts(b)
     }
 end
 
+--- The bar over a book: "All books" on the left (back to the list), and on the right where this book is in the
+--- list with an arrow each side for the previous and the next one. Returns its height.
+function Stats:paintBookBar(bb, x, y, w)
+    local colx, colw = x + MARGIN, w - 2 * MARGIN
+    local bar_h = Draw.S(40)
+    local by = y + Draw.S(7)
+    local label = _("All books")
+    local lw = Draw.textSize(label, { size = F(19), bold = true })
+    local bw = lw + Draw.S(44)
+    Draw.box(bb, colx, by, bw, bar_h, { fill = Draw.WHITE, border = Draw.S(2), r = Draw.S(6) })
+    arrow(bb, colx + Draw.S(15), by + bar_h / 2, Draw.S(7), -1, Draw.BLACK)
+    Draw.text(bb, label, colx + Draw.S(30), by + bar_h / 2, { size = F(19), bold = true, valign = "middle" })
+    self:hit("book:back", x, y, bw + MARGIN + Draw.S(12), bar_h + Draw.S(14), function() return self:closeBookPage() end)
+
+    local at, n = self:bookPlace()
+    if n > 1 or (n == 1 and not at) then
+        local zone = Draw.S(64)
+        local rx = colx + colw
+        local text = at and string.format(_("%d of %d"), at, n) or ""
+        local tw = text ~= "" and Draw.textSize(text, { size = F(18) }) or 0
+        local mid = rx - zone - tw / 2 - Draw.S(4)
+        if text ~= "" then Draw.text(bb, text, mid, by + bar_h / 2, { size = F(18), align = "center", valign = "middle" }) end
+        local lx = mid - tw / 2 - Draw.S(4) - zone
+        arrow(bb, lx + zone / 2, by + bar_h / 2, Draw.S(10), -1, Draw.BLACK)
+        arrow(bb, rx - zone / 2, by + bar_h / 2, Draw.S(10), 1, Draw.BLACK)
+        self:hit("book:prev", lx, y, zone, bar_h + Draw.S(14), function() return self:stepBook(-1) end)
+        self:hit("book:next", rx - zone, y, zone + MARGIN, bar_h + Draw.S(14), function() return self:stepBook(1) end)
+    end
+    local used = Draw.S(7) + bar_h + Draw.S(8)
+    Draw.rect(bb, colx, y + used - 1, colw, 1, Draw.LIGHT)
+    return used
+end
+
 function Stats:paintBook(bb, x, y, w, h)
     local b = self:book()
-    if not b then
-        Draw.text(bb, _("No book has reading time yet"), x + w / 2, y + h / 3, { size = F(24), align = "center", color = Draw.DARK })
-        return
-    end
+    if not b then return self:paintBooks(bb, x, y, w, h) end
+    local bar = self:paintBookBar(bb, x, y, w)
+    y, h = y + bar, h - bar
     local d = self.data
     local year = d.tally:year()
     local wide = w > h * 1.2
@@ -775,17 +870,7 @@ function Stats:paintBook(bb, x, y, w, h)
     else
         status = ""
     end
-    Draw.text(bb, status, colx, cy, { size = F(14), bold = true, color = Draw.DARK })
-    if self.book_id and self.book_id ~= (self.open_id or (d.books[1] and d.books[1].id)) then
-        local label = self.open_id and _("Show the open book") or _("Show the book read last")
-        local lw = Draw.textSize(label, { size = F(15) })
-        Draw.text(bb, label, colx + left_w, cy - Draw.S(1), { size = F(15), align = "right" })
-        Draw.rect(bb, colx + left_w - lw, cy + Draw.S(17), lw, 1, Draw.BLACK)
-        self:hit("book:current", colx + left_w - lw - Draw.S(12), y, lw + Draw.S(24), Draw.S(36), function()
-            self.book_id = nil
-            return true
-        end)
-    end
+    Draw.text(bb, status, colx, cy, { size = F(14), bold = true, color = SOFT })
     cy = cy + Draw.S(22)
 
     local sizes = { Draw.S(29), Draw.S(25), Draw.S(21) }
@@ -798,7 +883,7 @@ function Stats:paintBook(bb, x, y, w, h)
     end
     cy = cy + #lines * lh
     if b.authors then
-        Draw.text(bb, b.authors, colx, cy + Draw.S(1), { size = F(18), color = Draw.DARK, maxw = left_w })
+        Draw.text(bb, b.authors, colx, cy + Draw.S(1), { size = F(18), color = SOFT, maxw = left_w })
         cy = cy + Draw.S(24)
     end
     cy = cy + Draw.S(10)
@@ -820,7 +905,7 @@ function Stats:paintBook(bb, x, y, w, h)
     for i, f in ipairs(facts) do
         local col, row = (i - 1) % 2, math.floor((i - 1) / 2)
         local fx, fy = colx + col * half, cy + row * fact_h
-        Draw.text(bb, f[1], fx, fy, { size = F(15), color = Draw.DARK, maxw = half - Draw.S(8) })
+        Draw.text(bb, f[1], fx, fy, { size = F(15), color = SOFT, maxw = half - Draw.S(8) })
         Draw.text(bb, f[2], fx, fy + Draw.S(17), { size = F(22), bold = true, maxw = half - Draw.S(8) })
     end
     cy = cy + rows * fact_h
@@ -834,12 +919,12 @@ function Stats:paintBook(bb, x, y, w, h)
     if wide then
         local chx = colx + left_w + Draw.S(16)
         local chw = colx + colw - chx
-        Draw.text(bb, label, chx, y + GAP, { size = F(15), bold = true, color = Draw.DARK })
+        Draw.text(bb, label, chx, y + GAP, { size = F(15), bold = true, color = SOFT })
         self:paintChartBox(bb, cells, any, chx, y + GAP + Draw.S(24), chw, math.min(h - 2 * GAP - Draw.S(24), Draw.S(430)), empty)
     else
         local chh = y + h - GAP - cy - Draw.S(26)
         if chh >= Draw.S(140) then
-            Draw.text(bb, label, colx, cy + Draw.S(2), { size = F(15), bold = true, color = Draw.DARK })
+            Draw.text(bb, label, colx, cy + Draw.S(2), { size = F(15), bold = true, color = SOFT })
             self:paintChartBox(bb, cells, any, colx, cy + Draw.S(26), colw, math.min(chh, Draw.S(280)), empty)
         end
     end
@@ -870,13 +955,13 @@ function Stats:paintCalendar(bb, x, y, w, h)
     local secs, pages, n = Core.sumDays(d.days, g.first, g.last)
     local sub = secs > 0 and string.format(_("%s · %s read · %s"), Core.durationText(secs), daysText(n), pagesText(pages))
         or _("Nothing read this month")
-    Draw.text(bb, sub, x + w / 2, cy, { size = F(18), align = "center", color = Draw.DARK, maxw = colw })
+    Draw.text(bb, sub, x + w / 2, cy, { size = F(18), align = "center", color = SOFT, maxw = colw })
     cy = cy + Draw.S(30)
 
     local letters = { "S", "M", "T", "W", "T", "F", "S" }
     local cell_w = math.floor(colw / 7)
     for c = 1, 7 do
-        Draw.text(bb, letters[c], colx + (c - 1) * cell_w + cell_w / 2, cy, { size = F(16), bold = true, align = "center", color = Draw.DARK })
+        Draw.text(bb, letters[c], colx + (c - 1) * cell_w + cell_w / 2, cy, { size = F(16), bold = true, align = "center", color = SOFT })
     end
     cy = cy + Draw.S(24)
 
@@ -920,7 +1005,7 @@ function Stats:paintCalendar(bb, x, y, w, h)
     local lx = colx
     for i = 1, 4 do
         Draw.rect(bb, lx, cy + Draw.S(2), sq, sq, HEAT_FILL[i])
-        local tw = Draw.text(bb, HEAT_LABEL[i], lx + sq + Draw.S(5), cy, { size = F(15), color = Draw.DARK })
+        local tw = Draw.text(bb, HEAT_LABEL[i], lx + sq + Draw.S(5), cy, { size = F(15), color = SOFT })
         lx = lx + sq + Draw.S(5) + tw + Draw.S(16)
     end
 end
@@ -939,7 +1024,7 @@ function Stats:paintDay(bb, x, y, w, h)
     else
         sub = _("Nothing read this day")
     end
-    Draw.text(bb, sub, x + w / 2, cy, { size = F(18), align = "center", color = Draw.DARK, maxw = colw })
+    Draw.text(bb, sub, x + w / 2, cy, { size = F(18), align = "center", color = SOFT, maxw = colw })
     cy = cy + Draw.S(32)
 
     local back_h = Draw.S(46)
@@ -952,7 +1037,7 @@ function Stats:paintDay(bb, x, y, w, h)
         hw = math.floor(colw * 0.46)
         list_x, list_w = colx + hw + Draw.S(18), colw - hw - Draw.S(18)
     end
-    Draw.text(bb, _("Hour by hour (a full bar is the whole hour)"), hx, cy, { size = F(15), bold = true, color = Draw.DARK, maxw = hw })
+    Draw.text(bb, _("Hour by hour (a full bar is the whole hour)"), hx, cy, { size = F(15), bold = true, color = SOFT, maxw = hw })
     self:paintHours(bb, det and det.hours or {}, hx, cy + Draw.S(22), hw, hours_h, 3600)
     if not wide then list_y = cy + Draw.S(22) + hours_h + Draw.S(14) end
 
@@ -968,10 +1053,9 @@ function Stats:paintDay(bb, x, y, w, h)
         local time_w = Draw.text(bb, Core.durationText(b.secs), list_x + list_w, ry + Draw.S(8), { size = F(20), bold = true, align = "right" })
         Draw.text(bb, b.title, list_x, ry + Draw.S(8), { size = F(21), bold = true, maxw = list_w - time_w - Draw.S(12) })
         Draw.text(bb, string.format(_("%s to %s · %s"), Core.clockText(b.from, twelve), Core.clockText(b.to, twelve), pagesText(b.pages)),
-            list_x, ry + Draw.S(34), { size = F(16), color = Draw.DARK, maxw = list_w })
+            list_x, ry + Draw.S(34), { size = F(16), color = SOFT, maxw = list_w })
         Draw.rect(bb, list_x, ry + ROW_H - 1, list_w, 1, Draw.LIGHT)
         self:hit("book:" .. b.id, list_x, ry, list_w, ROW_H, function()
-            self.day = nil
             self:goTo({ tab = "book", book = b.id }, true)
             return true
         end)
@@ -981,7 +1065,7 @@ function Stats:paintDay(bb, x, y, w, h)
         local more_secs = 0
         for i = shown + 1, #books do more_secs = more_secs + books[i].secs end
         Draw.text(bb, string.format(_("and %d more · %s"), #books - shown, Core.durationText(more_secs)), list_x, ry + Draw.S(14),
-            { size = F(18), color = Draw.DARK, maxw = list_w })
+            { size = F(18), color = SOFT, maxw = list_w })
     end
 
     local bw = math.min(colw, Draw.S(280))
@@ -1006,7 +1090,7 @@ function Stats:paintBooks(bb, x, y, w, h)
     heading(bb, listed == 1 and _("1 title read") or string.format(_("%d titles read"), listed), colx, y + Draw.S(4), colw,
         finished > 0 and string.format(_("%d finished in %d"), finished, year) or nil)
     if #rows == 0 then
-        Draw.text(bb, _("None yet"), colx, y + HEAD_H + Draw.S(18), { size = F(24), color = Draw.DARK })
+        Draw.text(bb, _("None yet"), colx, y + HEAD_H + Draw.S(18), { size = F(24), color = SOFT })
         return
     end
     local per = self:booksPerPage()
@@ -1015,15 +1099,17 @@ function Stats:paintBooks(bb, x, y, w, h)
     local first = (self.books_page - 1) * per + 1
     local last = math.min(first + per - 1, #rows)
     local right_w = Draw.S(92)
+    local chev = Draw.S(26) -- room at the right edge for the arrow that says a row opens
     local ry = y + Draw.S(4) + HEAD_H + 2
     for i = first, last do
         local b = rows[i]
         if b.short then
             Draw.text(bb, b.count == 1 and _("1 more, read for under a minute") or string.format(_("%d more, each read for under a minute"), b.count),
-                colx, ry + ROW_H / 2, { size = F(18), color = Draw.DARK, valign = "middle", maxw = colw - right_w })
-            Draw.text(bb, Core.shortDuration(b.secs), colx + colw, ry + ROW_H / 2, { size = F(18), color = Draw.DARK, align = "right", valign = "middle" })
+                colx, ry + ROW_H / 2, { size = F(18), color = SOFT, valign = "middle", maxw = colw - right_w })
+            Draw.text(bb, Core.shortDuration(b.secs), colx + colw, ry + ROW_H / 2, { size = F(18), color = SOFT, align = "right", valign = "middle" })
         else
-            local tw = colw - right_w - Draw.S(10)
+            local tw = colw - right_w - chev - Draw.S(10)
+            local redge = colx + colw - chev
             Draw.text(bb, b.title, colx, ry + Draw.S(7), { size = F(21), bold = true, maxw = tw })
             local sub = string.format(_("%s · %s"), Core.durationText(b.secs), pagesText(b.read_pages))
             if b.open then
@@ -1031,27 +1117,25 @@ function Stats:paintBooks(bb, x, y, w, h)
             elseif b.last then
                 sub = sub .. string.format(_(" · read %s"), Core.formatDayYear(b.last, year))
             end
-            Draw.text(bb, sub, colx, ry + Draw.S(34), { size = F(16), color = Draw.DARK, maxw = tw })
-            local rx = colx + colw - right_w
+            Draw.text(bb, sub, colx, ry + Draw.S(34), { size = F(16), color = SOFT, maxw = tw })
+            local rx = redge - right_w
             if b.finished and b.progress >= 1 and not b.open then
-                Draw.text(bb, _("Finished"), colx + colw, ry + Draw.S(8), { size = F(18), bold = true, align = "right" })
-                Draw.text(bb, Core.formatDayYear(b.finished, year), colx + colw, ry + Draw.S(34), { size = F(16), color = Draw.DARK, align = "right" })
+                Draw.text(bb, _("Finished"), redge, ry + Draw.S(8), { size = F(18), bold = true, align = "right" })
+                Draw.text(bb, Core.formatDayYear(b.finished, year), redge, ry + Draw.S(34), { size = F(16), color = SOFT, align = "right" })
             else
-                Draw.text(bb, string.format("%d%%", math.floor(b.progress * 100 + 0.5)), colx + colw, ry + Draw.S(7),
+                Draw.text(bb, string.format("%d%%", math.floor(b.progress * 100 + 0.5)), redge, ry + Draw.S(7),
                     { size = F(21), bold = true, align = "right" })
                 paintBar(bb, rx, ry + Draw.S(40), right_w, Draw.S(8), b.progress)
             end
-            self:hit("book:" .. b.id, colx, ry, colw, ROW_H, function()
-                self:goTo({ tab = "book", book = b.id }, true)
-                return true
-            end)
+            arrow(bb, colx + colw - Draw.S(6), ry + ROW_H / 2, Draw.S(8), 1, Draw.BLACK)
+            self:hit("book:" .. b.id, colx, ry, colw, ROW_H, function() return self:openBookPage(b.id, true) end)
         end
         if i < last then Draw.rect(bb, colx, ry + ROW_H - 1, colw, 1, Draw.LIGHT) end
         ry = ry + ROW_H
     end
     if pages > 1 then
         Draw.text(bb, string.format(_("Page %d of %d"), self.books_page, pages), colx + colw, y + h - Draw.S(8),
-            { size = F(17), align = "right", valign = "bottom", color = Draw.DARK })
+            { size = F(17), align = "right", valign = "bottom", color = SOFT })
     end
 end
 
@@ -1097,15 +1181,15 @@ function Stats:paintTotals(bb, x, y, w, h)
 
     -- The table: a period a row.
     local c_time, c_pages, c_days = colx + math.floor(left_w * 0.6), colx + math.floor(left_w * 0.8), colx + left_w
-    local small = { size = F(15), bold = true, color = Draw.DARK, valign = "middle" }
+    local small = { size = F(15), bold = true, color = SOFT, valign = "middle" }
     local function right(text, rx, ty, opts)
         opts.align = "right"
         Draw.text(bb, text, rx, ty, opts)
     end
     Draw.text(bb, _("PERIOD"), colx, cy + HEAD_H / 2, small)
-    right(_("TIME"), c_time, cy + HEAD_H / 2, { size = F(15), bold = true, color = Draw.DARK, valign = "middle" })
-    right(_("PAGES"), c_pages, cy + HEAD_H / 2, { size = F(15), bold = true, color = Draw.DARK, valign = "middle" })
-    right(_("DAYS"), c_days, cy + HEAD_H / 2, { size = F(15), bold = true, color = Draw.DARK, valign = "middle" })
+    right(_("TIME"), c_time, cy + HEAD_H / 2, { size = F(15), bold = true, color = SOFT, valign = "middle" })
+    right(_("PAGES"), c_pages, cy + HEAD_H / 2, { size = F(15), bold = true, color = SOFT, valign = "middle" })
+    right(_("DAYS"), c_days, cy + HEAD_H / 2, { size = F(15), bold = true, color = SOFT, valign = "middle" })
     Draw.rect(bb, colx, cy + HEAD_H, left_w, 2, Draw.BLACK)
     cy = cy + HEAD_H + 2
     local row_h = Draw.S(wide and 40 or 36)
@@ -1128,7 +1212,7 @@ function Stats:paintTotals(bb, x, y, w, h)
     ry = ry + HEAD_H + Draw.S(4)
     local rec_h = Draw.S(30)
     for _i, r in ipairs(self:recordLines()) do
-        local lw = Draw.text(bb, r[1], rx, ry + rec_h / 2, { size = F(18), color = Draw.DARK, valign = "middle" })
+        local lw = Draw.text(bb, r[1], rx, ry + rec_h / 2, { size = F(18), color = SOFT, valign = "middle" })
         Draw.text(bb, r[2], rx + rw, ry + rec_h / 2, { size = F(19), bold = true, align = "right", valign = "middle", maxw = rw - lw - Draw.S(12) })
         ry = ry + rec_h
     end

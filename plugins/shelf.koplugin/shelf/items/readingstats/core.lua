@@ -550,7 +550,7 @@ function Core.daysToFinish(left_secs, daily_secs)
     return math.max(1, math.ceil(left_secs / daily_secs))
 end
 
---- A chart of the fortnight ending `today` from a days map (the Book tab draws one book's days with it).
+--- A chart of the fortnight ending `today` from a days map (a book's page draws that book's days with it).
 function Core.chartCells(days, today)
     local cells = {}
     local week_start = today - Core.weekday(today)
@@ -569,9 +569,9 @@ function Core.chartCells(days, today)
     return cells
 end
 
---- The pages the page buttons walk through, in order: Overview, Book, Calendar, every page of Books, Totals.
+--- The pages the page buttons walk through, in order: Overview, Calendar, every page of Books, Totals.
 function Core.sequence(book_pages)
-    local seq = { { tab = "overview" }, { tab = "book" }, { tab = "calendar" } }
+    local seq = { { tab = "overview" }, { tab = "calendar" } }
     for p = 1, math.max(1, book_pages or 1) do seq[#seq + 1] = { tab = "books", page = p } end
     seq[#seq + 1] = { tab = "totals" }
     return seq

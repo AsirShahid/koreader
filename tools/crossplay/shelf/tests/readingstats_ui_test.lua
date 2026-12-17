@@ -153,13 +153,17 @@ local function countHits(prefix)
     return n
 end
 
-local function at(tab, page) return S.tab == tab and S.day == nil and (page == nil or S.books_page == page) end
+local function at(tab, page) return S.tab == tab and S.day == nil and S.book_id == nil and (page == nil or S.books_page == page) end
+--- One book is shown in full, inside Books.
+local function atBook(id) return S.tab == "books" and S.day == nil and S:book() ~= nil and (id == nil or S:book().id == id) end
 
 local function shootTabs(tag)
-    for _i, t in ipairs({ "overview", "book", "calendar", "books", "totals" }) do
+    for _i, t in ipairs({ "overview", "calendar", "books", "totals" }) do
         S:goTo({ tab = t })
         H.shot(tag .. "-" .. t)
     end
+    S:goTo({ tab = "book" })
+    H.shot(tag .. "-book")
     S:goTo({ tab = "day", day = TODAY - 4 })
     H.shot(tag .. "-day")
     S:goTo({ tab = "overview" })
@@ -202,8 +206,8 @@ H.run({
 
     -- Tabs by tap.
     { 0.5, function()
-        H.check("five tabs are painted", countHits("tab:") == 5)
-        for _i, id in ipairs({ "book", "calendar", "books", "totals", "overview" }) do
+        H.check("four tabs are painted, and none of them is called Book", countHits("tab:") == 4 and not hasHit("tab:book"))
+        for _i, id in ipairs({ "calendar", "books", "totals", "overview" }) do
             H.check("a tap on the " .. id .. " tab shows it", tapHit("tab:" .. id) and at(id))
         end
         H.check("a tap on the tab already shown changes nothing", tapHit("tab:overview") and at("overview"))
@@ -213,13 +217,13 @@ H.run({
     { 0.5, function()
         local pages = S:bookPages()
         H.check("the books need two pages", pages == 2, pages)
-        local walk = { { "book" }, { "calendar" }, { "books", 1 }, { "books", 2 }, { "totals" }, { "overview" } }
+        local walk = { { "calendar" }, { "books", 1 }, { "books", 2 }, { "totals" }, { "overview" } }
         local ok = true
         for _i, w in ipairs(walk) do
             H.key("LPgFwd")
             if not at(w[1], w[2]) then ok = false H.say("forward walk off at", w[1], w[2], "is", S.tab, S.books_page) end
         end
-        H.check("page forward: Book, Calendar, Books 1, Books 2, Totals, and round to Overview", ok)
+        H.check("page forward: Calendar, Books 1, Books 2, Totals, and round to Overview", ok)
         ok = true
         for i = #walk - 1, 1, -1 do
             H.key("LPgBack")
@@ -239,7 +243,7 @@ H.run({
 
     -- Overview's own targets.
     { 0.5, function()
-        H.check("a tap on the book card opens the Book tab", tapHit("now") and at("book") and S:book().title == "The Current Read")
+        H.check("a tap on the book card opens that book, inside Books", tapHit("now") and atBook(CURRENT) and S:book().title == "The Current Read")
         H.shot("rs-02-book")
         local facts = S:bookFacts(S:book())
         local by = {}
@@ -293,7 +297,7 @@ H.run({
         H.key("LPgFwd")
         H.check("there is no day after today", S.day == TODAY and not hasHit("day:next") and hasHit("day:prev"))
         H.check("the arrow steps back a day", tapHit("day:prev") and S.day == TODAY - 1)
-        H.check("a tap on a book of the day opens it on the Book tab", tapHit("book:" .. CURRENT) and at("book") and S:book().id == CURRENT)
+        H.check("a tap on a book of the day opens that book, inside Books", tapHit("book:" .. CURRENT) and atBook(CURRENT))
         S:goTo({ tab = "day", day = TODAY - 19 }) -- 30 October: The Secret History's last 40 minutes
         H.check("30 October: one book, the one finished that day", #S:dayDetail(S.day).books == 1 and S:dayDetail(S.day).books[1].title == "The Secret History")
         H.check("the button at the bottom goes back to the calendar, on that day's month", tapHit("day:back") and at("calendar") and S.cal_month == 10)
@@ -314,18 +318,35 @@ H.run({
         H.check("page 2 shows the rest; the short row is no target", at("books", 2) and countHits("book:") == 15 - per, countHits("book:"))
         H.shot("rs-10-books-page2")
         H.key("LPgBack")
-        H.check("a tap on Dune opens it on the Book tab", tapHit("book:1") and at("book") and S:book().title == "Dune")
+        H.check("a tap on Dune opens Dune, still inside Books", tapHit("book:1") and atBook(1) and S:book().title == "Dune")
         local b = S:book()
         H.check("Dune: finished 17 Nov, 50 minutes", b.finished == TODAY - 1 and b.progress == 1 and b.secs == 50 * 60)
+        H.check("it says where Dune is in the list: 2 of 15", ({ S:bookPlace() })[1] == 2 and ({ S:bookPlace() })[2] == 15)
+        H.check("no rows of the list are left as targets under it", countHits("book:") == 3 and hasHit("book:back") and hasHit("book:prev") and hasHit("book:next"),
+            countHits("book:"))
         H.shot("rs-11-book-finished")
-        H.check("the way back to the book being read is offered", hasHit("book:current"))
-        H.check("... and takes it", tapHit("book:current") and S:book().title == "The Current Read" and not hasHit("book:current"))
+        H.check("the arrow goes to the next book of the list", tapHit("book:next") and atBook() and S:book().title == "Moby-Dick; or, The Whale")
+        H.check("... and back: two taps to the first, the one read last", tapHit("book:prev") and tapHit("book:prev") and S:book().title == "The Current Read")
+        H.check("... and round from the first to the last", tapHit("book:prev") and S:book().title == "Last Year's Book" and ({ S:bookPlace() })[1] == 15)
+        H.check("All books goes back to the list, on the page that book is on", tapHit("book:back") and at("books", 2) and hasHit("book:" .. rows[15].id))
+        H.check("... and the first row of page 1 again after a page back", (function() H.key("LPgBack") return at("books", 1) and hasHit("book:" .. rows[1].id) end)())
+        H.check("inside a book the page buttons go a book at a time", tapHit("book:1") and (function() H.key("LPgFwd") return atBook(rows[3].id) end)()
+            and (function() H.key("LPgBack"); H.key("LPgBack") return atBook(rows[1].id) end)())
+        H.check("the Books tab itself goes back to the list", tapHit("tab:books") and at("books", 1))
+        H.check("... and tapped again while the list is up it changes nothing", tapHit("tab:books") and at("books", 1))
+        S:goTo({ tab = "book", book = 1 })
+        H.check("Back (the key) leaves a book for the list before it closes anything", S:onShelfClose() == true and at("books", 1)
+            and require("shelf/items/readingstats/screen").live == S)
+        S:goTo({ tab = "books", book = 3 })
+        H.check("Books can be asked for with a book", atBook(3))
+        S:goTo({ tab = "book" })
+        H.check("asked for a book and none named: the one read last", atBook(CURRENT))
         S:goTo({ tab = "book", book = 4 })
         H.check("a very long title still paints", S:book().title:sub(1, 22) == "A Very Long Title Inde" and #paint_errors == 0)
         H.shot("rs-12-book-long-title")
         S:goTo({ tab = "book", book = 5 })
         H.shot("rs-13-book-cyrillic")
-        S.book_id = nil
+        S:goTo({ tab = "books" })
     end },
 
     -- Totals.
@@ -364,7 +385,7 @@ H.run({
         H.check("turned while open: the screen is laid out again for the new size", w > h and w == Device.screen:getWidth(), w .. "x" .. h)
         shootTabs("rs-21-landscape")
         S:goTo({ tab = "books" })
-        H.check("landscape: fewer rows a page, so more pages; the walk still covers them", S:bookPages() >= 3 and #Core.sequence(S:bookPages()) == S:bookPages() + 4,
+        H.check("landscape: fewer rows a page, so more pages; the walk still covers them", S:bookPages() >= 3 and #Core.sequence(S:bookPages()) == S:bookPages() + 3,
             S:bookPages())
         S:goTo({ tab = "calendar" })
         H.check("landscape: the calendar's days are still targets", countHits("day:") == 12)
@@ -381,8 +402,14 @@ H.run({
         S:goTo({ tab = "overview" })
         H.check("few days: week total 50 min, one book, one page of Books", S.tally:weekSeconds() == 50 * 60 and #S.data.books == 1 and S:bookPages() == 1)
         shootTabs("rs-30-few")
-        H.key("LPgFwd"); H.key("LPgFwd"); H.key("LPgFwd"); H.key("LPgFwd"); H.key("LPgFwd")
-        H.check("few days: five presses go round (Books is one page)", at("overview"))
+        H.key("LPgFwd"); H.key("LPgFwd"); H.key("LPgFwd"); H.key("LPgFwd")
+        H.check("few days: four presses go round (Books is one page)", at("overview"))
+        S:goTo({ tab = "book" })
+        H.check("one book only: it says 1 of 1 and offers no arrows, only the way back", atBook() and not hasHit("book:prev") and not hasHit("book:next")
+            and hasHit("book:back"))
+        H.key("LPgFwd")
+        H.check("... and a page button leaves it where it is", atBook())
+        S:goTo({ tab = "overview" })
     end },
     { 0.8, function()
         DB.path_override = OLD

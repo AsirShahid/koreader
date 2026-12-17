@@ -65,6 +65,12 @@ local function onStats(tab, in_day)
     return s ~= nil and H.top() == s and s.tab == tab and ((s.day ~= nil) == (in_day or false))
 end
 
+--- Reading Stats is in front on one book, inside Books.
+local function onBook()
+    local s = live()
+    return s ~= nil and H.top() == s and s.tab == "books" and s.day == nil and s:book() ~= nil
+end
+
 local function closeTop()
     for _i = 1, 6 do
         local top = H.top()
@@ -353,7 +359,7 @@ local steps = {
             for name, fn in pairs(OneStats.orig) do c[name] = fn end
         end
         action("book_statistics")
-        hook("Reading statistics: current book -> Book", onStats("book"), H.top() and H.top().name)
+        hook("Reading statistics: current book -> that book, inside Books", onBook(), H.top() and H.top().name)
         local s = live()
         local b = s and s:book()
         hook("... it shows the open book, though nothing is written for it yet", b ~= nil and b.open == true
@@ -383,8 +389,11 @@ local steps = {
         H.check("the card is a tap target", r ~= nil)
         if r then H.tapBody(r.x + r.w / 2, r.y + r.h / 2) end
         UIManager:forceRePaint()
-        H.check("a tap on the card opens the Book tab", onStats("book") and s:book() == b)
+        H.check("a tap on the card opens that book, inside Books", onBook() and s:book() == b)
         H.shot("so-07-book-open")
+        H.key("Back")
+        UIManager:forceRePaint()
+        H.check("Back leaves the book for the list of Books first", onStats("books") and s:book() == nil)
         H.key("Back")
     end },
     { 0.5, function()

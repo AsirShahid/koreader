@@ -13,11 +13,11 @@ from"):
                                    KOReader's actions
     Apps > Reading Stats           a seventh, the X4's week chart
 
-Now there is one: Reading Stats (the shelf plugin's shelf/items/readingstats, five tabs), and every one of those
+Now there is one: Reading Stats (the shelf plugin's shelf/items/readingstats, four tabs), and every one of those
 ways in opens it on the tab that matches what was asked for:
 
     Reading progress, Kinda's Reading stats    Overview
-    Current book                               Book
+    Current book                               that book, inside Books
     Calendar view, Bookshelf's calendar        Calendar
     Today's timeline                           today, inside the Calendar
     Time range                                 Totals
