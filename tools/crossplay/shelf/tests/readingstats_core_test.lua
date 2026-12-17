@@ -644,10 +644,11 @@ do
 
     local det = DB.dayDetail(today, { now = NOW, modifier = MOD })
     T.eq({ det.secs, det.pages, #det.books }, { 960, 13, 3 }, "a day: its time, its pages, its books")
-    T.eq({ det.books[1].title, det.books[2].title, det.books[3].title }, { "Late", "Alpha", "Tiny" }, "the book read first on top")
-    T.eq({ det.books[1].from, det.books[1].to, det.books[2].from, det.books[2].to, det.books[3].from }, { 30, 35, 600, 660, 1410 },
+    T.eq({ det.books[1].title, det.books[2].title, det.books[3].title }, { "Alpha", "Late", "Tiny" }, "the one read longest on top, not the one read first")
+    T.eq({ det.books[1].secs, det.books[2].secs, det.books[3].secs }, { 630, 300, 30 }, "... each with its time that day")
+    T.eq({ det.books[2].from, det.books[2].to, det.books[1].from, det.books[1].to, det.books[3].from }, { 30, 35, 600, 660, 1410 },
         "from and to, in minutes after local midnight")
-    T.eq({ det.books[2].secs, det.books[2].pages }, { 630, 11 }, "Alpha that day")
+    T.eq({ det.books[1].secs, det.books[1].pages }, { 630, 11 }, "Alpha that day")
     T.eq({ det.hours[0], det.hours[10], det.hours[11], det.hours[23], det.hours[20] }, { 300, 600, 30, 30, nil }, "that day's hours")
     local y = DB.dayDetail(today - 1, { now = NOW, modifier = MOD })
     T.eq({ y.secs, #y.books, y.books[1].title, y.books[1].from, y.hours[20] }, { 1200, 1, "Alpha", 1200, 1200 }, "yesterday holds only what was read then")

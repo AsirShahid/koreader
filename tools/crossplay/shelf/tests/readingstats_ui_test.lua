@@ -109,6 +109,12 @@ do -- Ulysses: half a minute on 1 November, the one thing read for under a minut
 end
 local FEW = makeDb("few.sqlite3", TITLES, { [0] = 7, [1] = 3, [2] = 40 }, { { 1, utc(2026, 11, 1, 10, 0) }, { 2, utc(2026, 11, 10, 10, 0) } })
 local OLD = makeDb("old.sqlite3", TITLES, { [1100] = 30 }, {})
+-- A day with more titles than fit: today, 7 minutes of the current book and each of the other fifteen for its
+-- own number of minutes (1 to 30, in no order), read one after another from 13:00.
+local BUSY_MIN = { 3, 26, 11, 30, 8, 1, 19, 14, 22, 5, 17, 9, 28, 2, 12 }
+local BUSY_EXTRA = {}
+for i, m in ipairs(BUSY_MIN) do BUSY_EXTRA[#BUSY_EXTRA + 1] = { i, utc(2026, 11, 18, 13, 0) + (i - 1) * 2400, m } end
+local BUSY = makeDb("busy.sqlite3", TITLES, { [0] = 7 }, {}, BUSY_EXTRA)
 local EMPTY = makeDb("empty.sqlite3", TITLES, {}, {})
 local JUNK = DIR .. "/junk.sqlite3"
 local f = io.open(JUNK, "wb") f:write(string.rep("not a database ", 100)) f:close()
@@ -457,6 +463,53 @@ H.run({
         local w, h = S:bodySize()
         H.check("turned while open: the screen is laid out again for the new size", w > h and w == Device.screen:getWidth(), w .. "x" .. h)
         shootTabs("rs-21-landscape")
+
+        -- A day with more titles than fit (16 of them): the longest read first, and the last line shows the rest.
+        DB.path_override = BUSY
+        S:reload()
+        S:goTo({ tab = "day", day = TODAY })
+        local det = S:dayDetail(TODAY)
+        local sorted = #det.books == 16
+        for i = 2, #det.books do if det.books[i].secs > det.books[i - 1].secs then sorted = false end end
+        H.check("a day's titles: the one read longest first, down to the shortest", sorted and det.books[1].id == 4 and det.books[1].secs == 30 * 60
+            and det.books[16].secs == 60 and det.books[12].id == CURRENT, det.books[1].id .. " " .. det.books[1].secs .. " " .. det.books[12].id)
+        local per = countHits("book:")
+        local pages = math.ceil(16 / per)
+        H.check("they do not all fit, so the last line is a target that shows more", per >= 2 and per < 16 and hasHit("list:more") and S.list_page == 1, per)
+        H.check("page 1 holds the longest reads", hasHit("book:" .. det.books[1].id) and hasHit("book:" .. det.books[per].id) and not hasHit("book:" .. det.books[per + 1].id))
+        H.shot("rs-22-busy-day-page1")
+        H.check("a tap on it shows the next ones, and only those", tapHit("list:more") and S.list_page == 2 and S.day == TODAY
+            and hasHit("book:" .. det.books[per + 1].id) and not hasHit("book:" .. det.books[1].id))
+        H.shot("rs-23-busy-day-page2")
+        local seen = { [1] = true, [2] = true }
+        for _i = 3, pages do tapHit("list:more") seen[S.list_page] = true end
+        local all_seen = true
+        for pg = 1, pages do if not seen[pg] then all_seen = false end end
+        H.check("tap by tap every title of the day comes up: the shortest is on the last page", all_seen and S.list_page == pages
+            and hasHit("book:" .. det.books[16].id) and hasHit("list:more"), S.list_page .. " of " .. pages)
+        H.shot("rs-24-busy-day-last-page")
+        H.check("... and from the last page the line goes back to the start of the list", tapHit("list:more") and S.list_page == 1 and hasHit("book:" .. det.books[1].id))
+        tapHit("list:more")
+        H.check("a title on a later page still opens in Books", tapHit("book:" .. det.books[per + 1].id) and atBook(det.books[per + 1].id))
+        S:goTo({ tab = "day", day = TODAY })
+        tapHit("list:more")
+        local was = S.list_page
+        S:openDay(TODAY - 1)
+        H.check("another day starts at the top of its own list (and with nothing read has no such line)", was == 2 and S.day == TODAY - 1 and S.list_page == 1
+            and not hasHit("list:more"))
+        S:goTo({ tab = "period", period = "today" })
+        local pdet = S:periodDetail("today")
+        H.check("the same in a period: Today lists all 16, the longest first", #pdet.books == 16 and pdet.books[1].id == 4 and hasHit("list:more"))
+        local pper = countHits("book:")
+        H.check("... and its last line shows the rest", tapHit("list:more") and S.list_page == 2 and atPeriod("today") and hasHit("book:" .. pdet.books[pper + 1].id)
+            and not hasHit("book:" .. pdet.books[1].id))
+        H.shot("rs-25-busy-period-page2")
+        H.key("LPgFwd")
+        H.check("the next period starts at the top of its list", atPeriod("yesterday") and S.list_page == 1)
+        H.check("no paint failed on the busy day", #paint_errors == 0, paint_errors[1])
+        DB.path_override = FULL
+        S:reload()
+        S:goTo({ tab = "overview" })
         S:goTo({ tab = "books" })
         H.check("landscape: fewer rows a page, so more pages; the walk still covers them", S:bookPages() >= 3 and #Core.sequence(S:bookPages()) == S:bookPages() + 3,
             S:bookPages())

@@ -47,7 +47,7 @@ local Stats = GameScreen:extend{
 
 Overview: today, this week (Sunday through today) and your streak, the minutes read each day for the last two weeks (black bars are this week, grey bars last week), the book you are reading with the time left at your own pace in it, and this month, this year and all time.
 
-Calendar: a month at a time. The darker a day, the longer you read. Tap the arrows to change month, and a day to see its hours and its books.
+Calendar: a month at a time. The darker a day, the longer you read. Tap the arrows to change month, and a day to see its hours and what you read, the longest read first. When a list does not all fit, its last line shows the rest: tap it.
 
 Books: everything with reading time, the one read last first, books and articles alike. An article is anything from AMBOSS or News, or with no author named; articles are marked Article and are counted apart from books when they are finished. Tap a book to see it in full: progress, time read and left, your pace, and its last two weeks. All books goes back to the list, and the arrows beside it go to the next and the previous book. Things read for under a minute are added up in one row at the end of the list.
 
@@ -269,6 +269,7 @@ function Stats:goTo(opts, quiet)
     self.day = nil
     self.book_id = nil
     self.period = nil
+    self.list_page = 1
     if tab == "day" then
         self.tab = "calendar"
         if self.data then self:openDay(opts.day or self.data.today, true) end
@@ -347,6 +348,7 @@ function Stats:openPeriod(key, quiet)
     self.day, self.book_id = nil, nil
     self.tab = "totals"
     self.period = key
+    self.list_page = 1
     if not quiet and self.title_bar then self:refreshBody() end
     return true
 end
@@ -377,6 +379,7 @@ function Stats:openDay(day, quiet)
     day = math.min(day, self.data.today)
     self.day = day
     self.period = nil
+    self.list_page = 1
     self.tab = "calendar" -- a day is a page of the calendar, wherever it was opened from: Back lands there
     local y, m = Core.civilFromDays(day)
     self.cal_year, self.cal_month = y, m
@@ -1107,6 +1110,47 @@ end
 
 -- A day --------------------------------------------------------------------------------------------
 
+--- The rows of a list that may not all fit between `ry` and `bottom`, a page of them at a time. All are drawn
+--- when they fit. When they do not, the place of the last row holds a line that is a tap target ("list:more"):
+--- "Show 2 more · 16 min" turns to the next page of the list and, on its last page, "Back to the start of the
+--- list" to the first. Until 0.5.4 that line only said "and 2 more · 16 min" and the rest could not be seen
+--- (Asir, Dec 17: "it should like give me the option to click and see what the other books I read that day
+--- were too"). `row(item, ry)` draws one row of ROW_H. Returns how many rows a page holds, and the pages.
+function Stats:paintPagedList(bb, items, x, ry, w, bottom, row)
+    local fit = math.max(0, math.floor((bottom - ry) / ROW_H))
+    if #items <= fit then
+        self.list_page = 1
+        for _i, it in ipairs(items) do
+            row(it, ry)
+            ry = ry + ROW_H
+        end
+        return fit, 1
+    end
+    local more_h = Draw.S(44) -- the line is lower than a row, so it often costs no row at all
+    local per = math.max(1, math.floor((bottom - ry - more_h) / ROW_H))
+    local pages = math.ceil(#items / per)
+    self.list_page = math.min(math.max(self.list_page or 1, 1), pages)
+    local first = (self.list_page - 1) * per + 1
+    local last = math.min(first + per - 1, #items)
+    for i = first, last do
+        row(items[i], ry)
+        ry = ry + ROW_H
+    end
+    local rest, rest_secs = #items - last, 0
+    for i = last + 1, #items do rest_secs = rest_secs + (items[i].secs or 0) end
+    local my = ry + Draw.S(22)
+    local text = rest > 0 and string.format(_("Show %d more · %s"), rest, Core.durationText(rest_secs)) or _("Back to the start of the list")
+    Draw.text(bb, text, x, my, { size = F(19), bold = true, valign = "middle", maxw = w - Draw.S(120) })
+    local aw = Draw.S(26)
+    arrow(bb, x + w - Draw.S(6), my, Draw.S(8), rest > 0 and 1 or -1, Draw.BLACK)
+    Draw.text(bb, string.format(_("%d of %d"), self.list_page, pages), x + w - aw, my, { size = F(16), align = "right", valign = "middle", color = SOFT })
+    self:hit("list:more", x, ry, w, math.max(more_h, math.min(ROW_H, bottom - ry)), function()
+        self.list_page = rest > 0 and self.list_page + 1 or 1
+        return true
+    end)
+    return per, pages
+end
+
 function Stats:paintDay(bb, x, y, w, h)
     local det = self:dayDetail(self.day)
     local colx, colw = x + MARGIN, w - 2 * MARGIN
@@ -1123,8 +1167,9 @@ function Stats:paintDay(bb, x, y, w, h)
     cy = cy + Draw.S(32)
 
     local back_h = Draw.S(46)
-    local bottom = y + h - GAP - back_h - GAP
     local wide = w > h * 1.2
+    -- Wide: the way back sits under the hours on the left, so the titles on the right have the whole height.
+    local bottom = wide and (y + h - GAP) or (y + h - GAP - back_h - GAP)
     local list_x, list_w, list_y = colx, colw, cy
     local hours_h = Draw.S(wide and 150 or 120)
     local hx, hw = colx, colw
@@ -1140,31 +1185,21 @@ function Stats:paintDay(bb, x, y, w, h)
     heading(bb, _("Read this day"), list_x, list_y, list_w, #books > 0 and (#books == 1 and _("1 title") or string.format(_("%d titles"), #books)) or nil)
     local ry = list_y + HEAD_H + 2
     local twelve = twelveHour()
-    local fit = math.max(0, math.floor((bottom - ry) / ROW_H))
-    local shown = math.min(#books, fit)
-    if #books > fit and fit > 0 then shown = fit - 1 end
-    for i = 1, shown do
-        local b = books[i]
-        local time_w = Draw.text(bb, Core.durationText(b.secs), list_x + list_w, ry + Draw.S(8), { size = F(20), bold = true, align = "right" })
-        Draw.text(bb, b.title, list_x, ry + Draw.S(8), { size = F(21), bold = true, maxw = list_w - time_w - Draw.S(12) })
+    self:paintPagedList(bb, books, list_x, ry, list_w, bottom, function(b, ry_)
+        local time_w = Draw.text(bb, b.secs < 60 and _("under 1 min") or Core.durationText(b.secs), list_x + list_w, ry_ + Draw.S(8),
+            { size = F(20), bold = b.secs >= 60, align = "right" })
+        Draw.text(bb, b.title, list_x, ry_ + Draw.S(8), { size = F(21), bold = true, maxw = list_w - time_w - Draw.S(12) })
         Draw.text(bb, string.format(_("%s to %s · %s"), Core.clockText(b.from, twelve), Core.clockText(b.to, twelve), pagesText(b.pages)),
-            list_x, ry + Draw.S(34), { size = F(16), color = SOFT, maxw = list_w })
-        Draw.rect(bb, list_x, ry + ROW_H - 1, list_w, 1, Draw.LIGHT)
-        self:hit("book:" .. b.id, list_x, ry, list_w, ROW_H, function()
+            list_x, ry_ + Draw.S(34), { size = F(16), color = SOFT, maxw = list_w })
+        Draw.rect(bb, list_x, ry_ + ROW_H - 1, list_w, 1, Draw.LIGHT)
+        self:hit("book:" .. b.id, list_x, ry_, list_w, ROW_H, function()
             self:goTo({ tab = "book", book = b.id }, true)
             return true
         end)
-        ry = ry + ROW_H
-    end
-    if shown < #books then
-        local more_secs = 0
-        for i = shown + 1, #books do more_secs = more_secs + books[i].secs end
-        Draw.text(bb, string.format(_("and %d more · %s"), #books - shown, Core.durationText(more_secs)), list_x, ry + Draw.S(14),
-            { size = F(18), color = SOFT, maxw = list_w })
-    end
+    end)
 
-    local bw = math.min(colw, Draw.S(280))
-    local bx, by = x + math.floor((w - bw) / 2), y + h - GAP - back_h
+    local bw = math.min(wide and hw or colw, Draw.S(280))
+    local bx, by = (wide and hx + math.floor((hw - bw) / 2) or x + math.floor((w - bw) / 2)), y + h - GAP - back_h
     Draw.box(bb, bx, by, bw, back_h, { fill = Draw.WHITE, border = Draw.S(2), r = Draw.S(6) })
     Draw.text(bb, _("Back to the calendar"), bx + bw / 2, by + back_h / 2, { size = F(21), bold = true, align = "center", valign = "middle" })
     self:hit("day:back", bx, by - Draw.S(6), bw, back_h + Draw.S(12), function()
@@ -1498,33 +1533,22 @@ function Stats:paintPeriod(bb, x, y, w, h)
         self:paintHours(bb, det and det.hours or {}, list_x, hy + Draw.S(24), list_w, hours_h)
     end
     local chev = Draw.S(26)
-    local fit = math.max(0, math.floor((bottom - ry) / ROW_H))
-    local shown = math.min(#books, fit)
-    if #books > fit and fit > 0 then shown = fit - 1 end
-    for i = 1, shown do
-        local b = books[i]
+    self:paintPagedList(bb, books, list_x, ry, list_w, bottom, function(b, ry_)
         local redge = list_x + list_w - chev
-        local time_w = Draw.text(bb, b.secs < 60 and _("under 1 min") or Core.durationText(b.secs), redge, ry + Draw.S(8),
+        local time_w = Draw.text(bb, b.secs < 60 and _("under 1 min") or Core.durationText(b.secs), redge, ry_ + Draw.S(8),
             { size = F(20), bold = b.secs >= 60, align = "right" })
-        Draw.text(bb, b.title, list_x, ry + Draw.S(8), { size = F(21), bold = true, maxw = list_w - chev - time_w - Draw.S(12) })
+        Draw.text(bb, b.title, list_x, ry_ + Draw.S(8), { size = F(21), bold = true, maxw = list_w - chev - time_w - Draw.S(12) })
         local sub = pagesText(b.pages)
         if not single then sub = sub .. string.format(_(" · on %s"), daysText(b.days)) end
         if b.article then sub = _("Article · ") .. sub end
-        Draw.text(bb, sub, list_x, ry + Draw.S(34), { size = F(16), color = SOFT, maxw = list_w - chev })
-        arrow(bb, list_x + list_w - Draw.S(6), ry + ROW_H / 2, Draw.S(8), 1, Draw.BLACK)
-        if i < shown or shown < #books then Draw.rect(bb, list_x, ry + ROW_H - 1, list_w, 1, Draw.LIGHT) end
-        self:hit("book:" .. b.id, list_x, ry, list_w, ROW_H, function()
+        Draw.text(bb, sub, list_x, ry_ + Draw.S(34), { size = F(16), color = SOFT, maxw = list_w - chev })
+        arrow(bb, list_x + list_w - Draw.S(6), ry_ + ROW_H / 2, Draw.S(8), 1, Draw.BLACK)
+        Draw.rect(bb, list_x, ry_ + ROW_H - 1, list_w, 1, Draw.LIGHT)
+        self:hit("book:" .. b.id, list_x, ry_, list_w, ROW_H, function()
             self:goTo({ tab = "book", book = b.id }, true)
             return true
         end)
-        ry = ry + ROW_H
-    end
-    if shown < #books then
-        local more_secs = 0
-        for i = shown + 1, #books do more_secs = more_secs + books[i].secs end
-        Draw.text(bb, string.format(_("and %d more · %s"), #books - shown, Core.durationText(more_secs)), list_x, ry + Draw.S(14),
-            { size = F(18), color = SOFT, maxw = list_w })
-    end
+    end)
 end
 
 -- Menu ---------------------------------------------------------------------------------------------

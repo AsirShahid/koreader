@@ -233,7 +233,9 @@ function DB.loadAll(opts)
 end
 
 --- One day: { day, secs, pages, hours = { [0..23] = seconds }, books = { { id, title, secs, pages, from, to
---- (minutes after midnight of its first row and of the end of its last) } } }, the book read first on top.
+--- (minutes after midnight of its first row and of the end of its last) } } }, the one read longest on top (of
+--- two read as long, the one read first). It was the one read first on top until 0.5.4 (Asir, Dec 17, of a day
+--- whose list began with a title read for 2 minutes: "I feel like this should be sorted by time read?").
 function DB.dayDetail(day, opts)
     local conn, now, mod = ready(opts)
     if not conn then return nil, now, mod end
@@ -249,9 +251,9 @@ function DB.dayDetail(day, opts)
                 "CAST(strftime('%%M', %s, 'unixepoch', '%s') AS INTEGER)", col, mod, col, mod)
         end
         for _i, r in ipairs(rows(conn, string.format(
-            "SELECT b.id, b.title, SUM(p.duration), COUNT(DISTINCT p.page), %s, %s, MIN(p.start_time) AS first " ..
+            "SELECT b.id, b.title, SUM(p.duration) AS secs, COUNT(DISTINCT p.page), %s, %s, MIN(p.start_time) AS first " ..
             "FROM page_stat_data p JOIN book b ON b.id = p.id_book WHERE %s GROUP BY b.id HAVING SUM(p.duration) > 0 " ..
-            "ORDER BY first", minutes("MIN(p.start_time)"), minutes("MAX(p.start_time + p.duration)"),
+            "ORDER BY secs DESC, first, b.id", minutes("MIN(p.start_time)"), minutes("MAX(p.start_time + p.duration)"),
             (where:gsub("start_time", "p.start_time"))))) do
             out.books[#out.books + 1] = { id = r[1], title = Core.cleanTitle(r[2]), secs = r[3] or 0, pages = r[4] or 0,
                 from = r[5] or 0, to = r[6] or 0 }
