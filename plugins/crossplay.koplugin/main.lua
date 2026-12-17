@@ -157,6 +157,8 @@ function CrossPlay:init()
     pcall(KindaFix.installSettingsRow)
     -- Kinda's time/date/quote over the sleep screen: off on the Verta while never set (crossplay_kinda.lua).
     pcall(KindaFix.installLockScreenDefault, require("device"))
+    -- Kinda 2.7.0+ opens every book in the Library's rotation; on the Verta each book keeps its own (crossplay_kinda.lua).
+    pcall(KindaFix.installBookRotationKeep)
     -- Kinda's bottom-fifth swipe/pan zones: leave the left/right edges for brightness and warmth (crossplay_kinda.lua).
     pcall(KindaFix.installReaderSwipeZones)
     -- Verta reading UX defaults (partial rerender off, gesture-anchored highlights; a held word opens the dictionary;

@@ -237,13 +237,68 @@ function Kinda.installLockScreenDefault(Device)
         wrote = true
         logger.info("CrossPlay KINDA lock screen overlay (time, date, quote) off: the Verta's sleep screen shows the picture alone")
     end
-    -- Kinda 2.7.1+: keep rotation decoupled from opening books unless the user explicitly enables it.
+    -- Each book keeps the orientation it was last read in (Kinda 2.7.0+ would open it in the Library's): read by
+    -- installBookRotationKeep below, since Kinda itself has no such setting. true lets Kinda's behaviour through.
     if t.carry_rotation_into_books == nil then
         t.carry_rotation_into_books = false
         wrote = true
     end
     if wrote then G_reader_settings:saveSetting("kinda", t) end
     return wrote
+end
+
+--- Run fn(...) with writes of `key` to `config` (a DocSettings) dropped when they would change it; any other key
+-- is written as usual. Returns the value that was dropped (nil when none was), then fn's results.
+function Kinda.keepOwnRotation(config, key, fn, ...)
+    local saved = config:readSetting(key)
+    local own = rawget(config, "saveSetting")
+    local save = config.saveSetting
+    local dropped
+    rawset(config, "saveSetting", function(c, k, v, ...)
+        if k == key and v ~= saved then dropped = v return c end
+        return save(c, k, v, ...)
+    end)
+    local res = { n = 0 }
+    local function grab(...) res = { n = select("#", ...), ... } end
+    grab(pcall(fn, ...))
+    rawset(config, "saveSetting", own)
+    if not res[1] then error(res[2], 0) end
+    return dropped, unpack(res, 2, res.n)
+end
+
+--- Kinda 2.7.0+ opens every book from the Library in the Library's rotation, like a Kindle (release notes: "books
+-- you open from the Library open in the same rotation"; kinda/control_centre.lua carry_rotation_into_books, which
+-- wraps ReaderUI.showReader and ReaderView.onReadSettings when Kinda's main.lua loads and reads no setting). It
+-- writes the Library's rotation into the book's settings just before KOReader reads them, so a book read in
+-- landscape reopened upright from an upright shelf. Up to Kinda 2.5.0 (the Verta's pin) and in stock KOReader each
+-- book keeps its own. With `kinda.carry_rotation_into_books` false (the Verta's default, installLockScreenDefault)
+-- that write is dropped while the book's settings are read; true or unset leaves Kinda alone. Wraps
+-- ReaderView.onReadSettings once, outside Kinda's wrapper (Kinda's goes on at plugin load, before any plugin's
+-- init). On a Kinda without the carry-over nothing is written, so nothing is dropped.
+function Kinda.installBookRotationKeep()
+    local okr, ReaderView = pcall(require, "apps/reader/modules/readerview")
+    if not okr or type(ReaderView) ~= "table" or type(ReaderView.onReadSettings) ~= "function" then return false end
+    if ReaderView.crossplay_rotation_inner then return true end
+    local inner = ReaderView.onReadSettings
+    ReaderView.crossplay_rotation_inner = inner -- the tests' way back
+    ReaderView.onReadSettings = function(self, config, ...)
+        local t = G_reader_settings:readSetting("kinda")
+        if not (type(t) == "table" and t.carry_rotation_into_books == false and type(config) == "table"
+                and type(config.readSetting) == "function") then
+            return inner(self, config, ...)
+        end
+        local key = (self.ui and self.ui.paging) and "kopt_rotation_mode" or "copt_rotation_mode"
+        local res = { n = 0 }
+        local function grab(...) res = { n = select("#", ...), ... } end
+        grab(Kinda.keepOwnRotation(config, key, inner, self, config, ...))
+        local dropped = res[1]
+        if dropped ~= nil then
+            logger.info(string.format("CrossPlay KINDA book keeps its own rotation %s (Kinda would open it at the Library's %s)",
+                tostring(config:readSetting(key) or "unset (upright)"), tostring(dropped)))
+        end
+        return unpack(res, 2, res.n)
+    end
+    return true
 end
 
 --- Narrows Kinda's bottom-fifth page-browser swipe/pan zones to the center 70% (`ratio_x = 0.15, ratio_w = 0.70`)
