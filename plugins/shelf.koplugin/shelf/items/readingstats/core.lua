@@ -600,6 +600,122 @@ function Core.chartCells(days, today)
     return cells
 end
 
+-- A period in full ------------------------------------------------------------------------------------
+
+--- The rows of the Totals table in order; each opens as a page of its own (the page buttons step through them).
+Core.PERIOD_KEYS = { "today", "yesterday", "week", "last_week", "month", "last_month", "year", "all" }
+Core.PERIOD_MAX_MONTHS = 24 -- All time draws a bar a month up to this many months, then a bar a year
+
+--- The first and the last day a period of Core.periods covers. All time has no first day of its own: it starts
+--- at `first_day`, the first day anything was read.
+function Core.periodSpan(p, first_day)
+    local from = p.from or first_day or p.to
+    return math.min(from, p.to), p.to
+end
+
+--- What a period's page says beyond its totals: { from, to, span (how many days it holds so far), best =
+--- { day, secs } (its longest day) or nil, avg (seconds on a day with reading) }.
+function Core.periodFacts(days, p, first_day)
+    local from, to = Core.periodSpan(p, first_day)
+    local best
+    for day = from, to do
+        local v = days and days[day]
+        if v and (v.secs or 0) > 0 and (not best or v.secs > best.secs) then best = { day = day, secs = v.secs } end
+    end
+    return { from = from, to = to, span = to - from + 1, best = best,
+             avg = (p.days or 0) > 0 and floor(p.secs / p.days) or 0 }
+end
+
+--- The bars of a period's chart: { unit, bars }. A week is its seven days and a month every day of it, the days
+--- still to come included and empty (unit "day", each bar { day, secs, label, sub, major, today, future }); a
+--- year is its twelve months, and all time a bar a month from the first month read (unit "month", { year, month,
+--- secs, ... }) or a bar a year once that is more than PERIOD_MAX_MONTHS (unit "year"). A single day has no
+--- bars: its page draws the hours of the day (unit "hour"). `major` marks the labels kept when not all fit.
+function Core.periodBars(days, p, today, first_day)
+    days = days or {}
+    local key = p.key
+    local bars = {}
+    if key == "today" or key == "yesterday" then return { unit = "hour", bars = bars } end
+    local function dayBar(day)
+        local v = days[day]
+        return { day = day, secs = day <= today and v and v.secs or 0, today = day == today, future = day > today }
+    end
+    if key == "week" or key == "last_week" then
+        for day = p.from, p.from + 6 do
+            local b = dayBar(day)
+            b.label, b.sub, b.major = Core.weekdayLetter(day), tostring(Core.dayOfMonth(day)), true
+            bars[#bars + 1] = b
+        end
+        return { unit = "day", bars = bars }
+    end
+    if key == "month" or key == "last_month" then
+        local y, m = Core.civilFromDays(p.from)
+        local ny, nm = Core.monthShift(y, m, 1)
+        for day = p.from, Core.daysFromCivil(ny, nm, 1) - 1 do
+            local b = dayBar(day)
+            local dom = day - p.from + 1
+            b.label, b.major = tostring(dom), dom == 1 or dom % 5 == 0
+            bars[#bars + 1] = b
+        end
+        return { unit = "day", bars = bars }
+    end
+    local by_month, by_year = {}, {}
+    for day, v in pairs(days) do
+        if day <= today and (v.secs or 0) > 0 then
+            local y, m = Core.civilFromDays(day)
+            by_month[y * 12 + m] = (by_month[y * 12 + m] or 0) + v.secs
+            by_year[y] = (by_year[y] or 0) + v.secs
+        end
+    end
+    local ty, tm = Core.civilFromDays(today)
+    local fy, fm, last = ty, 1, ty * 12 + 12
+    if key ~= "year" then
+        fy, fm = Core.civilFromDays(math.min(first_day or today, today))
+        last = ty * 12 + tm
+    end
+    if last - (fy * 12 + fm) + 1 > Core.PERIOD_MAX_MONTHS then
+        for y = fy, ty do
+            bars[#bars + 1] = { year = y, secs = by_year[y] or 0, label = tostring(y), major = true, today = y == ty }
+        end
+        return { unit = "year", bars = bars }
+    end
+    for n = fy * 12 + fm, last do
+        local y, m = floor((n - 1) / 12), (n - 1) % 12 + 1
+        bars[#bars + 1] = { year = y, month = m, secs = by_month[n] or 0, label = MONTHS[m],
+            sub = (m == 1 or n == fy * 12 + fm) and tostring(y) or nil, major = (m - 1) % 3 == 0,
+            today = n == ty * 12 + tm, future = n > ty * 12 + tm }
+    end
+    return { unit = "month", bars = bars }
+end
+
+--- The axis of a period's chart: minutes while the tallest bar is under ten hours, hours past that.
+--- { top (minutes), unit ("min" or "hr"), ticks = { { min, text } } }.
+function Core.axisFor(peak_seconds)
+    local a = Core.axis(peak_seconds)
+    local ticks = {}
+    if a.top <= 600 then
+        for i, v in ipairs(a.ticks) do ticks[i] = { min = v, text = tostring(v) } end
+        return { top = a.top, unit = "min", ticks = ticks }
+    end
+    local peak_h = math.ceil(peak_seconds / 3600)
+    local steps = { 2, 5, 10, 20, 50, 100, 200, 500, 1000 }
+    local step = steps[#steps]
+    for _i, s in ipairs(steps) do
+        if peak_h <= s * 4 then step = s break end
+    end
+    local top = math.ceil(peak_h / step) * step
+    for v = 0, top, step do ticks[#ticks + 1] = { min = v * 60, text = tostring(v) } end
+    return { top = top * 60, unit = "hr", ticks = ticks }
+end
+
+--- The number over a bar, in the axis's unit: minutes, or hours ("7.5", "12").
+function Core.barValue(seconds, unit)
+    if unit ~= "hr" then return Core.barLabel(seconds) end
+    local h = seconds / 3600
+    if h < 10 then return (string.format("%.1f", h):gsub("%.0$", "")) end
+    return string.format("%d", floor(h + 0.5))
+end
+
 --- The pages the page buttons walk through, in order: Overview, Calendar, every page of Books, Totals.
 function Core.sequence(book_pages)
     local seq = { { tab = "overview" }, { tab = "calendar" } }

@@ -267,6 +267,41 @@ function DB.dayDetail(day, opts)
     end)
 end
 
+--- A run of days, both ends included: { from, to, hours = { [0..23] = seconds }, books = { { id, title, article
+--- (Core.isArticle), secs, pages (its distinct pages), days (how many of the days it was read on) } } }, the one
+--- read longest first.
+function DB.rangeDetail(from_day, to_day, opts)
+    local conn, now, mod = ready(opts)
+    if not conn then return nil, now, mod end
+    return guarded(conn, function()
+        local function key(day)
+            local y, m, dd = Core.civilFromDays(day)
+            return string.format("%04d-%02d-%02d", y, m, dd)
+        end
+        from_day, to_day = math.floor(tonumber(from_day) or 0), math.floor(tonumber(to_day) or 0)
+        -- The index is on start_time: two days either side in UTC covers every time zone.
+        local lo, hi = (from_day - 2) * Core.SECONDS_PER_DAY, (to_day + 3) * Core.SECONDS_PER_DAY
+        local function where(col)
+            return string.format("%s >= %d AND %s < %d AND %s BETWEEN '%s' AND '%s'", col, lo, col, hi, dayExpr(mod, col),
+                key(from_day), key(to_day))
+        end
+        local out = { from = from_day, to = to_day, hours = {}, books = {} }
+        for _i, r in ipairs(rows(conn, string.format(
+            "SELECT b.id, b.title, b.authors, SUM(p.duration) AS secs, COUNT(DISTINCT p.page), COUNT(DISTINCT %s) " ..
+            "FROM page_stat_data p JOIN book b ON b.id = p.id_book WHERE %s GROUP BY b.id HAVING SUM(p.duration) > 0 " ..
+            "ORDER BY secs DESC, b.id", dayExpr(mod, "p.start_time"), where("p.start_time")))) do
+            out.books[#out.books + 1] = { id = r[1], title = Core.cleanTitle(r[2]), article = Core.isArticle(r[3]),
+                secs = r[4] or 0, pages = r[5] or 0, days = r[6] or 0 }
+        end
+        for _i, r in ipairs(rows(conn, string.format(
+            "SELECT CAST(strftime('%%H', start_time, 'unixepoch', '%s') AS INTEGER) AS h, SUM(duration) " ..
+            "FROM page_stat_data WHERE %s GROUP BY h", mod, where("start_time")))) do
+            if r[1] and r[1] >= 0 and r[1] <= 23 then out.hours[r[1]] = r[2] or 0 end
+        end
+        return out
+    end)
+end
+
 --- A book's days: { [day] = { secs, pages } }, and how many of them count (a whole minute or more).
 function DB.bookDays(id, opts)
     local conn, now, mod = ready(opts)

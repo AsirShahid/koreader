@@ -155,7 +155,9 @@ local function countHits(prefix)
     return n
 end
 
-local function at(tab, page) return S.tab == tab and S.day == nil and S.book_id == nil and (page == nil or S.books_page == page) end
+local function at(tab, page) return S.tab == tab and S.day == nil and S.book_id == nil and S.period == nil and (page == nil or S.books_page == page) end
+--- One period is shown in full, inside Totals.
+local function atPeriod(key) return S.tab == "totals" and S.day == nil and S.book_id == nil and S.period ~= nil and (key == nil or S.period == key) end
 --- One book is shown in full, inside Books.
 local function atBook(id) return S.tab == "books" and S.day == nil and S:book() ~= nil and (id == nil or S:book().id == id) end
 
@@ -166,6 +168,10 @@ local function shootTabs(tag)
     end
     S:goTo({ tab = "book" })
     H.shot(tag .. "-book")
+    for _i, k in ipairs({ "today", "week", "month", "year", "all" }) do
+        S:goTo({ tab = "period", period = k })
+        H.shot(tag .. "-period-" .. k)
+    end
     S:goTo({ tab = "day", day = TODAY - 4 })
     H.shot(tag .. "-day")
     S:goTo({ tab = "overview" })
@@ -366,6 +372,66 @@ H.run({
             and P.last_month.days == 4, P.last_month.secs)
         H.check("Totals: this year leaves last year's 40 minutes out", P.all.secs - P.year.secs == 40 * 60)
         local rec = S:recordLines()
+        -- A row of the table opens that period, inside Totals.
+        H.check("every row of the table is a target: eight periods", countHits("period:") == 8, countHits("period:"))
+        H.check("a tap on This week opens that week, still inside Totals", tapHit("period:week") and atPeriod("week"))
+        H.check("... with the way back and an arrow each side, and no rows of the table under it", hasHit("period:back") and hasHit("period:prev")
+            and hasHit("period:next") and not hasHit("period:month"))
+        local wk = Core.periodBars(S.data.days, P.week, TODAY, S.records.first_any)
+        H.check("... a bar for each of its seven days, the four read ones targets", #wk.bars == 7 and countHits("day:") == 4, countHits("day:"))
+        local cards = S:periodCards("week")
+        H.check("... 3 hr over 4 of 4 days, 45 min on a day with reading, best day 1 hr 35 min on the 15th", cards[1][2] == "3 hr" and cards[2][2] == "4"
+            and cards[2][3] == "of 4 days" and cards[3][1] == "DAILY AVERAGE" and cards[3][2] == "45 min" and cards[4][2] == "1 hr 35 min" and cards[4][3] == "15 Nov",
+            table.concat({ cards[1][2], cards[2][2], cards[2][3], cards[3][2], cards[4][2], cards[4][3] }, " | "))
+        local det = S:periodDetail("week")
+        H.check("... and what was read in it: The Current Read, all 3 hours, on 4 days", det and #det.books == 1 and det.books[1].title == "The Current Read"
+            and det.books[1].secs == 180 * 60 and det.books[1].days == 4, det and #det.books)
+        H.shot("rs-16-period-week")
+        H.check("a tap on its best day opens that day", tapHit("period:best") and S.day == TODAY - 3 and S.period == nil)
+        S:goTo({ tab = "period", period = "week" })
+        H.check("a tap on a day's bar opens that day in the Calendar", tapHit("day:" .. (TODAY - 1)) and S.day == TODAY - 1 and S.tab == "calendar")
+        S:goTo({ tab = "period", period = "week" })
+        H.check("a tap on a title opens it in Books", tapHit("book:" .. CURRENT) and atBook(CURRENT) and S.period == nil)
+        S:goTo({ tab = "totals", period = "week" })
+        H.check("Totals can be asked for with a period", atPeriod("week"))
+        H.key("LPgFwd")
+        H.check("inside a period the page buttons go a period at a time: forward to last week", atPeriod("last_week"))
+        local lw = S:periodDetail("last_week")
+        H.check("last week: 5 hr 20 min over 6 of 7 days", S:periodCards("last_week")[1][2] == "5 hr 20 min" and S:periodCards("last_week")[2][2] == "6"
+            and S:periodCards("last_week")[2][3] == "of 7 days" and lw ~= nil, S:periodCards("last_week")[1][2])
+        H.key("LPgBack"); H.key("LPgBack")
+        H.check("... and back past this week to yesterday", atPeriod("yesterday"))
+        H.check("yesterday: its hours and its titles, no bars for days", countHits("day:") == 0 and S:periodCards("yesterday")[1][2] == "48 min"
+            and S:periodCards("yesterday")[3][2] == "1" and #S:periodCards("yesterday") == 3, S:periodCards("yesterday")[1][2])
+        H.shot("rs-17-period-yesterday")
+        H.check("the arrows do the same and wrap: from today back to all time", tapHit("period:prev") and atPeriod("today") and tapHit("period:prev") and atPeriod("all"))
+        local al = Core.periodBars(S.data.days, P.all, TODAY, S.records.first_any)
+        H.check("all time: a bar a month from December last year, twelve of them", al.unit == "month" and #al.bars == 12 and al.bars[1].sub == "2025"
+            and S:periodCards("all")[1][2] == Core.durationText(ALL_SECS), al.unit .. " " .. #al.bars)
+        H.check("... all 16 titles, the one read for under a minute too", #S:periodDetail("all").books == 16, #S:periodDetail("all").books)
+        H.shot("rs-18-period-all")
+        H.check("... and round again to today", tapHit("period:next") and atPeriod("today"))
+        S:goTo({ tab = "period", period = "year" })
+        H.check("the year: twelve months, the ones read in are targets", countHits("month:") == 11, countHits("month:"))
+        H.check("a tap on October's bar opens October in the Calendar", tapHit("month:2026-10") and at("calendar") and S.cal_month == 10 and S.cal_year == 2026)
+        S:goTo({ tab = "period", period = "last_month" })
+        H.check("October: 31 days, the four read ones targets", countHits("day:") == 4, countHits("day:"))
+        H.shot("rs-19-period-october")
+        H.check("All periods goes back to the table", tapHit("period:back") and at("totals") and countHits("period:") == 8)
+        S:goTo({ tab = "period", period = "month" })
+        H.check("the Totals tab itself goes back to the table", tapHit("tab:totals") and at("totals"))
+        S:goTo({ tab = "period", period = "month" })
+        H.check("Back (the key) leaves a period for the table before it closes anything", S:onShelfClose() == true and at("totals")
+            and require("shelf/items/readingstats/screen").live == S)
+        S:goTo({ tab = "period", period = "no such period" })
+        H.check("a period that is not one shows the table", at("totals") and #paint_errors == 0)
+        S:goTo({ tab = "overview" })
+        H.check("Overview: This week opens the week", tapHit("card:week") and atPeriod("week"))
+        S:goTo({ tab = "overview" })
+        H.check("Overview: the month, the year and all time each open their own", tapHit("card:month") and atPeriod("month")
+            and (function() S:goTo({ tab = "overview" }) return tapHit("card:year") and atPeriod("year") end)()
+            and (function() S:goTo({ tab = "overview" }) return tapHit("card:all") and atPeriod("all") end)())
+        S:goTo({ tab = "totals" })
         H.check("Records: best day and longest streak in words", rec[1][2] == "2 hr 10 min on 14 Nov" and rec[2][2] == "5 days, 14 Nov to 18 Nov",
             rec[1][2] .. " / " .. rec[2][2])
         H.check("When you read: everything is in the morning hours of the fixture", (S.data.hours[8] or 0) > 0 and S.data.hours[20] == nil)

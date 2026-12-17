@@ -498,6 +498,59 @@ do
         "chartCells mark today and this week as the tally's chart does")
     T.eq(#Core.chartCells(nil, today), 14, "chartCells of nothing")
 
+    -- A period in full: its bars, its facts, its axis.
+    do
+        local t = civil(2026, 11, 18) -- a Wednesday
+        local dd = { [t] = { secs = 1500, pages = 20 }, [t - 1] = { secs = 2880, pages = 30 }, [t - 3] = { secs = 30, pages = 1 },
+            [civil(2026, 11, 2)] = { secs = 7200, pages = 90 }, [civil(2026, 10, 30)] = { secs = 600, pages = 9 },
+            [civil(2026, 2, 14)] = { secs = 3600, pages = 40 }, [civil(2025, 12, 30)] = { secs = 2400, pages = 33 } }
+        local first = civil(2025, 12, 30)
+        local P = Core.periods(dd, t)
+        T.eq(Core.PERIOD_KEYS, { "today", "yesterday", "week", "last_week", "month", "last_month", "year", "all" }, "the periods, in the table's order")
+        for i, k in ipairs(Core.PERIOD_KEYS) do T.eq(P[i].key, k, "the table's row " .. i .. " is " .. k) end
+
+        T.eq({ Core.periodBars(dd, P.today, t, first).unit, #Core.periodBars(dd, P.yesterday, t, first).bars }, { "hour", 0 }, "a single day has no bars: its hours are drawn")
+        local wk = Core.periodBars(dd, P.week, t, first)
+        T.eq({ wk.unit, #wk.bars, wk.bars[1].day, wk.bars[1].label, wk.bars[1].sub, wk.bars[7].label }, { "day", 7, civil(2026, 11, 15), "S", "15", "S" }, "this week: its seven days, Sunday first")
+        T.eq({ wk.bars[1].secs, wk.bars[3].secs, wk.bars[4].secs, wk.bars[5].secs }, { 30, 2880, 1500, 0 }, "... each day's time")
+        T.ok(wk.bars[4].today and not wk.bars[4].future and wk.bars[5].future and not wk.bars[3].today, "... today marked, the days to come marked and empty")
+        local lw = Core.periodBars(dd, P.last_week, t, first)
+        T.eq({ #lw.bars, lw.bars[1].day, lw.bars[7].day, lw.bars[7].future }, { 7, civil(2026, 11, 8), civil(2026, 11, 14), false }, "last week: the seven days before")
+        local mo = Core.periodBars(dd, P.month, t, first)
+        T.eq({ mo.unit, #mo.bars, mo.bars[1].label, mo.bars[30].label, mo.bars[2].secs, mo.bars[18].today }, { "day", 30, "1", "30", 7200, true }, "November: all thirty days")
+        T.ok(mo.bars[1].major and mo.bars[5].major and mo.bars[30].major and not mo.bars[2].major and mo.bars[19].future, "... the 1st and every fifth are the labels kept")
+        local lm = Core.periodBars(dd, P.last_month, t, first)
+        T.eq({ #lm.bars, lm.bars[30].secs, lm.bars[31].future }, { 31, 600, false }, "October: thirty-one days")
+        local yr = Core.periodBars(dd, P.year, t, first)
+        T.eq({ yr.unit, #yr.bars, yr.bars[1].label, yr.bars[1].sub, yr.bars[12].label }, { "month", 12, "Jan", "2026", "Dec" }, "the year: its twelve months")
+        T.eq({ yr.bars[2].secs, yr.bars[10].secs, yr.bars[11].secs, yr.bars[11].today, yr.bars[12].future, yr.bars[1].secs },
+            { 3600, 600, 1500 + 2880 + 30 + 7200, true, true, 0 }, "... each month's time; last year's reading is not in it")
+        local al = Core.periodBars(dd, P.all, t, first)
+        T.eq({ al.unit, #al.bars, al.bars[1].label, al.bars[1].sub, al.bars[1].secs, al.bars[2].sub, al.bars[12].today },
+            { "month", 12, "Dec", "2025", 2400, "2026", true }, "all time: a bar a month from the first month read")
+        local long = Core.periodBars(dd, P.all, t, civil(2023, 5, 1))
+        T.eq({ long.unit, #long.bars, long.bars[1].label, long.bars[4].label, long.bars[3].secs, long.bars[4].today }, { "year", 4, "2023", "2026", 2400, true },
+            "all time over more than two years: a bar a year")
+        T.eq(#Core.periodBars({}, Core.periods({}, t).all, t, nil).bars, 1, "all time with nothing read: this month alone")
+
+        local f = Core.periodFacts(dd, P.week, first)
+        T.eq({ f.from, f.to, f.span, f.best.day, f.best.secs, f.avg }, { civil(2026, 11, 15), t, 4, t - 1, 2880, math.floor((1500 + 2880 + 30) / 2) },
+            "this week: four days so far, its best day, its average over the days that count")
+        local fa = Core.periodFacts(dd, P.all, first)
+        T.eq({ fa.from, fa.span, fa.best.secs }, { first, t - first + 1, 7200 }, "all time starts at the first day read")
+        local fe = Core.periodFacts({}, Core.periods({}, t).last_month, nil)
+        T.eq({ fe.span, fe.best, fe.avg }, { 31, nil, 0 }, "a month with nothing read: no best day, no average")
+        T.eq({ Core.periodSpan(P.all, nil) }, { t, t }, "all time with no first day is today")
+
+        local a = Core.axisFor(119 * 60)
+        T.eq({ a.unit, a.top, #a.ticks, a.ticks[2].text, a.ticks[3].min }, { "min", 120, 3, "60", 120 }, "an axis in minutes for a day's bars")
+        local ah = Core.axisFor(37 * 3600)
+        T.eq({ ah.unit, ah.top, ah.ticks[2].text, ah.ticks[#ah.ticks].min }, { "hr", 40 * 60, "10", 40 * 60 }, "an axis in hours once a bar holds more than ten of them")
+        T.eq(Core.axisFor(0).unit, "min", "nothing read: minutes")
+        T.eq({ Core.barValue(119 * 60, "min"), Core.barValue(27000, "hr"), Core.barValue(7200, "hr"), Core.barValue(37 * 3600 + 1900, "hr") }, { "119", "7.5", "2", "38" },
+            "the figure over a bar, in the axis's unit")
+    end
+
     -- Books and articles.
     T.ok(Core.isArticle("AMBOSS") and Core.isArticle(" amboss ") and Core.isArticle("N/A") and Core.isArticle("") and Core.isArticle(nil),
         "an article: AMBOSS wrote it, or nobody is named")
@@ -601,6 +654,28 @@ do
     local e = DB.dayDetail(today - 3, { now = NOW, modifier = MOD })
     T.eq({ e.secs, e.pages, #e.books }, { 0, 0, 0 }, "a day with no reading is empty, not an error")
 
+    -- A run of days (a period's page).
+    local two = DB.rangeDetail(today - 1, today, { now = NOW, modifier = MOD })
+    T.eq({ #two.books, two.books[1].title, two.books[1].secs, two.books[1].days, two.books[2].title, two.books[3].title },
+        { 3, "Alpha", 1830, 2, "Late", "Tiny" }, "two days: the one read longest first, with the days it was read on")
+    T.eq({ two.books[1].pages, two.books[1].article, two.books[2].secs, two.books[3].secs }, { 20, false, 300, 30 }, "... its distinct pages, and a book is no article")
+    T.eq({ two.hours[0], two.hours[10], two.hours[20], two.hours[23], two.hours[12] }, { 300, 600, 1200, 30, nil }, "... and the hours both days fell in")
+    local one_day = DB.rangeDetail(today, today, { now = NOW, modifier = MOD })
+    T.eq({ #one_day.books, one_day.books[1].title, one_day.books[1].secs, one_day.books[1].days }, { 3, "Alpha", 630, 1 }, "a run of one day is that day")
+    local older = DB.rangeDetail(civil(2026, 11, 9), civil(2026, 11, 10), { now = NOW, modifier = MOD })
+    T.eq({ #older.books, older.books[1].title, older.books[1].secs, older.books[1].days, older.books[1].article }, { 1, "Beta", 1200, 2, true },
+        "the 9th and 10th: Beta alone, and with no author it is an article")
+    local whole = DB.rangeDetail(civil(2026, 1, 1), today, { now = NOW, modifier = MOD })
+    local whole_secs = 0
+    for _i, b in ipairs(whole.books) do whole_secs = whole_secs + b.secs end
+    T.eq({ #whole.books, whole_secs }, { 4, 3360 }, "the year so far adds up to all four days")
+    local none = DB.rangeDetail(civil(2026, 3, 1), civil(2026, 3, 31), { now = NOW, modifier = MOD })
+    T.ok(#none.books == 0 and next(none.hours) == nil, "a month with nothing read is empty, not an error")
+    local west = DB.rangeDetail(today, today, { now = NOW, modifier = "-5 hours" })
+    local west_secs = 0
+    for _i, b in ipairs(west.books) do west_secs = west_secs + b.secs end
+    T.eq(west_secs, 660, "UTC-5: the day holds what the calendar says it holds there")
+
     local bd, counted = DB.bookDays(1, { now = NOW, modifier = MOD })
     T.eq({ bd[today].secs, bd[today].pages, bd[today - 1].secs, counted }, { 630, 11, 1200, 2 }, "a book's days")
     local td, tcounted = DB.bookDays(3, { now = NOW, modifier = MOD })
@@ -618,7 +693,9 @@ do
     local m1, k1 = DB.loadAll({ now = NOW, modifier = MOD })
     local m2, k2 = DB.dayDetail(today, { now = NOW, modifier = MOD })
     local m3, k3 = DB.bookDays(1, { now = NOW, modifier = MOD })
-    T.ok(m1 == nil and k1 == "missing" and m2 == nil and k2 == "missing" and m3 == nil and k3 == "missing", "no database: every read says missing")
+    local m4, k4 = DB.rangeDetail(today - 6, today, { now = NOW, modifier = MOD })
+    T.ok(m1 == nil and k1 == "missing" and m2 == nil and k2 == "missing" and m3 == nil and k3 == "missing" and m4 == nil and k4 == "missing",
+        "no database: every read says missing")
     DB.path_override = tmp .. "/junk.sqlite3"
     local j1, jk1 = DB.loadAll({ now = NOW, modifier = MOD })
     local j2, jk2 = DB.dayDetail(today, { now = NOW, modifier = MOD })
@@ -642,6 +719,15 @@ do
     local dt2 = os.clock() - t0
     print(string.format("TIME dayDetail on 150000 rows: %.3fs CPU", dt2))
     T.ok(det ~= nil and det.secs > 0 and dt2 < 0.2, string.format("big database: a day is read through the index (%.3f s)", dt2))
+    t0 = os.clock()
+    local wk = DB.rangeDetail(d.today - 106, d.today - 100, { now = NOW, modifier = MOD })
+    local dt3 = os.clock() - t0
+    t0 = os.clock()
+    local all = DB.rangeDetail(d.today - 1200, d.today, { now = NOW, modifier = MOD })
+    local dt4 = os.clock() - t0
+    print(string.format("TIME rangeDetail on 150000 rows: a week %.3fs, all of it %.3fs CPU", dt3, dt4))
+    T.ok(wk ~= nil and #wk.books == 1 and dt3 < 0.3, string.format("big database: a week is read through the index (%.3f s)", dt3))
+    T.ok(all ~= nil and #all.books == 1 and all.books[1].pages == 400 and dt4 < 2.5, string.format("big database: all time takes under 2.5 s of CPU (%.2f s)", dt4))
 end
 
 DB.path_override = nil
