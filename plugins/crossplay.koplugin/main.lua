@@ -60,6 +60,7 @@ local Power = require("crossplay_power")
 local Caps = require("crossplay_device")
 local SyncAll = require("crossplay_syncall")
 local Dictionary = require("crossplay_dict")
+local WordHold = require("crossplay_wordhold")
 local OneStats = require("crossplay_stats")
 
 -- Home-screen defaults (crossplay_home.lua) at load time, before any plugin's init runs: Kinda reads its
@@ -158,7 +159,7 @@ function CrossPlay:init()
     pcall(KindaFix.installLockScreenDefault, require("device"))
     -- Kinda's bottom-fifth swipe/pan zones: leave the left/right edges for brightness and warmth (crossplay_kinda.lua).
     pcall(KindaFix.installReaderSwipeZones)
-    -- Verta reading UX defaults (partial rerender off, gesture-anchored highlights, faster long-hold).
+    -- Verta reading UX defaults (partial rerender off, gesture-anchored highlights; a held word opens the dictionary).
     pcall(ReaderUX.install, require("device"))
     -- One Reading Stats screen: KOReader's five statistics screens, Kinda's Reading stats and Bookshelf's streak
     -- and calendar all open it (crossplay_stats.lua).
@@ -1102,6 +1103,9 @@ function CrossPlay:onReaderReady()
     pcall(Light.installNotices, self.ui)
     -- AMBOSS Medical Terms answers only in AMBOSS and medically tagged books (crossplay_dict.lua).
     pcall(Dictionary.install, self.ui)
+    -- A hold on part of a hyphenated term ("HLA-A3") looks up the whole term, a drag inside one word too
+    -- (crossplay_wordhold.lua).
+    pcall(WordHold.install, self.ui)
 end
 
 function CrossPlay:onSuspend()
