@@ -101,8 +101,8 @@ function Tally:addDay(day, secs)
 end
 
 --- Adds a finished book (the first time it was finished in `day`). Only this calendar year counts; a book
---- finished twice this year shows its first date.
-function Tally:addFinished(day, book, title)
+--- finished twice this year shows its first date. `article`: it is an article, not a book (Core.isArticle).
+function Tally:addFinished(day, book, title, article)
     if day > self.today or Core.yearOf(day) ~= Core.yearOf(self.today) then return end
     local have = self.by_book[book]
     if have then
@@ -113,7 +113,7 @@ function Tally:addFinished(day, book, title)
         return
     end
     if #self.books_ >= Core.MAX_BOOKS then return end
-    local b = { day = day, book = book, title = title }
+    local b = { day = day, book = book, title = title, article = article and true or false }
     self.by_book[book] = b
     self.books_[#self.books_ + 1] = b
 end
@@ -130,6 +130,15 @@ end
 
 function Tally:year() return Core.yearOf(self.today) end
 function Tally:books() return self.books_ end
+
+--- How many of them are books and how many are articles.
+function Tally:finishedCounts()
+    local books, articles = 0, 0
+    for _i, b in ipairs(self.books_) do
+        if b.article then articles = articles + 1 else books = books + 1 end
+    end
+    return books, articles
+end
 
 --- Seconds read on `day`; 0 outside the window.
 function Tally:secondsOn(day)
@@ -298,6 +307,28 @@ end
 --- A book's title as it may be stored and drawn: invalid UTF-8, control and invisible characters out,
 --- whitespace collapsed and trimmed; empty falls back to `fallback` (default "Untitled"); more than 128 bytes
 --- is cut at a word (or at a character) and ends in "...".
+--- Whether a title in the statistics is an article and not a book, from its author as the statistics hold it.
+--- An AMBOSS article names AMBOSS as its author, and a post saved by News (HOOPS, RSS) names nobody, which the
+--- statistics write as "N/A"; a book names who wrote it. Reading an article to its last page is not finishing a
+--- book (Asir, Dec 17, of "6 books finished": "I'd say they were mostly articles"). An article that does name
+--- its writer is taken for a book: the statistics hold nothing else to tell them apart by (page counts change
+--- with the font).
+function Core.isArticle(authors)
+    local a = type(authors) == "string" and cleaned(authors):lower() or ""
+    return a == "" or a == "n/a" or a == "amboss"
+end
+
+--- "2 books finished", "5 articles finished", "1 book, 5 articles finished"; nil when both are 0. `short`: where
+--- there is no room for both, the books alone when there are any ("1 book finished").
+function Core.finishedText(books, articles, short)
+    local b = books == 1 and "1 book" or string.format("%d books", books)
+    local a = articles == 1 and "1 article" or string.format("%d articles", articles)
+    if books > 0 and articles > 0 and not short then return b .. ", " .. a .. " finished" end
+    if books > 0 then return b .. " finished" end
+    if articles > 0 then return a .. " finished" end
+    return nil
+end
+
 function Core.cleanTitle(raw, fallback)
     local s = cleaned(raw and tostring(raw) or "")
     if s == "" then s = cleaned(fallback and tostring(fallback) or "") end

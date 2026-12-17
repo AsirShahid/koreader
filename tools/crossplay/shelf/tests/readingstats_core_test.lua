@@ -498,6 +498,25 @@ do
         "chartCells mark today and this week as the tally's chart does")
     T.eq(#Core.chartCells(nil, today), 14, "chartCells of nothing")
 
+    -- Books and articles.
+    T.ok(Core.isArticle("AMBOSS") and Core.isArticle(" amboss ") and Core.isArticle("N/A") and Core.isArticle("") and Core.isArticle(nil),
+        "an article: AMBOSS wrote it, or nobody is named")
+    T.ok(not Core.isArticle("Ben Cohen") and not Core.isArticle("Maas, Sarah J.") and not Core.isArticle("Amboss Verlag"),
+        "a book names who wrote it")
+    T.eq(Core.finishedText(0, 0), nil, "nothing finished: no text")
+    T.eq(Core.finishedText(1, 0), "1 book finished", "one book")
+    T.eq(Core.finishedText(3, 0), "3 books finished", "books only")
+    T.eq(Core.finishedText(0, 1), "1 article finished", "one article")
+    T.eq(Core.finishedText(0, 6), "6 articles finished", "articles only: no book is claimed")
+    T.eq(Core.finishedText(1, 5), "1 book, 5 articles finished", "both")
+    T.eq(Core.finishedText(1, 5, true), "1 book finished", "no room for both: the books")
+    T.eq(Core.finishedText(0, 5, true), "5 articles finished", "no room and no books: the articles, never \"books\"")
+    local mixed = Core.newTally(civil(2026, 11, 18))
+    mixed:addFinished(civil(2026, 11, 1), 1, "A Book")
+    mixed:addFinished(civil(2026, 11, 2), 2, "An Article", true)
+    mixed:addFinished(civil(2026, 11, 3), 3, "Another", true)
+    T.eq({ mixed:finishedCounts() }, { 1, 2 }, "the tally counts books and articles apart")
+
     local seq = Core.sequence(3)
     T.eq(#seq, 6, "the walk: Overview, Calendar, three pages of Books, Totals")
     T.eq({ Core.stepSequence(seq, "overview", 1, 1) }, { "calendar", 1 }, "forward from Overview")

@@ -106,13 +106,13 @@ function DB.load(opts)
 
         local year = Core.yearOf(today)
         for _i, r in ipairs(rows(conn, string.format(
-            "SELECT b.id, b.title, strftime('%%Y-%%m-%%d', MIN(p.start_time), 'unixepoch', '%s') " ..
+            "SELECT b.id, b.title, strftime('%%Y-%%m-%%d', MIN(p.start_time), 'unixepoch', '%s'), b.authors " ..
             "FROM page_stat_data p JOIN book b ON b.id = p.id_book " ..
             "WHERE p.total_pages > 0 AND p.page >= p.total_pages AND p.start_time >= %d AND p.start_time <= %d " ..
             "AND strftime('%%Y', p.start_time, 'unixepoch', '%s') = '%04d' GROUP BY b.id",
             mod, now - 368 * Core.SECONDS_PER_DAY, to, mod, year))) do
             local day = Core.parseDay(r[3])
-            if day then tally:addFinished(day, r[1], Core.cleanTitle(r[2])) end
+            if day then tally:addFinished(day, r[1], Core.cleanTitle(r[2]), Core.isArticle(r[4])) end
         end
         tally:settle()
         return tally
@@ -160,7 +160,7 @@ Everything the screen shows that does not depend on which day or book is looked 
     tally           the Core tally (this week, the streak, the fortnight chart, books finished this year)
     days            { [day] = { secs, pages } } for every day with reading, all time
     books           every book with reading time, the one read last first:
-                    { id, title, authors, md5, secs, read_pages, covered, first, last (day numbers), progress,
+                    { id, title, authors, article (Core.isArticle), md5, secs, read_pages, covered, first, last (day numbers), progress,
                       page, total, finished (the day its last page was last reached, or nil), highlights, notes }
     hours           { [0..23] = seconds } over the last DB.HOURS_DAYS days: when in the day the reading happens
 
@@ -212,7 +212,7 @@ function DB.loadAll(opts)
             local at = last[r[1]] or { page = 0, total = 0 }
             local authors = type(r[3]) == "string" and r[3] ~= "" and r[3] ~= "N/A" and Core.cleanTitle(r[3]) or nil
             data.books[#data.books + 1] = {
-                id = r[1], title = Core.cleanTitle(r[2]), authors = authors, md5 = r[4],
+                id = r[1], title = Core.cleanTitle(r[2]), authors = authors, md5 = r[4], article = Core.isArticle(r[3]),
                 highlights = tonumber(r[5]) or 0, notes = tonumber(r[6]) or 0,
                 secs = r[7] or 0, read_pages = r[8] or 0, covered = math.min(covered[r[1]] or 0, 1),
                 first = Core.parseDay(r[9]), last = Core.parseDay(r[10]),

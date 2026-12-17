@@ -45,7 +45,7 @@ Overview: today, this week (Sunday through today) and your streak, the minutes r
 
 Calendar: a month at a time. The darker a day, the longer you read. Tap the arrows to change month, and a day to see its hours and its books.
 
-Books: everything with reading time, the one read last first. Tap a book to see it in full: progress, time read and left, your pace, and its last two weeks. All books goes back to the list, and the arrows beside it go to the next and the previous book. Things read for under a minute are added up in one row at the end of the list.
+Books: everything with reading time, the one read last first, books and articles alike. An article is anything from AMBOSS or News, or with no author named; articles are marked Article and are counted apart from books when they are finished. Tap a book to see it in full: progress, time read and left, your pace, and its last two weeks. All books goes back to the list, and the arrows beside it go to the next and the previous book. Things read for under a minute are added up in one row at the end of the list.
 
 Totals: every period side by side, your best day and longest streak, and the hours of the day you read in.
 
@@ -157,6 +157,7 @@ function Stats:reload()
         if not row then
             -- Opened, and nothing written for it yet: it still is the book being read.
             row = { id = open.id or -1, title = Core.cleanTitle(open.title), secs = 0, read_pages = 0, covered = 0,
+                    article = Core.isArticle(open.authors),
                     authors = type(open.authors) == "string" and open.authors ~= "" and Core.cleanTitle(open.authors) or nil,
                     progress = 0, page = 0, total = 0, highlights = 0, notes = 0 }
             self.extra_book = row
@@ -750,11 +751,16 @@ function Stats:paintOverview(bb, x, y, w, h)
     end
     local function totals(cy)
         local y_, m_ = Core.civilFromDays(d.today)
-        local finished = #t:books()
+        -- Books and articles apart, when the card is wide enough to say both (portrait); else the books alone.
+        local n_books, n_articles = t:finishedCounts()
+        local finished = Core.finishedText(n_books, n_articles)
+        if finished and Draw.textSize(finished, { size = F(15) }) > cw - 2 * Draw.S(9) then
+            finished = Core.finishedText(n_books, n_articles, true)
+        end
         self:paintCard(bb, colx, cy, cw, card_h, Core.monthName(m_):upper(), Core.durationText(P.month.secs),
             string.format(_("%s read"), daysText(P.month.days)))
         self:paintCard(bb, colx + cw + GAP, cy, cw, card_h, tostring(y_), Core.durationText(P.year.secs),
-            finished == 0 and _("none finished yet") or (finished == 1 and _("1 book finished") or string.format(_("%d books finished"), finished)))
+            finished or _("none finished yet"))
         self:paintCard(bb, colx + 2 * (cw + GAP), cy, left_w - 2 * (cw + GAP), card_h, _("ALL TIME"), Core.durationText(P.all.secs),
             R.first_day and string.format(_("since %s"), Core.formatDayYear(R.first_day, y_)) or "")
         self:hit("totals", colx, cy, left_w, card_h, function() self:goTo({ tab = "totals" }, true) return true end)
@@ -1086,9 +1092,9 @@ function Stats:paintBooks(bb, x, y, w, h)
     local rows = self:bookRows()
     local listed = self.rows_cache.listed
     local colx, colw = x + MARGIN, w - 2 * MARGIN
-    local finished = #d.tally:books()
+    local finished = Core.finishedText(d.tally:finishedCounts())
     heading(bb, listed == 1 and _("1 title read") or string.format(_("%d titles read"), listed), colx, y + Draw.S(4), colw,
-        finished > 0 and string.format(_("%d finished in %d"), finished, year) or nil)
+        finished and string.format(_("%s in %d"), finished, year) or nil)
     if #rows == 0 then
         Draw.text(bb, _("None yet"), colx, y + HEAD_H + Draw.S(18), { size = F(24), color = SOFT })
         return
@@ -1112,6 +1118,7 @@ function Stats:paintBooks(bb, x, y, w, h)
             local redge = colx + colw - chev
             Draw.text(bb, b.title, colx, ry + Draw.S(7), { size = F(21), bold = true, maxw = tw })
             local sub = string.format(_("%s · %s"), Core.durationText(b.secs), pagesText(b.read_pages))
+            if b.article then sub = _("Article · ") .. sub end
             if b.open then
                 sub = sub .. _(" · open now")
             elseif b.last then

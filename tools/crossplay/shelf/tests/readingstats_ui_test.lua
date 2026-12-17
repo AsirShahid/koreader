@@ -39,7 +39,9 @@ local function makeDb(name, books, minutes_by_days_ago, finished, extra)
     for _i, sql in ipairs(SCHEMA) do conn:exec(sql) end
     local st = conn:prepare("INSERT INTO book (id, title, authors, pages, md5, highlights, notes) VALUES (?, ?, ?, 400, ?, ?, ?)")
     for id, title in ipairs(books) do
-        st:reset():bind(id, title, id == CURRENT and "Ann Author" or "N/A", "md5-" .. id, id == CURRENT and 7 or 0, id == CURRENT and 2 or 0):step()
+        -- Every book names its writer; 12 is an AMBOSS article and 13 a post saved by News (no author).
+        local author = id == CURRENT and "Ann Author" or (id == 12 and "AMBOSS") or (id == 13 and "N/A") or "Some Writer"
+        st:reset():bind(id, title, author, "md5-" .. id, id == CURRENT and 7 or 0, id == CURRENT and 2 or 0):step()
     end
     st:close()
     local ins = conn:prepare("INSERT INTO page_stat_data (id_book, page, start_time, duration, total_pages) VALUES (?, ?, ?, ?, 400)")
@@ -80,10 +82,10 @@ local LONG = "A Very Long Title Indeed: The Complete and Unabridged History of E
 local TITLES = {
     "Dune", "Moby-Dick; or, The Whale", "The Secret History", LONG,
     "\u{0412}\u{043e}\u{0439}\u{043d}\u{0430} \u{0438} \u{043c}\u{0438}\u{0440}", "Piranesi", "The Left Hand of Darkness", "Pride and Prejudice",
-    "Thinking, Fast and Slow", "Gödel, Escher, Bach: an Eternal Golden Braid", "Middlemarch", "The Dispossessed", "Kitchen Confidential", "Ulysses", "Last Year's Book",
+    "Thinking, Fast and Slow", "Gödel, Escher, Bach: an Eternal Golden Braid", "Middlemarch", "Adaptive immune system", "Knicks injury report", "Ulysses", "Last Year's Book",
     "The Current Read",
 }
--- Books 1 to 13 were finished this year, on these days; 15 last year.
+-- 1 to 13 were finished this year, on these days (11 books and the two articles, 12 and 13); 15 last year.
 local FINISHED, EXTRA = {}, {}
 local days = { { 11, 17 }, { 11, 9 }, { 10, 30 }, { 10, 2 }, { 9, 14 }, { 8, 21 }, { 7, 4 }, { 6, 1 }, { 5, 5 }, { 4, 12 }, { 3, 3 }, { 2, 14 }, { 1, 2 } }
 for i, md in ipairs(days) do
@@ -192,7 +194,8 @@ H.run({
             if c.seconds ~= (MINUTES[14 - i] or 0) * 60 then ok = false end
         end
         H.check("every chart cell matches the fixture", ok)
-        H.check("13 books finished this year (last year's excluded)", #t:books() == 13, #t:books())
+        H.check("13 finished this year (last year's excluded): 11 books and 2 articles", #t:books() == 13
+            and Core.finishedText(t:finishedCounts()) == "11 books, 2 articles finished", Core.finishedText(t:finishedCounts()))
         H.check("today, this month and all time", S.periods.today.secs == 25 * 60 and S.periods.month.secs == CURRENT_MIN * 60 + 30
             and S.periods.all.secs == ALL_SECS, S.periods.all.secs)
         H.check("best day and longest streak", S.records.best.day == TODAY - 4 and S.records.best.secs == 130 * 60
@@ -309,6 +312,10 @@ H.run({
         local rows = S:bookRows()
         H.check("16 rows: 15 titles and one row for what was read under a minute", #rows == 16 and rows[#rows].short and rows[#rows].count == 1
             and S.rows_cache.listed == 15, #rows)
+        local arts = {}
+        for _i, r in ipairs(rows) do if r.article then arts[#arts + 1] = r.title end end
+        H.check("two rows are articles: the AMBOSS one and the News post", table.concat(arts, " | ") == "Adaptive immune system | Knicks injury report",
+            table.concat(arts, " | "))
         H.check("the one read last is first", rows[1].title == "The Current Read" and rows[2].title == "Dune" and rows[3].title == "Moby-Dick; or, The Whale")
         H.check("last year's book is there, last of the titles", rows[15].title == "Last Year's Book" and rows[15].finished == civil(2025, 12, 30))
         local per = S:booksPerPage()
