@@ -271,7 +271,13 @@ function GameScreen:safeSave()
 end
 
 function GameScreen:show()
-    UIManager:show(self)
+    -- Asks for the whole display itself. Shown without a refresh of its own, a screen is only painted into the
+    -- framebuffer and appears when UIManager, finding no refresh waiting, adds a full-screen "partial" one. When
+    -- something else is waiting (Bookshelf's start menu closes with a refresh of its own rectangle, then runs the
+    -- tapped row on the next tick) that never happens, and e-ink shows the new screen in that rectangle only, the
+    -- home screen still around it (Asir, Dec 17: Reading Stats from the Reading streak card). Same mode as the
+    -- one UIManager added until now.
+    UIManager:show(self, function() return "partial", self.dimen end)
     return self
 end
 

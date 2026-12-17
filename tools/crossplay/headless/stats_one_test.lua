@@ -29,6 +29,36 @@ local function stats() return (ReaderUI.instance or FM.instance).statistics end
 local function class() return getmetatable(stats()) end
 local function live() return Screen.live end
 
+-- What the panel is asked to redraw (the framebuffer methods UIManager calls). A screenshot reads the framebuffer,
+-- where a screen is whole as soon as it is painted; e-ink only shows the rectangles that are refreshed.
+local PanelScreen = require("device").screen
+local panel = {}
+for _i, name in ipairs({ "refreshFullImp", "refreshPartialImp", "refreshFlashPartialImp", "refreshUIImp", "refreshFlashUIImp",
+                         "refreshFastImp", "refreshA2Imp", "refreshNoMergeUIImp", "refreshNoMergePartialImp" }) do
+    local orig = PanelScreen[name]
+    if type(orig) == "function" then
+        PanelScreen[name] = function(self, x, y, w, h, ...)
+            panel[#panel + 1] = { x = x or 0, y = y or 0, w = w or PanelScreen:getWidth(), h = h or PanelScreen:getHeight() }
+            return orig(self, x, y, w, h, ...)
+        end
+    end
+end
+local function panelReset() panel = {} end
+--- True when one refresh since panelReset() covered the whole display; else false and the largest one asked for.
+local function wholeScreenRedrawn()
+    local W, Hh = PanelScreen:getWidth(), PanelScreen:getHeight()
+    local best = "nothing was refreshed"
+    local best_area = 0
+    for _i, r in ipairs(panel) do
+        if r.x <= 0 and r.y <= 0 and r.x + r.w >= W and r.y + r.h >= Hh then return true end
+        if r.w * r.h > best_area then
+            best_area = r.w * r.h
+            best = string.format("largest refresh %dx%d at %d,%d of %dx%d", r.w, r.h, r.x, r.y, W, Hh)
+        end
+    end
+    return false, best
+end
+
 --- The widget in front is Reading Stats, on `tab` (and inside a day when `in_day`).
 local function onStats(tab, in_day)
     local s = live()
@@ -125,8 +155,11 @@ local steps = {
     end },
     { 0.5, function()
         H.check("closing it leaves nothing behind", live() == nil and H.top() == base_top)
+        UIManager:forceRePaint()
+        panelReset()
         action("shelf_reading_stats")
         H.check("the action \"Reading Stats\" opens it", onStats("overview"))
+        H.check("... and the whole display is redrawn for it (a gesture or a button has no menu under it to do that)", wholeScreenRedrawn())
         closeTop()
     end },
 
@@ -159,6 +192,37 @@ local steps = {
         H.check("Bookshelf's Reading calendar row still names KOReader's action", cal ~= nil and cal.action and cal.action.stats_calendar_view == true)
         if cal then Dispatcher:execute(cal.action) UIManager:forceRePaint() end
         hook("Bookshelf's Reading calendar -> Calendar", onStats("calendar"))
+        closeTop()
+    end },
+
+    -- Bookshelf's start menu, its Reading streak card tapped (Asir, Dec 17, a photo: Reading Stats drawn only in
+    -- the rectangle the start menu had covered, the home screen still showing around it). The menu closes with a
+    -- refresh of its own rectangle and runs the card's action on the next tick.
+    { 0.5, function()
+        local SM = require("lib/bookshelf_start_menu")
+        local bw
+        for k = #UIManager._window_stack, 1, -1 do
+            local w = UIManager._window_stack[k].widget
+            if w._openStartMenu then bw = w break end
+        end
+        H.check("Bookshelf's home is under the start menu", bw ~= nil)
+        if bw then bw:_openStartMenu(true) end
+        UIManager:forceRePaint()
+        local menu = SM._live
+        local streak
+        for _i, r in ipairs(menu and menu._root_rows or {}) do
+            if r.entry and r.entry.id == "sm_streak" then streak = r.entry end
+        end
+        H.check("Bookshelf's start menu is open with its Reading streak card", streak ~= nil and streak.type == "module")
+        panelReset()
+        if streak then menu:_activate(streak) end
+    end },
+    { 0.8, function()
+        UIManager:forceRePaint()
+        hook("Bookshelf's Reading streak card -> Reading Stats", live() ~= nil and H.top() == live(), H.top() and H.top().name)
+        local whole, largest = wholeScreenRedrawn()
+        H.check("... and the whole display is redrawn, not only where the start menu was", whole or MUTANT == "nohook", largest)
+        H.shot("so-10-from-bookshelf-streak")
         closeTop()
     end },
 
