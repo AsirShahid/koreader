@@ -447,6 +447,53 @@ function Corner.onShelfTabs(w, pos)
     return pos.x >= d.x and pos.x < d.x + d.w and pos.y >= d.y and pos.y < d.y + d.h
 end
 
+-- The Bookshelf start menu, when it is the top window (toasts aside): its full-screen overlay sits over the
+-- shelf's footer corners. Returns the menu and the bookshelf widget it was opened from.
+function Corner.bookshelfStartMenuOnTop()
+    local stack = UIManager._window_stack
+    if not stack then return nil end
+    for i = #stack, 1, -1 do
+        local w = stack[i].widget
+        if not (type(w) == "table" and w.toast) then
+            if type(w) == "table" and type(w.bw) == "table" and w.bw.name == "bookshelf"
+                    and type(w._root_region) == "table" and type(w._root_rows) == "table"
+                    and type(w._close) == "function" then
+                return w, w.bw
+            end
+            return nil
+        end
+    end
+    return nil
+end
+
+local function tapInDimen(pos, d)
+    return d and d.x and pos.x >= d.x and pos.x <= d.x + d.w and pos.y >= d.y and pos.y <= d.y + d.h
+end
+
+-- A tap on a footer corner button while the start menu is open. Bookshelf's start menu hands a tap outside its
+-- panel to KOReader's own gestures before its own dismissal (bookshelf_gesture_zones.tryLiveZones), and the
+-- file manager's default for the bottom-left corner is ToggleFrontlight: the tap turned the light on or off and
+-- left the menu up (Asir, Dec 17: "when the bottom right hamburger menu in bookshelf is open and I try and
+-- click the bottom left menu, it toggles the light instead of opening the bottom left menu"). The footer buttons
+-- are Bookshelf's own rects (the hamburger, and the grid button opposite it when Full-screen button is on):
+--   * the hamburger's corner is the start menu's own close X while it is open -> close the menu;
+--   * the opposite corner is the other footer menu -> close the start menu and open it in one tap.
+function Corner.onBookshelfStartMenuTap(menu, bw, pos)
+    if not (menu and bw and pos) then return false end
+    if tapInDimen(pos, bw._burger_dimen) then
+        menu:_close()
+        logger.info("CrossPlay CORNER bookshelf: start menu closed from its own button")
+        return true
+    end
+    if tapInDimen(pos, bw._micromod_dimen) and type(bw._openMicroModulesFullscreen) == "function" then
+        menu:_close()
+        bw:_openMicroModulesFullscreen()
+        logger.info("CrossPlay CORNER bookshelf: the other footer menu opened over the start menu")
+        return true
+    end
+    return false
+end
+
 --- Takes the two library corner taps before the widget stack can (once): the "corners" stage of CrossPlay's input
 -- router (crossplay_input.lua), which runs after the lock and the power key and before button shortcuts.
 function Corner.installTapHook()
@@ -457,6 +504,12 @@ function Corner.installTapHook()
         local zones = Corner.lib_zones
         if zones and event and handler == "onGesture" then
             local ges = event.args and event.args[1]
+            if type(ges) == "table" and ges.ges == "tap" and ges.pos then
+                -- Bookshelf's open start menu sits over the footer corners: its own buttons there
+                -- win over KOReader's bottom-left tap (which is ToggleFrontlight in the file manager).
+                local sm, bw = Corner.bookshelfStartMenuOnTop()
+                if sm and Corner.onBookshelfStartMenuTap(sm, bw, ges.pos) then return true end
+            end
             local lib = type(ges) == "table" and ges.ges == "tap" and ges.pos and libraryOnTop()
             if lib and not Corner.onShelfTabs(lib, ges.pos) then
                 if zones.light and zones.light.gs_range:match(ges) then

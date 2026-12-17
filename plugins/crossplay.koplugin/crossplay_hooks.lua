@@ -77,9 +77,14 @@ Hooks.SPECS = {
     ["bookshelf.start_menu_shortcuts_5"] = { plugin = "bookshelf", module = "lib/bookshelf_start_menu_model", needs = { "load", "save" } },
     -- The library corners (crossplay_corner.lua libraryOnTop) know Bookshelf's home by its widget's name and its
     -- rotation handler, and leave its row of tabs alone by the row's rectangle (`_chip_bar`, Corner.onShelfTabs);
-    -- probed at their first use after Bookshelf has made its widget.
+    -- probed at their first use after Bookshelf has made its widget. The footer corners while the start menu is
+    -- open use the widget's button rects and the menu's own fields (Corner.bookshelfStartMenuOnTop /
+    -- onBookshelfStartMenuTap).
     ["bookshelf.library_corners"] = { plugin = "bookshelf", module = "lib/bookshelf_widget", lazy = true,
-        needs = { "onSetRotationMode", "name=bookshelf" }, text = { "self._chip_bar = " } },
+        needs = { "onSetRotationMode", "name=bookshelf" },
+        text = { "self._chip_bar = ", "self._burger_dimen = btn.dimen", "self._micromod_dimen = btn.dimen",
+            "function BookshelfWidget:_openMicroModulesFullscreen" },
+        text_in = { ["lib/bookshelf_start_menu"] = { "self._root_region =", "self._root_rows", "function StartMenu:_close", "self.bw" } } },
     ["bookshelf.start_menu_paging"] = { plugin = "bookshelf", module = "lib/bookshelf_start_menu", needs = { "_reload" }, lazy = true,
         text = { "_root_pager", "_fly_page", "_flyout_for", "has_next", "has_prev", "on_next", "on_prev" } },
     -- The start menu opens on its first page, pages fill from the top and its pager arrows wrap
