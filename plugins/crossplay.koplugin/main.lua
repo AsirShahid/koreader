@@ -62,6 +62,7 @@ local SyncAll = require("crossplay_syncall")
 local Dictionary = require("crossplay_dict")
 local WordHold = require("crossplay_wordhold")
 local OneStats = require("crossplay_stats")
+local StatsMerge = require("crossplay_statsmerge")
 
 -- Home-screen defaults (crossplay_home.lua) at load time, before any plugin's init runs: Kinda reads its
 -- update-check setting in its own init.
@@ -167,6 +168,15 @@ function CrossPlay:init()
     -- One Reading Stats screen: KOReader's five statistics screens, Kinda's Reading stats and Bookshelf's streak
     -- and calendar all open it (crossplay_stats.lua).
     pcall(OneStats.install, self, UIManager)
+    -- One book, one statistics entry: entries a replaced file split off are folded together, once a start, a few
+    -- seconds in (crossplay_statsmerge.lua).
+    if not CrossPlay.stats_merge_scheduled then
+        CrossPlay.stats_merge_scheduled = true
+        UIManager:scheduleIn(4, function()
+            local okm, errm = pcall(StatsMerge.sweep)
+            if not okm then logger.warn("CrossPlay STATS merge failed:", errm) end
+        end)
+    end
     -- The Kinda settings CrossPlay writes still exist (crossplay_kinda.lua), and the hooks whose target loads
     -- later (Bookshelf's start menu, the caches the book sync drops) are waiting until it does (crossplay_hooks.lua).
     pcall(KindaFix.probeSettings)
@@ -1160,6 +1170,13 @@ function CrossPlay:onReaderReady()
     -- A hold on part of a hyphenated term ("HLA-A3") looks up the whole term, a drag inside one word too
     -- (crossplay_wordhold.lua).
     pcall(WordHold.install, self.ui)
+    -- A replaced file whose title changed: its new statistics entry takes the old one's reading time at once, after
+    -- the statistics plugin has found or made its row this ReaderReady (crossplay_statsmerge.lua).
+    local ui = self.ui
+    UIManager:nextTick(function()
+        local okm, errm = pcall(StatsMerge.afterOpen, ui)
+        if not okm then logger.warn("CrossPlay STATS merge on open failed:", errm) end
+    end)
 end
 
 function CrossPlay:onSuspend()
