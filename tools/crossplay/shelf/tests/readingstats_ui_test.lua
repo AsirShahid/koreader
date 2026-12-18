@@ -632,6 +632,34 @@ H.run({
     end },
     { 0.8, function()
         H.check("Back on a tab leaves the app", H.top() ~= S)
+        -- Opened fresh (the screen not up) straight onto a book: KOReader's Current book from inside a book. 0.5.4
+        -- and 0.5.5 worked out the book's list page before the first layout and said "Could not start".
+        S = H.shelf():openReadingStats({ tab = "book" })
+        watchPaint(S)
+        H.check("opened fresh onto the current book: it starts, that book inside Books", S and not S.setup_error
+            and atBook(CURRENT), S and S.setup_error)
+        H.check("... and All books will land on the list page that book is on", S and S.books_page
+            == math.ceil(S:bookPlace() / S:booksPerPage()), S and S.books_page)
+        H.shot("rs-41-fresh-book")
+        S:close()
+    end },
+    { 0.8, function()
+        local list = S:listedBooks()
+        local last = list[#list]
+        S = H.shelf():openReadingStats({ tab = "books", book = last.id })
+        watchPaint(S)
+        H.check("opened fresh onto a book on the list's second page: it starts, on page 2", S and not S.setup_error
+            and atBook(last.id) and S.books_page == 2, S and (S.setup_error or S.books_page))
+        S:close()
+    end },
+    { 0.8, function()
+        S = H.shelf():openReadingStats({ tab = "books" })
+        watchPaint(S)
+        H.check("opened fresh onto the list: it starts, on page 1", S and not S.setup_error and at("books", 1),
+            S and (S.setup_error or S.books_page))
+        S:close()
+    end },
+    { 0.8, function()
         H.check("no paint raised an error anywhere", #paint_errors == 0, paint_errors[1])
         os.execute("rm -rf '" .. DIR .. "'")
     end },

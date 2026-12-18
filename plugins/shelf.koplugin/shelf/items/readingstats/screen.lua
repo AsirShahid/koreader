@@ -112,7 +112,21 @@ function Stats:setup()
     self.day = nil
     self.hits = {}
     self:reload()
-    self:goTo(self.start, true)
+    -- Where it opens is set once the first layout is there (GameScreen runs setup before it): the page of the list
+    -- a book sits on, and the number of list pages, need the body's size. Opened straight onto a book with reading
+    -- time (KOReader's Current book from inside it), 0.5.4 and 0.5.5 said "Could not start: ... attempt to index
+    -- field 'body_dimen' (a nil value)" (found Dec 18).
+    self.start_due = self.start or {}
+end
+
+function Stats:rebuild()
+    GameScreen.rebuild(self)
+    local start = self.start_due
+    if start then
+        self.start_due = nil
+        local ok, err = pcall(self.goTo, self, start, true)
+        if not ok then logger.err("Reading Stats: could not open on", start.tab, err) end
+    end
 end
 
 --- The UI this screen was opened over (the reader with a book open, or the library).
