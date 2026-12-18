@@ -34,9 +34,11 @@ the same rectangles.
 local Blitbuffer = require("ffi/blitbuffer")
 local Core = require("shelf/items/readingstats/core")
 local DB = require("shelf/items/readingstats/db")
+local Files = require("shelf/items/readingstats/files")
 local Draw = require("shelf/lib/draw")
 local GameScreen = require("shelf/lib/screen")
 local logger = require("logger")
+local UIManager = require("ui/uimanager")
 local _ = require("gettext")
 
 local Stats = GameScreen:extend{
@@ -49,7 +51,7 @@ Overview: today, this week (Sunday through today) and your streak, the minutes r
 
 Calendar: a month at a time. The darker a day, the longer you read. Tap the arrows to change month (and Today to jump back to this month), and a day to see its hours and what you read, the longest read first. When a list does not all fit, its last line shows the rest: tap it.
 
-Books: everything with reading time, books and articles alike. Filter by All, Books, Reading or Finished, and sort by Recent or Most time. An article is anything from AMBOSS or News, or with no author named; articles are marked Article and are counted apart from books when they are finished. Tap a book to see it in full: progress, time read and left, your pace, and its own reading timeline (the last two weeks for recent reads, or the days or months you read it for older ones). All books goes back to the list, and the arrows beside it go to the next and the previous book. Things read for under a minute are added up in one row at the end of the list.
+Books: everything with reading time, books and articles alike. Filter by All, Books, Reading or Finished, and sort by Recent or Most time. An article is anything from AMBOSS or News, or with no author named; articles are marked Article and are counted apart from books when they are finished. Tap a book to see it in full: progress, time read and left, your pace, and its own reading timeline (the last two weeks for recent reads, or the days or months you read it for older ones). Open book (or a tap on its title) opens it in the reader; for the book you are reading it says Back to reading. All books goes back to the list, and the arrows beside it go to the next and the previous book. Things read for under a minute are added up in one row at the end of the list.
 
 Totals: every period side by side, your records (tap a record to jump to that day, month or finished list), and when you read — switch between Hours (last 90 days) and Days of the week. Tap a period to open it: how many days you read and your best one, a bar for each day (a week or a month) or each month (a year or all time), and what you read in it with the time each took. Tap a bar to open that day or month in the Calendar, and a title to open it in Books. All periods goes back to the table.
 
@@ -385,6 +387,51 @@ function Stats:openBookPage(id, quiet)
     if at then self.books_page = math.ceil(at / self:booksPerPage()) end
     if not quiet and self.title_bar then self:refreshBody() end
     return true
+end
+
+--- What the open button of book `b` says.
+function Stats:openLabel(b)
+    if not b then return _("Open book") end
+    if b.open then return _("Back to reading") end
+    return b.article and _("Open article") or _("Open book")
+end
+
+--- The book in the reader (Asir, Dec 18: "I should be able to open a book from the stats app"). The book the
+--- reader under this screen has open: close the screen. Any other: find its file by the statistics' md5
+--- (readingstats/files.lua), close the screen and the Apps lists, and open it the way the screen in front does
+--- (Bookshelf's own open, a switch of book, or the file browser's). Not on this reader: say so, nothing else.
+--- Returns false when the screen is gone (nothing left to redraw).
+function Stats:openInReader(b)
+    b = b or self:book()
+    if not b then return false end
+    local function leave()
+        self:close()
+        if self.shelf and self.shelf.closeFolders then pcall(self.shelf.closeFolders, self.shelf) end
+    end
+    if b.open then
+        logger.info("Reading Stats: back to the open book")
+        leave()
+        return false
+    end
+    local path, where = Files.find(b.md5)
+    if not path then
+        logger.info("Reading Stats: open: no file on this reader for " .. tostring(b.title) .. " (md5 " .. tostring(b.md5) .. ")")
+        local InfoMessage = require("ui/widget/infomessage")
+        UIManager:show(InfoMessage:new{
+            text = string.format(_("%s is not on this reader any more."), b.title or _("This book")),
+            timeout = 4,
+        })
+        return true
+    end
+    logger.info("Reading Stats: open " .. tostring(b.title) .. " (found by its md5 in " .. tostring(where) .. ")")
+    Stats.last_open = { path = path, where = where }
+    leave()
+    UIManager:nextTick(function()
+        local ok, how = pcall(Files.open, path)
+        if Stats.last_open and Stats.last_open.path == path then Stats.last_open.how = ok and how or ("failed: " .. tostring(how)) end
+        if not ok then logger.warn("Reading Stats: could not open", path, how) end
+    end)
+    return false
 end
 
 --- The next or the previous book of the list; it wraps at both ends, as the tabs do.
@@ -1205,6 +1252,7 @@ function Stats:paintBook(bb, x, y, w, h)
         function(px, s) return (Draw.textSize(s, { size = Draw.px2size(px), bold = true })) end, Core.breakWords)
     local tsize = Draw.px2size(sizes[idx])
     local _tw, lh = Draw.textSize("Ag", { size = tsize, bold = true })
+    local title_y = cy
     for i, text in ipairs(lines) do
         Draw.text(bb, text, colx, cy + (i - 1) * lh, { size = tsize, bold = true, maxw = left_w })
     end
@@ -1213,14 +1261,28 @@ function Stats:paintBook(bb, x, y, w, h)
         Draw.text(bb, b.authors, colx, cy + Draw.S(1), { size = F(18), color = SOFT, maxw = left_w })
         cy = cy + Draw.S(24)
     end
+    -- The title and the writer open the book too (the button below is the way that shows).
+    -- (Not "book:..." ids: those are the list's rows and the bar's arrows.)
+    self:hit("open:title", colx, title_y, left_w, cy - title_y, function() return self:openInReader(b) end)
     cy = cy + Draw.S(10)
 
     paintBar(bb, colx, cy, left_w, Draw.S(14), b.progress)
     cy = cy + Draw.S(19)
     local where = string.format("%d%%", math.floor(b.progress * 100 + 0.5))
     if (b.total or 0) > 0 then where = where .. string.format(_(" · page %d of %d"), b.page, b.total) end
-    Draw.text(bb, where, colx, cy, { size = F(18), bold = true })
-    cy = cy + Draw.S(30)
+    -- The way into the book, at the end of the line that says where it is.
+    local row_h = Draw.S(44)
+    local label = self:openLabel(b)
+    local lw = Draw.textSize(label, { size = F(19), bold = true })
+    local btn_w, btn_h = lw + Draw.S(46), Draw.S(40)
+    local btn_x, btn_y = colx + left_w - btn_w, cy + (row_h - btn_h) / 2
+    Draw.box(bb, btn_x, btn_y, btn_w, btn_h, { fill = Draw.WHITE, border = Draw.S(2), r = Draw.S(6) })
+    Draw.text(bb, label, btn_x + Draw.S(15), btn_y + btn_h / 2, { size = F(19), bold = true, valign = "middle" })
+    arrow(bb, btn_x + btn_w - Draw.S(16), btn_y + btn_h / 2, Draw.S(7), 1, Draw.BLACK)
+    self:hit("open:button", btn_x - Draw.S(8), cy - Draw.S(4), btn_w + Draw.S(8) + MARGIN, row_h + Draw.S(8),
+        function() return self:openInReader(b) end)
+    Draw.text(bb, where, colx, cy + row_h / 2, { size = F(18), bold = true, valign = "middle", maxw = left_w - btn_w - Draw.S(12) })
+    cy = cy + row_h + Draw.S(4)
     Draw.rect(bb, colx, cy, left_w, 2, Draw.BLACK)
     cy = cy + Draw.S(8)
 

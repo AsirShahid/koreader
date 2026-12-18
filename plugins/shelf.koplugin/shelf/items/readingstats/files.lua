@@ -1,0 +1,183 @@
+--[[--
+Reading Stats: a book of the statistics on this reader, and opening it (Asir, Dec 18: "I should be able to open a
+book from the stats app").
+
+Finding it. KOReader's statistics hold no path. They name a book by the md5 KOReader keeps in the book's sidecar
+(partial_md5_checksum, computed at the first open, and kept when Sync Books replaces the file, so a retitled copy is
+still the same book). So a book is found by that md5, in this order: the book open in the reader, then KOReader's
+history (every book opened here that was not removed from it), then the books folder (home_dir), where only files
+with a sidecar are read. What a search reads is remembered for the rest of the start, so the next book is usually
+found at once.
+
+Opening it, the way the screen under Reading Stats opens books:
+  * Bookshelf's home in front: Bookshelf's own _openBook, so closing the book comes back to Bookshelf (and a book
+    Bookshelf parked reopens at once);
+  * a book in front: KOReader's own switch to another book (filemanagerutil.openFile, as History does), or nothing
+    when it is that book;
+  * the file browser: KOReader's own open.
+]]
+
+local lfs = require("libs/libkoreader-lfs")
+local logger = require("logger")
+
+local Files = {
+    cache = {},    -- md5 -> path, filled by every search this start
+    MAX_DEPTH = 8, -- folders below the books folder that the last search walks
+    walked = 0,    -- sidecars read by the last walk (tests)
+}
+
+local function isFile(p) return type(p) == "string" and lfs.attributes(p, "mode") == "file" end
+
+local function norm(md5)
+    if type(md5) ~= "string" or md5 == "" then return nil end
+    return md5:lower()
+end
+
+--- The md5 KOReader's statistics know `path` by: its sidecar's, or nil (never opened here).
+function Files.sidecarMd5(path)
+    local DocSettings = require("docsettings")
+    local okh, has = pcall(DocSettings.hasSidecarFile, DocSettings, path)
+    if not (okh and has) then return nil end
+    local ok, md5 = pcall(function() return DocSettings:open(path):readSetting("partial_md5_checksum") end)
+    return ok and norm(md5) or nil
+end
+
+--- Reads `path`'s sidecar md5 into the cache; true when it is `md5`.
+local function try(path, md5)
+    if not isFile(path) then return false end
+    local m = Files.sidecarMd5(path)
+    if m and not Files.cache[m] then Files.cache[m] = path end
+    return m == md5
+end
+
+local function roots()
+    local out, seen = {}, {}
+    local function add(p)
+        if type(p) == "string" and p ~= "" and not seen[p] and lfs.attributes(p, "mode") == "directory" then
+            seen[p] = true
+            out[#out + 1] = p
+        end
+    end
+    add(G_reader_settings and G_reader_settings:readSetting("home_dir"))
+    local FM = package.loaded["apps/filemanager/filemanager"]
+    add(FM and FM.instance and FM.instance.root_path)
+    return out
+end
+
+--- Calls visit(path) for each document file under `dir` (hidden and .sdr folders left out); stops at a true.
+local function walk(dir, depth, visit)
+    if depth > Files.MAX_DEPTH then return false end
+    local ok, iter, obj = pcall(lfs.dir, dir)
+    if not ok then return false end
+    local files, dirs = {}, {}
+    for name in iter, obj do
+        if name:sub(1, 1) ~= "." then
+            local p = dir .. "/" .. name
+            local mode = lfs.attributes(p, "mode")
+            if mode == "directory" then
+                if not name:match("%.sdr$") then dirs[#dirs + 1] = p end
+            elseif mode == "file" then
+                files[#files + 1] = p
+            end
+        end
+    end
+    table.sort(files)
+    table.sort(dirs)
+    local Registry = require("document/documentregistry")
+    for _i, p in ipairs(files) do
+        if Registry:hasProvider(p) and visit(p) then return true end
+    end
+    for _i, d in ipairs(dirs) do
+        if walk(d, depth + 1, visit) then return true end
+    end
+    return false
+end
+
+--- The path of the book KOReader's statistics know by `md5`, and where it was found ("cache", "open", "history",
+--- "folder"); nil when it is not on this reader.
+function Files.find(md5)
+    md5 = norm(md5)
+    if not md5 then return nil end
+    local hit = Files.cache[md5]
+    if hit then
+        if isFile(hit) and Files.sidecarMd5(hit) == md5 then return hit, "cache" end
+        Files.cache[md5] = nil
+    end
+    local R = package.loaded["apps/reader/readerui"]
+    local ui = R and R.instance
+    if ui and ui.document and ui.document.file and ui.doc_settings then
+        local m = norm(ui.doc_settings:readSetting("partial_md5_checksum"))
+        if m == md5 then
+            Files.cache[md5] = ui.document.file
+            return ui.document.file, "open"
+        end
+    end
+    local okh, RH = pcall(require, "readhistory")
+    for _i, item in ipairs(okh and RH and RH.hist or {}) do
+        if type(item) == "table" and try(item.file, md5) then
+            Files.cache[md5] = item.file
+            return item.file, "history"
+        end
+    end
+    Files.walked = 0
+    local found
+    for _i, root in ipairs(roots()) do
+        walk(root, 0, function(p)
+            local DocSettings = require("docsettings")
+            local okh2, has = pcall(DocSettings.hasSidecarFile, DocSettings, p)
+            if not (okh2 and has) then return false end
+            Files.walked = Files.walked + 1
+            if try(p, md5) then found = p return true end
+            return false
+        end)
+        if found then break end
+    end
+    if found then
+        Files.cache[md5] = found
+        return found, "folder"
+    end
+    return nil
+end
+
+--- What is in front under Reading Stats once it has closed: "bookshelf" (with its widget), "reader", "library".
+function Files.front()
+    local UIManager = require("ui/uimanager")
+    local R = package.loaded["apps/reader/readerui"]
+    local FMm = package.loaded["apps/filemanager/filemanager"]
+    local reader = R and R.instance
+    local fm = FMm and FMm.instance
+    local stack = UIManager._window_stack or {}
+    for k = #stack, 1, -1 do
+        local w = stack[k].widget
+        if type(w) == "table" then
+            if w.name == "bookshelf" and type(w._openBook) == "function" then return "bookshelf", w end
+            if reader and w == reader and reader.document then return "reader", reader end
+            if fm and w == fm then return "library", fm end
+        end
+    end
+    if reader and reader.document then return "reader", reader end
+    return "library", fm
+end
+
+--- Opens `path` the way the screen in front opens books. Returns how: "bookshelf", "reader", "same", "library".
+function Files.open(path)
+    local how, w = Files.front()
+    local futil = require("apps/filemanager/filemanagerutil")
+    if how == "bookshelf" then
+        w:_openBook({ filepath = path })
+    elseif how == "reader" then
+        if w.document.file == path then
+            how = "same"
+        else
+            futil.openFile(w, path, nil, true)
+        end
+    elseif w then
+        futil.openFile(w, path, nil, true)
+    else
+        require("apps/reader/readerui"):showReader(path)
+    end
+    logger.info("Reading Stats: open " .. how .. ": " .. tostring(path))
+    return how
+end
+
+return Files

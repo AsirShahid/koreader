@@ -352,6 +352,8 @@ H.run({
         local b = S:book()
         H.check("Dune: finished 17 Nov, 50 minutes", b.finished == TODAY - 1 and b.progress == 1 and b.secs == 50 * 60)
         H.check("it says where Dune is in the list: 2 of 15", ({ S:bookPlace() })[1] == 2 and ({ S:bookPlace() })[2] == 15)
+        H.check("its page has Open book, and its title opens it too", hasHit("open:button") and hasHit("open:title")
+            and S:openLabel(b) == "Open book")
         H.check("no rows of the list are left as targets under it", countHits("book:") == 3 and hasHit("book:back") and hasHit("book:prev") and hasHit("book:next"),
             countHits("book:"))
         H.shot("rs-11-book-finished")
