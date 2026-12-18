@@ -376,6 +376,37 @@ function CrossPlay:invalidateUpdatedBooks(replaced_paths, new_count)
     if #replaced_paths == 0 and new_count == 0 then return end
 
     local ok_bim, BIM = pcall(require, "bookinfomanager")
+    local replaced_set = {}
+    for _i, fp in ipairs(replaced_paths) do replaced_set[fp] = true end
+    -- Rows of replaced books left half-read: an extraction that another one cut short (the file browser or the
+    -- shelf starting theirs terminates the running one) counts as a failed try, and after BIM's max_extract_tries
+    -- (3) neither the shelf nor the file browser asks again, so the book shows no cover until Refresh metadata
+    -- (The MVP Machine on Dec 17). A fresh download is not a bad file: once nothing is extracting, drop those rows
+    -- so the book starts from no row, like right after the swap.
+    local function dropCutShortRows()
+        if not (ok_bim and BIM and #replaced_paths > 0) then return 0 end
+        local loc = BIM.db_location
+        if type(loc) == "string" and not loc:find("/bookinfo_cache%.sqlite3$") then return 0 end
+        local n = 0
+        pcall(function()
+            BIM:openDbConnection()
+            local conn = BIM.db_conn
+            if not conn then return end
+            local stmt = conn:prepare("DELETE FROM bookinfo WHERE directory=? AND filename=? AND in_progress > 0;")
+            for _i, fp in ipairs(replaced_paths) do
+                local dir, name = util.splitFilePathName(fp)
+                if dir and name then
+                    stmt:reset()
+                    stmt:bind(dir, name)
+                    stmt:step()
+                    stmt:clearbind()
+                    n = n + (tonumber(conn:rowexec("SELECT changes();")) or 0)
+                end
+            end
+            stmt:close()
+        end)
+        return n
+    end
     if #replaced_paths > 0 then
         local deleted_tx = false
         if ok_bim and BIM then
@@ -415,15 +446,29 @@ function CrossPlay:invalidateUpdatedBooks(replaced_paths, new_count)
         pcall(Hooks.probe, "bookshelf.cache_drop")
         local Repo = package.loaded["lib/bookshelf_book_repository"]
         if type(Repo) ~= "table" then return end
-        if drop_files then
-            local SCC = package.loaded["lib/bookshelf_scaled_cover_cache"]
-            for _i, fp in ipairs(replaced_paths) do
-                if Repo.forgetBook then pcall(Repo.forgetBook, fp) end
-                if type(SCC) == "table" and SCC.drop then pcall(SCC.drop, SCC, fp) end
+        local SCC = package.loaded["lib/bookshelf_scaled_cover_cache"]
+        for _i, fp in ipairs(replaced_paths) do
+            if drop_files and Repo.forgetBook then pcall(Repo.forgetBook, fp) end
+            -- Both passes, as Bookshelf's own Refresh metadata does: while the book is re-read, the file browser
+            -- under the shelf can re-extract its cover first, at its list-row size (131 px tall on the Verta), and
+            -- the shelf then scales that up for the hero card and keeps it. Dropping the scaled cover and firing
+            -- the per-book invalidation (invalidateProgressCache -> on_book_invalidated, which clears the shelf's
+            -- "cover already checked" memo) once the re-read is done lets the shelf see the cover is too small for
+            -- the card and extract it again at the card's size (Immune on Dec 17: a blurry hero card until
+            -- Refresh metadata).
+            if type(SCC) == "table" and SCC.drop then pcall(SCC.drop, SCC, fp) end
+            if Repo.invalidateProgressCache then pcall(Repo.invalidateProgressCache, fp) end
+        end
+        -- The hero card's record memo (Refresh metadata clears it too).
+        for _i, e in ipairs(UIManager._window_stack or {}) do
+            local w = e.widget
+            if type(w) == "table" and w.name == "bookshelf" and type(w._hero_current_memo) == "table"
+                    and replaced_set[w._hero_current_memo.fp] then
+                w._hero_current_memo = nil
             end
-            if new_count > 0 and Repo.invalidateWalkCache then
-                pcall(Repo.invalidateWalkCache)
-            end
+        end
+        if drop_files and new_count > 0 and Repo.invalidateWalkCache then
+            pcall(Repo.invalidateWalkCache)
         end
         if not drop_files and #replaced_paths > 0 and Repo.reloadLightMeta then
             pcall(Repo.reloadLightMeta)
@@ -463,6 +508,12 @@ function CrossPlay:invalidateUpdatedBooks(replaced_paths, new_count)
                 CrossPlay._meta_watch_fn = watch
                 UIManager:scheduleIn(1, watch)
                 return
+            end
+            if ok_b and not busy then
+                local cut = dropCutShortRows()
+                if cut > 0 then
+                    logger.info("CrossPlay BOOKSYNC: " .. cut .. " replaced book(s) were cut short while re-read; queued again")
+                end
             end
             dropBookshelfCaches("crossplay-booksync-extracted", false)
             UIManager:broadcastEvent(Event:new("BookMetadataChanged"))
