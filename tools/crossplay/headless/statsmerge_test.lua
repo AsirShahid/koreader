@@ -36,7 +36,8 @@ local function check(name, ok, extra)
     if not ok then failed = failed + 1 end
 end
 local function finish()
-    io.stderr:write(string.format("STATSMERGE %s %s (%d checks, %d failed)\n", PHASE, failed == 0 and "PASS" or "FAIL", checks, failed))
+    -- "checks; failed": the release gate counts the script's one total line, not each start's.
+    io.stderr:write(string.format("STATSMERGE %s %s (%d checks; %d failed)\n", PHASE, failed == 0 and "PASS" or "FAIL", checks, failed))
     UIManager:quit()
 end
 

@@ -43,6 +43,8 @@ for phase in open sweep; do
     sleep 1
 done
 grep -h "CrossPlay STATS merge" "$SHOTS"/open.log "$SHOTS"/sweep.log | sed 's/^/LOG /' | cut -c1-260
+total=$(grep -h '^CHECK' "$SHOTS"/open.log "$SHOTS"/sweep.log | wc -l)
+bad=$(grep -h '^CHECK' "$SHOTS"/open.log "$SHOTS"/sweep.log | grep -c ' FAIL' || true)
 if [ "${STATSMERGE_MUTANT:-0}" = 1 ]; then
     # The mutant passes when every "[merge]" check failed and every other check passed.
     other=$(grep -h '^CHECK' "$SHOTS"/open.log "$SHOTS"/sweep.log | grep -v '\[merge\]' | grep -c ' FAIL' || true)
@@ -54,5 +56,6 @@ if [ "${STATSMERGE_MUTANT:-0}" = 1 ]; then
     echo "STATSMERGE MUTANT E2E FAIL"; exit 1
 fi
 rm -rf "$H"
+echo "STATSMERGE both starts: $total checks, $bad failed"
 if [ $rc = 0 ]; then echo "STATSMERGE E2E PASS"; else echo "STATSMERGE E2E FAIL"; fi
 exit $rc
