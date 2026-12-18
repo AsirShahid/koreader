@@ -30,6 +30,8 @@ def jobs():
     out.append(("e2e quietsync legacy", [str(T / "quietsync/run_e2e.sh"), str(W / "e2e-legacy")], {"QUIET_OLD": "1"}))
     out.append(("e2e x4stats close", [str(T / "x4stats/run_close_e2e.sh"), str(W / "e2e-x4close")], {}))
     out.append(("e2e core", [str(T / "core/run_e2e.sh"), str(W / "e2e-core")], {}))
+    # A book Sync Books replaces keeps a full-size cover in Bookshelf (pinned Kinda + Bookshelf; four KOReader starts).
+    out.append(("e2e booksync covers", [str(T / "booksync/run_cover_e2e.sh"), str(W / "e2e-booksync-covers")], {}))
     out.append(("e2e core update", [str(T / "core/run_update_e2e.sh"), str(W / "e2e-core-update")], {}))
     out.append(("e2e bg exit", [str(T / "bg/run_exit_e2e.sh"), str(W / "e2e-bg-exit")], {}))
     out.append(("e2e light toast", [str(T / "light/run_toast_e2e.sh"), str(W / "e2e-light-toast")], {}))
