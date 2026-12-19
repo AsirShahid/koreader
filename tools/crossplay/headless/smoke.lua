@@ -34,13 +34,13 @@ do
         return false
     end
     check("CrossPlay: Test front light entry", find(items.crossplay.sub_item_table, "Test front light (writes to the log)"))
-    check("CrossPlay: Sync everything now first, what it includes, then Send device log now", (function()
+    check("CrossPlay: Sync & update now first, what it includes, then Send device log now", (function()
         local function label(it)
             local ok, t = pcall(function() return it.text_func and it.text_func() or it.text end)
             return ok and tostring(t) or ""
         end
         local rows = items.crossplay.sub_item_table
-        return label(rows[1]):find("^Sync everything now") ~= nil and label(rows[2]) == "Sync everything includes"
+        return label(rows[1]):find("^Sync & update now") ~= nil and label(rows[2]) == "Sync & update includes"
             and label(rows[3]):find("^Send device log now") ~= nil
     end)())
     check("light probe not installed off PocketBook", require("crossplay_light").installed == false)

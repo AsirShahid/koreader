@@ -92,7 +92,7 @@ step(2, function()
     check("the menu as CrossPlay left it: one page in portrait, no pager", live ~= nil and live._root_pager == nil, ids)
     check("... Night mode, Reading calendar and Sync books are gone", live ~= nil
         and not shows(ids, "sm_night") and not shows(ids, "sm_cal") and not shows(ids, "cp_syncbooks"), ids)
-    check("... Sync everything stays, with the rest of the shortcuts",
+    check("... Sync & update stays, with the rest of the shortcuts",
         shows(ids, "cp_syncall") and shows(ids, "sm_streak") and shows(ids, "cp_games") and shows(ids, "cp_apps")
         and shows(ids, "cp_crossplay") and shows(ids, "cp_sendlog") and shows(ids, "sm_bookmarks")
         and shows(ids, "sm_tools") and shows(ids, "sm_wifi") and shows(ids, "sm_sleep"), ids)

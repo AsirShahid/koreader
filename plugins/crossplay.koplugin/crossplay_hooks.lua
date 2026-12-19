@@ -81,6 +81,7 @@ Hooks.SPECS = {
     ["bookshelf.start_menu_shortcuts_3"] = { plugin = "bookshelf", module = "lib/bookshelf_start_menu_model", needs = { "load", "save" } },
     ["bookshelf.start_menu_shortcuts_4"] = { plugin = "bookshelf", module = "lib/bookshelf_start_menu_model", needs = { "load", "save" } },
     ["bookshelf.start_menu_shortcuts_5"] = { plugin = "bookshelf", module = "lib/bookshelf_start_menu_model", needs = { "load", "save" } },
+    ["bookshelf.start_menu_shortcuts_6"] = { plugin = "bookshelf", module = "lib/bookshelf_start_menu_model", needs = { "load", "save" } },
     -- The library corners (crossplay_corner.lua libraryOnTop) know Bookshelf's home by its widget's name and its
     -- rotation handler, and leave its row of tabs alone by the row's rectangle (`_chip_bar`, Corner.onShelfTabs);
     -- probed at their first use after Bookshelf has made its widget. The footer corners while the start menu is

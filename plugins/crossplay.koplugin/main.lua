@@ -137,6 +137,7 @@ function CrossPlay:init()
             self:save()
             G_reader_settings:flush()
         end, function()
+            CrossPlay.core_restart_pending = true -- (what this start still has to show waits for the next one)
             UIManager:scheduleIn(1.5, function()
                 UIManager:show(InfoMessage:new{
                     text = _("CrossPlay is finishing its update. KOReader restarts once."),
@@ -146,6 +147,12 @@ function CrossPlay:init()
             end)
         end)
         if not okc then logger.warn("CrossPlay CORE check failed:", errc) end
+    end
+    -- A Sync & update that ended in the update's restart: its summary, now that KOReader is back (crossplay_syncall.lua).
+    if not CrossPlay.carry_checked then
+        CrossPlay.carry_checked = true
+        local oka, erra = pcall(SyncAll.afterRestart, self, { restart_pending = CrossPlay.core_restart_pending })
+        if not oka then logger.warn("CrossPlay SYNCALL: the summary from before the restart could not be shown:", erra) end
     end
     -- What this reader needs, once per start (crossplay_device.lua).
     if not CrossPlay.device_logged then
@@ -295,6 +302,11 @@ function CrossPlay:init()
             logger.warn("CrossPlay HOME Bookshelf shortcuts (5) failed:", errb5)
             Hooks.note("bookshelf.start_menu_shortcuts_5", "skipped", "raised: " .. tostring(errb5):sub(1, 100))
         end
+        local okb6, errb6 = pcall(Home.addBookshelfShortcuts6)
+        if not okb6 then
+            logger.warn("CrossPlay HOME Bookshelf shortcuts (6) failed:", errb6)
+            Hooks.note("bookshelf.start_menu_shortcuts_6", "skipped", "raised: " .. tostring(errb6):sub(1, 100))
+        end
     end
     if start_log then start_log() end
 end
@@ -306,7 +318,7 @@ end
 function CrossPlay:onDispatcherRegisterActions()
     -- One tap for every sync (crossplay_syncall.lua); bindable to Hold Home in Button shortcuts.
     Dispatcher:registerAction("crossplay_sync_all", {
-        category = "none", event = "CrossPlaySyncAll", title = _("CrossPlay: sync everything now"), general = true,
+        category = "none", event = "CrossPlaySyncAll", title = _("CrossPlay: sync & update now"), general = true,
     })
     Dispatcher:registerAction("crossplay_sync_books", {
         category = "none", event = "CrossPlaySyncBooks", title = _("CrossPlay: sync books"), general = true,
@@ -561,7 +573,7 @@ function CrossPlay:onCrossPlaySyncAll()
     return true
 end
 
---- Sync everything now (crossplay_syncall.lua): one Wi-Fi question, every sync in turn, one summary.
+--- Sync & update now (crossplay_syncall.lua): one Wi-Fi question, the update question, every sync in turn, one summary.
 function CrossPlay:syncEverything(after)
     SyncAll.start(self, CrossPlay, after)
 end
@@ -1694,7 +1706,7 @@ function CrossPlay:manualWifiRow()
     }
 end
 
---- Settings > CrossPlay > Sync everything includes: which stages a run does (crossplay_syncall.lua).
+--- Settings > CrossPlay > Sync & update includes: which stages a run does (crossplay_syncall.lua).
 function CrossPlay:syncAllProfileMenu()
     local names = {
         progress = _("Reading progress (positions up, newer one down)"),
@@ -1704,7 +1716,7 @@ function CrossPlay:syncAllProfileMenu()
         news = _("News (feeds due; the slow one)"),
         dictionary = _("English dictionary (once, when there is none)"),
         log = _("Device log"),
-        update = _("CrossPlay updates (check GitHub; offer to install)"),
+        update = _("CrossPlay updates (checked first; asks before installing)"),
     }
     local rows = {}
     for _i, st in ipairs(SyncAll.STAGES) do
@@ -1721,7 +1733,7 @@ function CrossPlay:syncAllProfileMenu()
             keep_menu_open = true,
         }
     end
-    return { text = _("Sync everything includes"), sub_item_table = rows }
+    return { text = _("Sync & update includes"), sub_item_table = rows }
 end
 
 function CrossPlay:addToMainMenu(menu_items)
@@ -1745,10 +1757,10 @@ function CrossPlay:addToMainMenu(menu_items)
             {
                 text_func = function()
                     local last = self.settings.sync_all_last
-                    return last and T(_("Sync everything now (last %1)"), os.date("%b %d %H:%M", last))
-                        or _("Sync everything now")
+                    return last and T(_("Sync & update now (last %1)"), os.date("%b %d %H:%M", last))
+                        or _("Sync & update now")
                 end,
-                help_text = _("One tap, one Wi-Fi question: reading positions up and the open book's newer one down, new and changed books, AMBOSS highlights, answers and plan, reading time both ways with the sync server (the X4's in, this reader's up), news when included, the device log, and a check for a newer CrossPlay release (with the install question). One summary at the end; if this turned Wi-Fi on, it offers to turn it off. Also in Bookshelf's start menu, and as the action \"CrossPlay: sync everything now\" for Hold Home in Button shortcuts."),
+                help_text = _("One tap, one Wi-Fi question. First a check for a newer CrossPlay release: when there is one it asks at once, and Install puts it in when the sync is done (KOReader then restarts by itself and shows what the sync did). Then reading positions up and the open book's newer one down, new and changed books, AMBOSS highlights, answers and plan, reading time both ways with the sync server (the X4's in, this reader's up), news when included and the device log. One summary at the end; if this turned Wi-Fi on, it offers to turn it off. Also in Bookshelf's start menu, and as the action \"CrossPlay: sync & update now\" for Hold Home in Button shortcuts."),
                 -- The menu stays open, as for the log and the update check: the run shows its own box and summary over
                 -- it (Asir, Dec 14: Sync books "kicked me out" of the menu back to the book page).
                 callback = function(touchmenu_instance)
@@ -1767,7 +1779,7 @@ function CrossPlay:addToMainMenu(menu_items)
                 end,
                 keep_menu_open = true,
             },
-            -- The single syncs Sync everything now does in one go, one level down, so the list still fits on one
+            -- The single syncs Sync & update now does in one go, one level down, so the list still fits on one
             -- Verta page: 11 rows, a full page (reach_test; Asir, Dec 12: no second page to reach the log).
             {
                 text = _("Sync just one"),
@@ -1779,7 +1791,7 @@ function CrossPlay:addToMainMenu(menu_items)
                     },
                     {
                         text = _("Get the English dictionary"),
-                        help_text = _("A general English dictionary (English-English Wiktionary, 22 MB, free) for every book; AMBOSS Medical Terms then answers only in AMBOSS and medically tagged books. Sync everything and Sync books fetch it once on their own when the reader has none."),
+                        help_text = _("A general English dictionary (English-English Wiktionary, 22 MB, free) for every book; AMBOSS Medical Terms then answers only in AMBOSS and medically tagged books. Sync & update and Sync books fetch it once on their own when the reader has none."),
                         callback = function() self:getDictionary() end,
                         keep_menu_open = true,
                     },
@@ -1795,7 +1807,7 @@ function CrossPlay:addToMainMenu(menu_items)
                             return last and T(_("Bring in reading time from the X4 (last %1)"), os.date("%b %d %H:%M", last))
                                 or _("Bring in reading time from the X4")
                         end,
-                        help_text = _("Adds the reading sessions your X4 Pro sent to the sync server to KOReader's statistics, so Statistics and Reading Stats count both readers. Time is exact; pages are estimated from the positions the X4 synced. A book gets its X4 time once it has been opened on this reader. Runs on its own when Wi-Fi connects, at most every 30 minutes. Sync everything now also sends this reader's reading time up."),
+                        help_text = _("Adds the reading sessions your X4 Pro sent to the sync server to KOReader's statistics, so Statistics and Reading Stats count both readers. Time is exact; pages are estimated from the positions the X4 synced. A book gets its X4 time once it has been opened on this reader. Runs on its own when Wi-Fi connects, at most every 30 minutes. Sync & update now also sends this reader's reading time up."),
                         callback = function() self:importX4Stats(false) end,
                         keep_menu_open = true,
                     },

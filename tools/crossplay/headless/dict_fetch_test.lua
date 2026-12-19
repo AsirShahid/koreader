@@ -205,13 +205,13 @@ UIManager:scheduleIn(2, function()
         check("Sync just one has the row Get the English dictionary", row ~= nil)
         local inc
         for _i, top in ipairs(items.crossplay.sub_item_table) do
-            if top.text == "Sync everything includes" then
+            if top.text == "Sync & update includes" then
                 for _j, it in ipairs(top.sub_item_table) do
                     if tostring(it.text):find("English dictionary", 1, true) then inc = it end
                 end
             end
         end
-        check("Sync everything includes lists the dictionary, on by default", inc ~= nil and inc.checked_func() == true)
+        check("Sync & update includes lists the dictionary, on by default", inc ~= nil and inc.checked_func() == true)
 
         -- The manual Verta: the tap asks one Wi-Fi question; nothing moves until it is answered.
         shown = {}

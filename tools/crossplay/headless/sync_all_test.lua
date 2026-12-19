@@ -1,8 +1,9 @@
--- Sync everything (crossplay_syncall.lua), headless, against a stub server.
+-- Sync & update (crossplay_syncall.lua), headless, against a stub server.
 --   * one Wi-Fi question and one Wi-Fi hold for the whole run; Wi-Fi's own jobs (books, X4, log, AMBOSS) held back;
---   * the stages in order: progress (queued positions sent), books, AMBOSS, reading time (both ways), news, the
---     one-time English dictionary (fetched from its own address, no login headers; later runs leave it), log,
---     then the GitHub update check (this stub answers with an older release, so it reports the newest version);
+--   * the GitHub update check first, before anything is synced (this stub answers with an older release, so no
+--     question is asked and the last stage reports the newest version; the question itself: syncall_update_test);
+--   * then the stages in order: progress (queued positions sent), books, AMBOSS, reading time (both ways), news,
+--     the one-time English dictionary (fetched from its own address, no login headers; later runs leave it), log;
 --   * reading time up: this reader's own page rows only, the X4's imported rows left out, nothing sent twice;
 --   * one summary at the end; when this action turned Wi-Fi on, it offers to turn it off;
 --   * a failing stage does not stop the others; a second run with Wi-Fi already on asks nothing;
@@ -271,7 +272,7 @@ UIManager:scheduleIn(2, function()
     cp:addToMainMenu(items)
     local first = items.crossplay and items.crossplay.sub_item_table and items.crossplay.sub_item_table[1]
     local first_text = first and (first.text or (first.text_func and first.text_func())) or ""
-    check("first row of Settings > CrossPlay is Sync everything now", first_text:find("Sync everything now", 1, true) == 1, first_text)
+    check("first row of Settings > CrossPlay is Sync & update now", first_text:find("Sync & update now", 1, true) == 1, first_text)
     local Dispatcher = require("dispatcher")
     local registered = {}
     local orig_reg = Dispatcher.registerAction
@@ -291,7 +292,7 @@ UIManager:scheduleIn(2, function()
         local added = Home.addBookshelfShortcuts3()
         local list = Model.load()
         local pos = (list[1] and list[1].type == "module") and 2 or 1
-        check("Bookshelf start menu: Sync everything is the first row", added and list[pos] and list[pos].id == "cp_syncall"
+        check("Bookshelf start menu: Sync & update is the first row", added and list[pos] and list[pos].id == "cp_syncall"
             and list[pos].action and list[pos].action.crossplay_sync_all == true, list[pos] and tostring(list[pos].id))
         Model.removeById(list, "cp_syncall")
         Model.save(list)
@@ -304,7 +305,7 @@ UIManager:scheduleIn(2, function()
     end
 
     -- Wi-Fi's own jobs on connecting, measured directly: what onNetworkConnected schedules (not run: the stub keeps
-    -- them), first while nothing is going on, then while Sync everything is busy; then the kept jobs fired while busy.
+    -- them), first while nothing is going on, then while Sync & update is busy; then the kept jobs fired while busy.
     local CP = getmetatable(cp)
     cp.settings.send_log = true
     local function connectJobs()
@@ -325,7 +326,7 @@ UIManager:scheduleIn(2, function()
     check("control: Wi-Fi connecting schedules its own jobs when idle", #idle_jobs >= 2, tostring(#idle_jobs))
     SyncAll.pending_until = os.time() + 60
     local busy_jobs = connectJobs()
-    check("while Sync everything is busy, connecting schedules none", #busy_jobs == 0, tostring(#busy_jobs))
+    check("while Sync & update is busy, connecting schedules none", #busy_jobs == 0, tostring(#busy_jobs))
     local bg_before = #bg_started
     for _i, fn in ipairs(idle_jobs) do pcall(fn) end
     check("jobs scheduled before the tap do nothing when they fire during it", #bg_started == bg_before,
@@ -385,9 +386,9 @@ UIManager:scheduleIn(2, function()
         local iS, iL = firstIndex(c, "POST"), firstIndex(c, "/inbox/log")
         local iY = firstIndex(c, "DOWNLOAD DICT")
         local iU = firstIndex(c, "GET UPDATE")
-        check("order: progress, books, AMBOSS, reading time, dictionary, log, update check",
-            iK and iM and iD and iA and iP and iE and iS and iY and iL and iU and iK < iM and iM < iD and iD < iA and iA < iP
-            and iP < iE and iE < iS and iS < iY and iY < iL and iL < iU,
+        check("order: the update check first, then progress, books, AMBOSS, reading time, dictionary, log",
+            iK and iM and iD and iA and iP and iE and iS and iY and iL and iU and iU < iK and iK < iM and iM < iD and iD < iA
+            and iA < iP and iP < iE and iE < iS and iS < iY and iY < iL,
             string.format("%s %s %s %s %s %s %s %s %s %s", tostring(iK), tostring(iM), tostring(iD), tostring(iA),
                 tostring(iP), tostring(iE), tostring(iS), tostring(iY), tostring(iL), tostring(iU)))
         check("7. the English dictionary fetched once, from its own address, with no login headers",
@@ -424,6 +425,8 @@ UIManager:scheduleIn(2, function()
         local by = {}
         for _i, l in ipairs(lines) do by[l.id] = l end
         check("summary has all eight stages", #lines == 8, tostring(#lines))
+        check("... GitHub asked once (the last stage goes by the answer from the start)", countOf(c, "GET UPDATE") == 1,
+            tostring(countOf(c, "GET UPDATE")))
         check("summary: update check ran and says this version is newest",
             by.update and by.update.state == "ok" and by.update.text:find("newest release", 1, true) ~= nil,
             by.update and (by.update.state .. ": " .. by.update.text))
@@ -473,9 +476,9 @@ UIManager:scheduleIn(2, function()
             check("the dictionary is on the reader now: its stage says so and fetches nothing again",
                 by2.dictionary and by2.dictionary.state == "ok" and by2.dictionary.text == "Already on this reader."
                 and countOf(c2, "DOWNLOAD DICT") == 0, by2.dictionary and by2.dictionary.text)
-            check("Sync everything includes: the dictionary is in the profile, and can be left out",
+            check("Sync & update includes: the dictionary is in the profile, and can be left out",
                 SyncAll.profile({}).dictionary == true and SyncAll.profile({ sync_all = { dictionary = false } }).dictionary == false)
-            check("Sync everything includes: the CrossPlay update check is on by default, and can be left out",
+            check("Sync & update includes: the CrossPlay update check is on by default, and can be left out",
                 SyncAll.profile({}).update == true and SyncAll.profile({ sync_all = { update = false } }).update == false)
             check("nothing new: no reading time sent again", countOf(c2, "POST") == 0, tostring(countOf(c2, "POST")))
             local offer = false
@@ -583,17 +586,17 @@ UIManager:scheduleIn(2, function()
                             local function drawn(item)
                                 local function walk(w, depth)
                                     if type(w) ~= "table" or depth > 10 then return end
-                                    if type(w.text) == "string" and w.text:find("Sync everything now", 1, true) == 1 then return w.text end
+                                    if type(w.text) == "string" and w.text:find("Sync & update now", 1, true) == 1 then return w.text end
                                     for _i, c in ipairs(w) do local t = walk(c, depth + 1) if t then return t end end
                                 end
                                 for _k, w in ipairs(tm.item_group or {}) do
                                     if w.item == item then return walk(w, 0) end
                                 end
                             end
-                            local all_row = row(tm.item_table, "Sync everything now")
+                            local all_row = row(tm.item_table, "Sync & update now")
                             local before_text = drawn(all_row)
                             tm:onMenuSelect(all_row)
-                            check("tap Sync everything now: it runs", ran[1] == "all", table.concat(ran, ","))
+                            check("tap Sync & update now: it runs", ran[1] == "all", table.concat(ran, ","))
                             check("... and the menu stays open", UIManager:isWidgetShown(container))
                             local now_text = drawn(all_row)
                             check("... and its 'last' time is redrawn when the run ends",

@@ -109,7 +109,7 @@ else
         local first = {}
         -- (AMBOSS adds its own row ahead of Games; the three are checked in order, not by absolute position.)
         for _k, it in ipairs(items) do if it.type == "action" and it.id ~= "cp_amboss" then first[#first + 1] = it.id end if #first == 4 then break end end
-        check("start menu: Sync everything first, then Games, Apps, CrossPlay",
+        check("start menu: Sync & update first, then Games, Apps, CrossPlay",
             first[1] == "cp_syncall" and first[2] == "cp_games" and first[3] == "cp_apps" and first[4] == "cp_crossplay",
             table.concat(ids, ","))
         check("done once", G_reader_settings:readSetting("crossplay_bookshelf_shortcuts") == true)
@@ -146,8 +146,8 @@ else
         local names = {}
         local list = w.item_table or (w[1] and w[1].item_table) or {}
         for k = 1, math.min(#list, 4) do names[#names + 1] = label(list[k]) end
-        check("☰ CrossPlay opens CrossPlay's menu (Sync everything now first, Send device log now third)",
-            (names[1] or ""):find("Sync everything now", 1, true) ~= nil and (names[3] or ""):find("Send device log now", 1, true) ~= nil,
+        check("☰ CrossPlay opens CrossPlay's menu (Sync & update now first, Send device log now third)",
+            (names[1] or ""):find("Sync & update now", 1, true) ~= nil and (names[3] or ""):find("Send device log now", 1, true) ~= nil,
             table.concat(names, " | "))
         shot("bookshelf-crossplay")
     end)

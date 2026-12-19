@@ -252,9 +252,10 @@ function M.addBookshelfShortcuts2()
     return #added > 0
 end
 
---- Sync everything (crossplay_syncall.lua) as the first row of ☰, once (crossplay_bookshelf_shortcuts_rev 3); removing
---- it later is respected. First, after Bookshelf's reading-streak card if that leads the menu.
-M.BOOKSHELF_SHORTCUT_SYNCALL = { id = "cp_syncall", type = "action", label = "Sync everything", icon = "\xEF\x83\x82", -- U+F0C2 cloud
+--- Sync & update (crossplay_syncall.lua; "Sync everything" until rev 6 below) as the first row of ☰, once
+--- (crossplay_bookshelf_shortcuts_rev 3); removing it later is respected. First, after Bookshelf's reading-streak
+--- card if that leads the menu.
+M.BOOKSHELF_SHORTCUT_SYNCALL = { id = "cp_syncall", type = "action", label = "Sync & update", icon = "\xEF\x83\x82", -- U+F0C2 cloud
     action = { crossplay_sync_all = true } }
 function M.addBookshelfShortcuts3()
     if (tonumber(G_reader_settings:readSetting("crossplay_bookshelf_shortcuts_rev")) or 1) >= 3 then
@@ -281,7 +282,7 @@ function M.addBookshelfShortcuts3()
         Model.save(items)
     end
     G_reader_settings:saveSetting("crossplay_bookshelf_shortcuts_rev", 3)
-    logger.info("CrossPlay HOME Bookshelf start menu (3): " .. (have and "Sync everything already there" or "added Sync everything"))
+    logger.info("CrossPlay HOME Bookshelf start menu (3): " .. (have and "Sync & update already there" or "added Sync & update"))
     return not have
 end
 
@@ -352,6 +353,37 @@ function M.addBookshelfShortcuts5()
     G_reader_settings:saveSetting("crossplay_bookshelf_shortcuts_rev", 5)
     logger.info("CrossPlay HOME Bookshelf start menu (5): removed " .. (#gone > 0 and table.concat(gone, ", ") or "nothing"))
     return #gone > 0
+end
+
+--- The ☰ row says what it also does (crossplay_bookshelf_shortcuts_rev 6; Asir, Dec 19, on Sync everything: "name
+--- should maybe be changed to indicate it's an update too?"). The row a reader has from rev 3 or 4 is stored with its
+--- label, so it is renamed where it still carries that one; a name he gave it himself stays. Once.
+M.BOOKSHELF_SYNCALL_OLD_LABEL = "Sync everything"
+function M.addBookshelfShortcuts6()
+    if (tonumber(G_reader_settings:readSetting("crossplay_bookshelf_shortcuts_rev")) or 1) >= 6 then
+        Hooks.probe("bookshelf.start_menu_shortcuts_6", DONE)
+        return false
+    end
+    local Model = Hooks.target("bookshelf.start_menu_shortcuts_6")
+    if not Model then return false end
+    Hooks.confirm("bookshelf.start_menu_shortcuts_6")
+    local items = Model.load()
+    local renamed = 0
+    local function walk(list)
+        for _i, it in ipairs(list or {}) do
+            if it.id == "cp_syncall" and it.label == M.BOOKSHELF_SYNCALL_OLD_LABEL then
+                it.label = M.BOOKSHELF_SHORTCUT_SYNCALL.label
+                renamed = renamed + 1
+            end
+            if it.type == "folder" then walk(it.children) end
+        end
+    end
+    walk(items)
+    if renamed > 0 then Model.save(items) end
+    G_reader_settings:saveSetting("crossplay_bookshelf_shortcuts_rev", 6)
+    logger.info("CrossPlay HOME Bookshelf start menu (6): "
+        .. (renamed > 0 and "Sync everything is called Sync & update now" or "nothing to rename"))
+    return renamed > 0
 end
 
 --- Apply the one-time defaults. Returns true when something changed.

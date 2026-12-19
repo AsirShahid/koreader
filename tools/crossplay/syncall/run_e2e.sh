@@ -1,5 +1,5 @@
 #!/bin/sh
-# Sync everything (crossplay_syncall.lua) end to end in headless KOReader, with Bookshelf linked in for its
+# Sync & update (crossplay_syncall.lua) end to end in headless KOReader, with Bookshelf linked in for its
 # start-menu row. Stub server in the test itself (the shared crossplay_net table).
 #   tools/crossplay/syncall/run_e2e.sh [SHOTS]
 set -u

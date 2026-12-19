@@ -2,10 +2,10 @@
 -- cross play, second page, send logs"), headless at Verta size, Bookshelf + Kinda's reading menus.
 -- Driven by tools/crossplay/reach/run_e2e.sh. Every press is a real tap gesture on the real widget.
 --   * Settings > Tools: CrossPlay within the first rows in the Library AND inside a book (the reader's menu order)
---   * Kinda's Settings list: CrossPlay is its first row; its list has Sync everything now first (0.4, Asir Dec 14),
+--   * Kinda's Settings list: CrossPlay is its first row; its list has Sync & update now first (0.4, Asir Dec 14),
 --     Send device log now second, all on one page
 --   * Dispatcher actions (gestures, ☰ shortcuts) send the log / sync books / check for updates, from the shelf and from a book
---   * Bookshelf's ☰: Sync everything is the first row, Send log after CrossPlay (the old Sync books row is gone)
+--   * Bookshelf's ☰: Sync & update is the first row, Send log after CrossPlay (the old Sync books row is gone)
 -- Prints CHECK lines and "REACH PASS" / "REACH FAIL n".
 local UIManager = require("ui/uimanager")
 local Event = require("ui/event")
@@ -121,13 +121,13 @@ local function listChecks(where, tag)
     if topName() ~= "kinda_settings_list" then return false end
     local names = {}
     for k, it in ipairs(list.items) do names[k] = text(it) end
-    check(where .. ": Sync everything now is the first row", (names[1] or ""):find("^Sync everything now") ~= nil, tostring(names[1]))
+    check(where .. ": Sync & update now is the first row", (names[1] or ""):find("^Sync & update now") ~= nil, tostring(names[1]))
     check(where .. ": the whole list fits on one page (no second page)", list.pages == 1, list.pages .. " pages, " .. #list.items .. " rows of " .. list.per_page .. ": " .. table.concat(names, " | "))
-    local want = { "Sync everything includes", "Send device log now", "Sync just one", "Home screen" }
+    local want = { "Sync & update includes", "Send device log now", "Sync just one", "Home screen" }
     local ok = true
     for k, w in ipairs(want) do if not (names[k + 1] or ""):find(w, 1, true) then ok = false end end
     check(where .. ": then what it includes, the log, Sync just one and Home screen", ok, table.concat(names, " | "))
-    check(where .. ": Check for CrossPlay updates is gone from the menu (Sync everything checks instead)",
+    check(where .. ": Check for CrossPlay updates is gone from the menu (Sync & update checks instead)",
         not table.concat(names, " | "):find("Check for CrossPlay updates", 1, true), table.concat(names, " | "))
     -- 0.3.21 put "Start straight into KOReader" (item 47) after the corner switch; 0.4 (item 73) made it the group
     -- "Direct startup, USB, Bluetooth" with PocketBook's desktop and windows, so the list stays one page.
@@ -140,7 +140,7 @@ local function listChecks(where, tag)
 end
 
 -- Send is not navigation. After dismissing its result, the same list should be on top and Back should go up a
--- level, not to the book. (Check for CrossPlay updates is now the last stage of Sync everything, not a row.)
+-- level, not to the book. (Check for CrossPlay updates is now the last stage of Sync & update, not a row.)
 local function checkStay(where, tag)
     if not listChecks(where, tag) then return end
     local list = top()
@@ -198,7 +198,7 @@ step(1, function()
     Dispatcher:execute({ crossplay_send_log = true })
     Dispatcher:execute({ crossplay_sync_books = true })
     Dispatcher:execute({ crossplay_check_updates = true })
-    check("Library: gesture/☰ actions reach CrossPlay (log, sync; check updates runs Sync everything)",
+    check("Library: gesture/☰ actions reach CrossPlay (log, sync; check updates runs Sync & update)",
         calls.log == b.log + 1 and calls.sync == b.sync + 1 and calls.all == b.all + 1,
         string.format("log+%d sync+%d all+%d", calls.log - b.log, calls.sync - b.sync, calls.all - b.all))
 end)
@@ -211,27 +211,27 @@ step(0.5, function()
     local at = {}
     for k, id in ipairs(ids) do at[id] = k end
     -- (AMBOSS's own row can sit between CrossPlay's and these, depending on which was set up first.)
-    check("☰: Sync everything is the first shortcut row (after the streak card); Send log comes after CrossPlay's row, before the divider",
+    check("☰: Sync & update is the first shortcut row (after the streak card); Send log comes after CrossPlay's row, before the divider",
         at.cp_syncall and at.cp_syncall <= 2 and at.cp_syncall < at.cp_games and at.cp_crossplay and at.cp_sendlog
         and at.cp_div and at.cp_sendlog > at.cp_crossplay and at.cp_sendlog < at.cp_div, table.concat(ids, ","))
-    check("☰: the old Sync books row is gone (Sync everything is that row now)", at.cp_syncbooks == nil,
+    check("☰: the old Sync books row is gone (Sync & update is that row now)", at.cp_syncbooks == nil,
         tostring(at.cp_syncbooks))
     check("☰: first batch of shortcuts untouched (Games, Apps, CrossPlay)", at.cp_games and at.cp_apps and at.cp_games < at.cp_apps and at.cp_apps < at.cp_crossplay)
-    check("☰: rev 4 recorded (Sync books folded into Sync everything)",
+    check("☰: rev 4 recorded (Sync books folded into Sync & update)",
         (tonumber(G_reader_settings:readSetting("crossplay_bookshelf_shortcuts_rev")) or 0) >= 4)
     local _l, _i, e = Model.findById(Model.load(), "cp_sendlog")
     local b = calls.log
     Exec.dispatch(e, nil)
     check("☰: Send log sends the log", calls.log == b + 1, tostring(calls.log - b))
-    -- Sync everything row: a tap runs Sync everything (its action is crossplay_sync_all, not sync books)
+    -- Sync & update row: a tap runs Sync & update (its action is crossplay_sync_all, not sync books)
     _l, _i, e = Model.findById(Model.load(), "cp_syncall")
-    check("☰: the sync row says Sync everything and runs Sync everything", e ~= nil and e.label == "Sync everything"
+    check("☰: the sync row says Sync & update and runs Sync & update", e ~= nil and e.label == "Sync & update"
         and e.action ~= nil and e.action.crossplay_sync_all == true, e and tostring(e.label))
     if e then
         local ba = calls.all
         CP.syncEverything = function() calls.all = calls.all + 1 end
         Exec.dispatch(e, nil)
-        check("☰: Sync everything runs Sync everything", calls.all == ba + 1, tostring(calls.all - ba))
+        check("☰: Sync & update runs Sync & update", calls.all == ba + 1, tostring(calls.all - ba))
     end
     -- A menu from before this change: the first batch only (rev unset). The second batch comes once; removal stays.
     local items = Model.load()
@@ -251,8 +251,8 @@ step(0.5, function()
     for _, it in ipairs(Model.load()) do if it.id ~= "cp_sendlog" then k2[#k2 + 1] = it end end
     Model.save(k2)
     check("☰ upgrade: a shortcut he removed stays removed", Home.addBookshelfShortcuts2() == false and Model.findById(Model.load(), "cp_sendlog") == nil)
-    -- Rev 4 on a device that still has the old Sync books row and no Sync everything row: that row becomes
-    -- Sync everything in its own place.
+    -- Rev 4 on a device that still has the old Sync books row and no Sync & update row: that row becomes
+    -- Sync & update in its own place.
     local r4 = {}
     for _, it in ipairs(Model.load()) do if it.id ~= "cp_syncall" and it.id ~= "cp_syncbooks" then r4[#r4 + 1] = it end end
     local placed
@@ -261,32 +261,32 @@ step(0.5, function()
         icon = "\xEF\x80\xA1", action = { crossplay_sync_books = true } }) end
     Model.save(r4)
     G_reader_settings:saveSetting("crossplay_bookshelf_shortcuts_rev", 3)
-    check("☰ rev 4: the old Sync books row becomes Sync everything in its place", Home.addBookshelfShortcuts4() == true)
+    check("☰ rev 4: the old Sync books row becomes Sync & update in its place", Home.addBookshelfShortcuts4() == true)
     local pos
     for k, it in ipairs(Model.load()) do if it.id == "cp_syncall" then pos = k break end end
     local _rl, _ri, row = Model.findById(Model.load(), "cp_syncall")
-    check("... at the same spot, labelled Sync everything, running Sync everything",
-        pos ~= nil and pos == placed and row ~= nil and row.label == "Sync everything" and row.action
+    check("... at the same spot, labelled Sync & update, running Sync & update",
+        pos ~= nil and pos == placed and row ~= nil and row.label == "Sync & update" and row.action
             and row.action.crossplay_sync_all == true and Model.findById(Model.load(), "cp_syncbooks") == nil,
         tostring(pos) .. " vs " .. tostring(placed) .. " " .. tostring(row and row.label))
     check("... once: a second run does nothing", Home.addBookshelfShortcuts4() == false)
-    -- And where Sync everything is already a row, the old Sync books row is just dropped.
+    -- And where Sync & update is already a row, the old Sync books row is just dropped.
     local r5 = Model.load()
     table.insert(r5, { id = "cp_syncbooks", type = "action", label = "Sync books", icon = "\xEF\x80\xA1",
         action = { crossplay_sync_books = true } })
     Model.save(r5)
     G_reader_settings:saveSetting("crossplay_bookshelf_shortcuts_rev", 3)
-    check("☰ rev 4: with Sync everything already there the Sync books row is dropped", Home.addBookshelfShortcuts4() == true
+    check("☰ rev 4: with Sync & update already there the Sync books row is dropped", Home.addBookshelfShortcuts4() == true
         and Model.findById(Model.load(), "cp_syncbooks") == nil and Model.findById(Model.load(), "cp_syncall") ~= nil)
     -- Rev 5: Night mode, Reading calendar and the old Sync books row go (they made ☰ two pages in portrait);
-    -- Sync everything stays. One-time: a row he puts back later stays.
+    -- Sync & update stays. One-time: a row he puts back later stays.
     local r6 = Model.load()
     table.insert(r6, 1, { id = "sm_cal", type = "action", label = "Reading calendar", icon = "\xEF\x81\xB3", action = { stats_calendar_view = true } })
     table.insert(r6, 1, { id = "sm_night", type = "action", label = "Night mode", icon = "\xEE\xA9\x9E", menu_path = { { id = "setting" }, { id = "night_mode" } } })
     table.insert(r6, 1, { id = "cp_syncbooks", type = "action", label = "Sync books", icon = "\xEF\x80\xA1", action = { crossplay_sync_books = true } })
     Model.save(r6)
     G_reader_settings:saveSetting("crossplay_bookshelf_shortcuts_rev", 4)
-    check("☰ rev 5: Night mode, Reading calendar and Sync books are gone, Sync everything stays",
+    check("☰ rev 5: Night mode, Reading calendar and Sync books are gone, Sync & update stays",
         Home.addBookshelfShortcuts5() == true and Model.findById(Model.load(), "sm_night") == nil
         and Model.findById(Model.load(), "sm_cal") == nil and Model.findById(Model.load(), "cp_syncbooks") == nil
         and Model.findById(Model.load(), "cp_syncall") ~= nil)
@@ -295,7 +295,7 @@ step(0.5, function()
         "sm_bookmarks", "sm_tools", "sm_wifi", "sm_sleep" }) do -- cp_sendlog was removed earlier in this test
         if Model.findById(Model.load(), id) == nil then missing5[#missing5 + 1] = id end
     end
-    check("☰ rev 5: the rest stay (streak, Sync everything, Games, Apps, CrossPlay, Bookmark browser, Tools, Wi-Fi, Sleep)",
+    check("☰ rev 5: the rest stay (streak, Sync & update, Games, Apps, CrossPlay, Bookmark browser, Tools, Wi-Fi, Sleep)",
         #missing5 == 0, "missing: " .. table.concat(missing5, ","))
     check("☰ rev 5: recorded once", (tonumber(G_reader_settings:readSetting("crossplay_bookshelf_shortcuts_rev")) or 0) >= 5
         and Home.addBookshelfShortcuts5() == false)
@@ -304,6 +304,27 @@ step(0.5, function()
     Model.save(back)
     check("☰ rev 5: Night mode put back after the upgrade is left alone", Home.addBookshelfShortcuts5() == false
         and Model.findById(Model.load(), "sm_night") ~= nil)
+    -- Rev 6: the row a reader has from before is stored with its old name, "Sync everything": it is renamed once;
+    -- a name he gave it himself stays.
+    local function syncRow(list) local _a, _b, r = Model.findById(list, "cp_syncall") return r end
+    local r7 = Model.load()
+    syncRow(r7).label = "Sync everything"
+    Model.save(r7)
+    G_reader_settings:saveSetting("crossplay_bookshelf_shortcuts_rev", 5)
+    check("☰ rev 6: a row still called Sync everything is called Sync & update", Home.addBookshelfShortcuts6() == true
+        and syncRow(Model.load()).label == "Sync & update" and syncRow(Model.load()).action.crossplay_sync_all == true,
+        tostring(syncRow(Model.load()).label))
+    check("☰ rev 6: recorded once", (tonumber(G_reader_settings:readSetting("crossplay_bookshelf_shortcuts_rev")) or 0) >= 6
+        and Home.addBookshelfShortcuts6() == false)
+    local r8 = Model.load()
+    syncRow(r8).label = "My sync"
+    Model.save(r8)
+    G_reader_settings:saveSetting("crossplay_bookshelf_shortcuts_rev", 5)
+    check("☰ rev 6: a name he gave the row himself stays", Home.addBookshelfShortcuts6() == false
+        and syncRow(Model.load()).label == "My sync", tostring(syncRow(Model.load()).label))
+    local r9 = Model.load()
+    syncRow(r9).label = "Sync & update"
+    Model.save(r9)
     -- And a menu with no CrossPlay row (removed): left alone.
     local k3 = {}
     for _, it in ipairs(Model.load()) do if it.id ~= "cp_crossplay" and it.id ~= "cp_sendlog" then k3[#k3 + 1] = it end end
@@ -340,7 +361,7 @@ step(1, function()
     Dispatcher:execute({ crossplay_send_log = true })
     Dispatcher:execute({ crossplay_sync_books = true })
     Dispatcher:execute({ crossplay_check_updates = true })
-    check("In a book: gesture/☰ actions reach CrossPlay (log, sync; check updates runs Sync everything)",
+    check("In a book: gesture/☰ actions reach CrossPlay (log, sync; check updates runs Sync & update)",
         calls.log == b.log + 1 and calls.sync == b.sync + 1 and calls.all == b.all + 1,
         string.format("log+%d sync+%d all+%d", calls.log - b.log, calls.sync - b.sync, calls.all - b.all))
     -- The old route is still there: Tools > CrossPlay, with the same rows.
@@ -350,6 +371,6 @@ step(1, function()
         if tab.id == "tools" then for _, it in ipairs(tab) do if it.id == "crossplay" then t = it end end end
     end
     local first = t and t.sub_item_table and text(t.sub_item_table[1]) or "?"
-    check("Tools > CrossPlay (KOReader's own menu) has the same list", first:find("^Sync everything now") ~= nil and #t.sub_item_table == 10, first .. " / " .. tostring(t and #t.sub_item_table))
+    check("Tools > CrossPlay (KOReader's own menu) has the same list", first:find("^Sync & update now") ~= nil and #t.sub_item_table == 10, first .. " / " .. tostring(t and #t.sub_item_table))
 end)
 run(1)

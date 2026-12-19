@@ -36,6 +36,8 @@ def jobs():
     # and books an older version left unread (seven KOReader starts).
     out.append(("e2e booksync series", [str(T / "booksync/run_series_e2e.sh"), str(W / "e2e-booksync-series")], {}))
     out.append(("e2e core update", [str(T / "core/run_update_e2e.sh"), str(W / "e2e-core-update")], {}))
+    # Sync & update with a release to install: the question first, a real restart, the summary after it.
+    out.append(("e2e syncall update", [str(T / "syncall/run_update_e2e.sh"), str(W / "e2e-syncall-update")], {}))
     out.append(("e2e bg exit", [str(T / "bg/run_exit_e2e.sh"), str(W / "e2e-bg-exit")], {}))
     out.append(("e2e light toast", [str(T / "light/run_toast_e2e.sh"), str(W / "e2e-light-toast")], {}))
     for s in ["battery_test", "devhome_test", "devhome_state_test", "home_key_test", "library_corners_test",

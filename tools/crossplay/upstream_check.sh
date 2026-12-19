@@ -99,7 +99,7 @@ e2e() {
     name=$1; script=$2
     if [ -n "$D" ]; then
         export CC_DISPLAY=$D REACH_DISPLAY=$D HYBRID_DISPLAY=$D SHELFPARK_DISPLAY=$D NAV_DISPLAY=$D BOOKS_DISPLAY=$D \
-            LAYOUT_DISPLAY=$D MENUS_DISPLAY=":$D" BOOKSYNC_DISPLAY=":$D" STATSONE_DISPLAY=$D SEARCH_DISPLAY=$D BOOKMARKS_DISPLAY=$D SWIPES_DISPLAY=$D KO_DISPLAY=":$D"
+            LAYOUT_DISPLAY=$D MENUS_DISPLAY=":$D" BOOKSYNC_DISPLAY=":$D" STATSONE_DISPLAY=$D SEARCH_DISPLAY=$D BOOKMARKS_DISPLAY=$D SWIPES_DISPLAY=$D SYNCUPD_DISPLAY=$D KO_DISPLAY=":$D"
     fi
     "$T/$script" "$OUT/shots/$name" > "$OUT/$name.log" 2>&1
     record "$name" "$OUT/$name.log" $?
@@ -117,4 +117,6 @@ headless start_menu_keys_test start_menu_keys_test 90 "$TP/bookshelf.koplugin"
 for s in controlcentre reach hybrid menus shelfpark books nav layout syncall booksync statsone search bookmarks swipes; do
     e2e "e2e $s" "$s/run_e2e.sh"
 done
+# Sync & update's summary after the update's restart comes up over Bookshelf's home screen.
+e2e "e2e syncall update" "syncall/run_update_e2e.sh"
 finish $fail
