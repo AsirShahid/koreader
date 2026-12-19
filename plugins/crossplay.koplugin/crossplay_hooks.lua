@@ -60,6 +60,11 @@ Hooks.SPECS = {
         text = { "kinda_reading_stats" },
         text_in = { ["kinda/settings_page"] = { 'require("kinda/reading_stats").show()' },
                     ["kinda/library_menu"] = { 'require("kinda/reading_stats").show()' } } },
+    -- The star of Kinda's toolbar opens the bookmarks (crossplay_bookmarks.lua): KOReader's ReaderBookmark is
+    -- what is wrapped, and it knows the star by the toolbar being the window on top when the page's bookmark is
+    -- asked for. Rests on the toolbar's widget name, its close, and the call the star makes.
+    ["kinda.toolbar_star"] = { plugin = "kinda", module = "kinda/toolbar", needs = { "show", "is_shown" }, lazy = true,
+        text = { 'name = "kinda_toolbar"', "function Toolbar:close()", "ui.bookmark:onToggleBookmark(); self:refresh()" } },
     ["bookshelf.image_fallback"] = { plugin = "bookshelf", module = "lib/bookshelf_book_repository",
         needs = { "currentFilepath", "isBookFile" } },
     ["bookshelf.cache_drop"] = { plugin = "bookshelf", module = "lib/bookshelf_book_repository", lazy = true,

@@ -6,7 +6,8 @@
 # (CROSSPLAY_THIRDPARTY_OVERRIDE_DIR, see thirdparty.sh), then runs, one after the other:
 #   smoke, hooks_health_test (every hook must report ok: a skipped one fails), shelf_tweaks_test, start_menu_keys_test
 #   and the end to end suites that load Kinda or Bookshelf: controlcentre, reach, hybrid, menus, shelfpark, books,
-#   nav, layout, syncall, booksync, statsone, search (Kinda's toolbar search icon opens CrossPlay's search).
+#   nav, layout, syncall, booksync, statsone, search (Kinda's toolbar search icon opens CrossPlay's search),
+#   bookmarks (Kinda's toolbar star opens CrossPlay's bookmarks).
 # A suite passes as in release_gates.py: exit code 0, no "CHECK ... FAIL" line and a verdict line.
 # Writes OUT_DIR/summary.md (also appended to $GITHUB_STEP_SUMMARY when that is set), one log per suite, and
 # exits 1 when anything failed or an upstream release could not be fetched.
@@ -98,7 +99,7 @@ e2e() {
     name=$1; script=$2
     if [ -n "$D" ]; then
         export CC_DISPLAY=$D REACH_DISPLAY=$D HYBRID_DISPLAY=$D SHELFPARK_DISPLAY=$D NAV_DISPLAY=$D BOOKS_DISPLAY=$D \
-            LAYOUT_DISPLAY=$D MENUS_DISPLAY=":$D" BOOKSYNC_DISPLAY=":$D" STATSONE_DISPLAY=$D SEARCH_DISPLAY=$D KO_DISPLAY=":$D"
+            LAYOUT_DISPLAY=$D MENUS_DISPLAY=":$D" BOOKSYNC_DISPLAY=":$D" STATSONE_DISPLAY=$D SEARCH_DISPLAY=$D BOOKMARKS_DISPLAY=$D KO_DISPLAY=":$D"
     fi
     "$T/$script" "$OUT/shots/$name" > "$OUT/$name.log" 2>&1
     record "$name" "$OUT/$name.log" $?
@@ -113,7 +114,7 @@ grep -E '^HOOKS HEALTH (versions|every hook|About)' "$OUT/hooks_health_test.log"
 grep -E '^CHECK .*FAIL' "$OUT/hooks_health_test.log" | cut -c1-300 | head -20 >> "$OUT/hooks.txt"
 headless shelf_tweaks_test shelf_tweaks_test 90 "$TP/bookshelf.koplugin"
 headless start_menu_keys_test start_menu_keys_test 90 "$TP/bookshelf.koplugin"
-for s in controlcentre reach hybrid menus shelfpark books nav layout syncall booksync statsone search; do
+for s in controlcentre reach hybrid menus shelfpark books nav layout syncall booksync statsone search bookmarks; do
     e2e "e2e $s" "$s/run_e2e.sh"
 done
 finish $fail

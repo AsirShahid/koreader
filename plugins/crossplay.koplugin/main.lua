@@ -63,6 +63,7 @@ local SyncAll = require("crossplay_syncall")
 local Dictionary = require("crossplay_dict")
 local WordHold = require("crossplay_wordhold")
 local BookSearch = require("crossplay_search")
+local BookMarks = require("crossplay_bookmarks")
 local OneStats = require("crossplay_stats")
 local StatsMerge = require("crossplay_statsmerge")
 local Reindex = require("crossplay_reindex")
@@ -1194,6 +1195,9 @@ function CrossPlay:onReaderReady()
     -- Search that keeps the reader's place: a list of results first, and "Back to page N" on screen until the
     -- search is left (crossplay_search.lua).
     pcall(BookSearch.install, self.ui)
+    -- Bookmarks that are easy to find: the toolbar's star opens them, each says what it is, and the reader's
+    -- place is a row among them (crossplay_bookmarks.lua).
+    pcall(BookMarks.install, self.ui)
     -- A replaced file whose title changed: its new statistics entry takes the old one's reading time at once, after
     -- the statistics plugin has found or made its row this ReaderReady (crossplay_statsmerge.lua).
     local ui = self.ui

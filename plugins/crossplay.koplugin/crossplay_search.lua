@@ -24,56 +24,63 @@ findAllText):
      bar, Back or Home) keeps the new page, says how to return ("Swipe right to go back to page N.") and keeps
      the old place in KOReader's location history, which is what that swipe uses.
 
-Text selected in the book and sent to Search goes straight to the list. A fixed-layout book (PDF) gets the same,
+The list, the bar and the ways out are crossplay_place.lua, which the bookmarks use too. Text selected in the
+book and sent to Search goes straight to the list. A fixed-layout book (PDF) gets the same,
 by pages. Switch: the first row of KOReader's "Fulltext search settings" (on); off gives KOReader's own search
 back, and it also takes over by itself when something here fails. A turn of the reader while the list or the bar
 is up waits until they are closed, as with KOReader's own lists inside a book (contents, bookmarks). Nothing of
 the search text goes to the log, only its length.
 ]]
-local Blitbuffer = require("ffi/blitbuffer")
-local ButtonDialog = require("ui/widget/buttondialog")
-local ButtonTable = require("ui/widget/buttontable")
 local CheckButton = require("ui/widget/checkbutton")
-local Device = require("device")
-local FrameContainer = require("ui/widget/container/framecontainer")
-local Geom = require("ui/geometry")
 local InfoMessage = require("ui/widget/infomessage")
-local InputContainer = require("ui/widget/container/inputcontainer")
 local InputDialog = require("ui/widget/inputdialog")
-local LineWidget = require("ui/widget/linewidget")
-local Menu = require("ui/widget/menu")
-local Notification = require("ui/widget/notification")
-local Size = require("ui/size")
 local TextBoxWidget = require("ui/widget/textboxwidget")
 local UIManager = require("ui/uimanager")
 local Utf8Proc = require("ffi/utf8proc")
-local VerticalGroup = require("ui/widget/verticalgroup")
 local logger = require("logger")
 local time = require("ui/time")
 local _ = require("gettext")
 local T = require("ffi/util").template
+local Device = require("device")
+local Place = require("crossplay_place")
 local Screen = Device.screen
 
 local Search = {
     SETTING = "crossplay_search_simple", -- nil or true: this search; false: KOReader's own
-    MARKER = "\u{25CF}  ", -- before "Your place" in the list
-    BACK = "\u{21A9} ", -- before "Back to page N"
+    MARKER = Place.MARKER, -- before "Your place" in the list
+    BACK = Place.BACK, -- before "Back to page N"
 }
 
 function Search.enabled()
     return G_reader_settings:nilOrTrue(Search.SETTING)
 end
 
--- One search, from the moment the box or the list comes up until the reader is back in the book:
---   origin   where the reader was (page, label, xpointer in a reflowable book)
---   moved    a result has been shown, so the book is no longer on the origin's page
---   pushed   the entry this search put in KOReader's location history (taken out again by "Back to page N")
---   index    the result on screen
--- What outlives it: results, hash and query of the last search, for "Last fulltext search results".
+local shown, shorten = Place.shown, Place.shorten
+local closeWidgets, finish
+
+-- One search, from the moment the box or the list comes up until the reader is back in the book: a visit of
+-- crossplay_place.lua (origin, moved, pushed, index), with what the search adds to it. What outlives it: results,
+-- hash and query of the last search, for "Last fulltext search results".
 local function state(rs)
     local st = rs._crossplay_search
     if not st then
-        st = {}
+        st = {
+            ui = rs.ui,
+            tag = "SEARCH",
+            bar_name = "crossplay_search_bar",
+            words = { first = _("That was the first result."), last = _("That was the last result.") },
+        }
+        st.count = function() return st.results and #st.results or 0 end
+        st.show = function(k) return Search.showResult(rs, k) end
+        st.boxes = function(k)
+            local item = st.results and st.results[k]
+            return item and Search.hitBoxes(rs, item) or nil
+        end
+        st.on_top = function(bar_h) return Search.barGoesOnTop(rs, bar_h) end
+        st.relist = function() return Search.showList(rs) end
+        st.close = function() closeWidgets(st) end
+        st.clear = function() rs:restorePageView() end -- KOReader's: the marks go, a fixed-layout book leaves its search view
+        st.done = function() finish(rs) end
         rs._crossplay_search = st
     end
     return st
@@ -82,15 +89,7 @@ Search.state = state
 
 --- Where the book is now: page number, the label KOReader shows for that page, and the xpointer of its top.
 local function place(rs)
-    local ui = rs.ui
-    local page = ui:getCurrentPage()
-    local xp = ui.rolling and ui.document:getXPointer() or nil
-    local label = page
-    if ui.annotation and ui.annotation.getPageRef then
-        local ok, ref = pcall(ui.annotation.getPageRef, ui.annotation, xp or page, page)
-        if ok and ref then label = ref end
-    end
-    return { page = page, xp = xp, label = tostring(label) }
+    return Place.here(rs.ui)
 end
 Search.place = place
 
@@ -109,15 +108,7 @@ local function begin(rs)
     return st
 end
 
-local function shown(widget)
-    if not widget then return false end
-    for _i, entry in ipairs(UIManager._window_stack) do
-        if entry.widget == widget then return true end
-    end
-    return false
-end
-
-local function closeWidgets(st)
+function closeWidgets(st)
     for _i, key in ipairs({ "box", "list", "bar" }) do
         local w = st[key]
         st[key] = nil
@@ -125,7 +116,7 @@ local function closeWidgets(st)
     end
 end
 
-local function finish(rs)
+function finish(rs)
     local st = state(rs)
     closeWidgets(st)
     st.active = false
@@ -147,71 +138,18 @@ local function enter(rs)
     return begin(rs)
 end
 
-local function shorten(text, max)
-    max = max or 28
-    local out, n = {}, 0
-    for ch in tostring(text):gmatch("[%z\1-\127\194-\244][\128-\191]*") do
-        n = n + 1
-        if n > max then
-            out[#out + 1] = "…"
-            break
-        end
-        out[#out + 1] = ch
-    end
-    return table.concat(out)
-end
-
 ----------------------------------------------------------------------------------------------------
 -- The ways out
 ----------------------------------------------------------------------------------------------------
 
 --- Back to the page the search started on. Nothing of the search is left behind.
 function Search.back(rs)
-    local st = state(rs)
-    local ui = rs.ui
-    closeWidgets(st)
-    rs:restorePageView() -- KOReader's: the marks on the page go, a fixed-layout book leaves its search view
-    if st.active and st.moved and st.origin then
-        if ui.rolling then
-            ui.rolling:onGotoXPointer(st.origin.xp)
-        else
-            ui.paging:onGotoPage(st.origin.page)
-        end
-        local stack = ui.link and ui.link.location_stack
-        if st.pushed and stack and stack[#stack] == st.pushed then
-            ui.link:popFromLocationStack()
-        end
-        logger.info("CrossPlay SEARCH: back to the page the search started on")
-    end
-    finish(rs)
-    return true
+    return Place.back(state(rs))
 end
 
 --- Leave the search on the page it is showing. The old place stays one swipe away, and the reader is told.
 function Search.stay(rs)
-    local st = state(rs)
-    local ui = rs.ui
-    closeWidgets(st)
-    rs:restorePageView()
-    if st.active and st.moved and st.origin then
-        local here = place(rs)
-        local stack = ui.link and ui.link.location_stack
-        if here.page == st.origin.page then
-            -- The result was on the page the reader was already on: nothing to go back to.
-            if st.pushed and stack and stack[#stack] == st.pushed then ui.link:popFromLocationStack() end
-        else
-            local text
-            if G_reader_settings:isTrue("swipe_to_go_back") then
-                text = T(_("Swipe right to go back to page %1."), st.origin.label)
-            else
-                text = T(_("Page %1 is kept: Go back to previous location, in the menu."), st.origin.label)
-            end
-            UIManager:show(Notification:new{ text = text, timeout = 4 })
-            logger.info("CrossPlay SEARCH: stayed on a result's page; the starting page is in the location history")
-        end
-    end
-    finish(rs)
-    return true
+    return Place.stay(state(rs))
 end
 
 ----------------------------------------------------------------------------------------------------
@@ -224,11 +162,7 @@ function Search.showResult(rs, k)
     local ui = rs.ui
     local item = st.results[k]
     if not item then return false end
-    if not st.moved then
-        st.pushed = ui.link:getCurrentLocation()
-        ui.link:addCurrentLocationToStack(st.pushed)
-        st.moved = true
-    end
+    Place.leaving(st)
     if ui.rolling then
         ui.rolling:onGotoXPointer(item.start)
         ui.document:getTextFromXPointers(item.start, item["end"], true) -- draws the mark
@@ -268,116 +202,13 @@ function Search.hitBoxes(rs, item)
     return #boxes > 0 and boxes or nil
 end
 
--- Room left under the bar when it sits at the bottom: the status bar stays readable, and the Verta's bezel
--- hides the screen's last few pixels.
-local function bottomGap(rs)
-    local gap = Size.padding.large
-    local footer = rs.ui.view and rs.ui.view.footer
-    if footer and rs.ui.view.footer_visible and footer.getHeight then
-        local ok, h = pcall(footer.getHeight, footer)
-        if ok and type(h) == "number" then gap = gap + h end
-    end
-    return gap
-end
-
 --- True when a bar `bar_h` high at the bottom would cover the result on screen (or come within a line of it).
 function Search.barGoesOnTop(rs, bar_h)
-    local st = state(rs)
-    local item = st.results and st.index and st.results[st.index]
-    local boxes = item and Search.hitBoxes(rs, item)
-    if not boxes then return false end
-    local limit = Screen:getHeight() - bottomGap(rs) - bar_h - Screen:scaleBySize(24)
-    for _i, box in ipairs(boxes) do
-        if box.y + box.h > limit then return true end
-    end
-    return false
+    return Place.barOnTop(state(rs), bar_h)
 end
 
 function Search.showBar(rs)
-    local st = state(rs)
-    local n = #st.results
-    local dialog
-    local function counter() return T(_("%1 of %2 · List"), st.index, n) end
-    local function dock()
-        -- (after the first paint: the dialog's own position minus what it was moved by is where it is drawn from)
-        local movable = dialog.movable
-        if not (movable and movable.dimen) then return end
-        local on_top = Search.barGoesOnTop(rs, movable.dimen.h)
-        if on_top == st.bar_on_top then return end
-        st.bar_on_top = on_top
-        local off = movable:getMovedOffset()
-        local base_y = movable.dimen.y - off.y
-        local top = on_top and Size.padding.large or (Screen:getHeight() - bottomGap(rs) - movable.dimen.h)
-        movable:setMovedOffset(Geom:new{ x = off.x, y = top - base_y })
-    end
-    local function step(d)
-        local k = st.index + d
-        if k < 1 or k > n then
-            UIManager:show(Notification:new{
-                text = d > 0 and _("That was the last result.") or _("That was the first result."),
-            })
-            return true
-        end
-        Search.showResult(rs, k)
-        local prev, nxt, mid = dialog:getButtonById("prev"), dialog:getButtonById("next"), dialog:getButtonById("counter")
-        if prev and prev.enabled ~= (k > 1) then prev:enableDisable(k > 1) end
-        if nxt and nxt.enabled ~= (k < n) then nxt:enableDisable(k < n) end
-        if mid then mid:setText(counter(), mid.width) end
-        dock()
-        UIManager:setDirty("all", "ui")
-        return true
-    end
-    dialog = ButtonDialog:new{
-        name = "crossplay_search_bar",
-        buttons = {
-            {
-                { id = "prev", text = "‹ " .. _("Previous"), enabled = st.index > 1, callback = function() step(-1) end },
-                {
-                    id = "counter",
-                    text = counter(),
-                    callback = function()
-                        st.bar = nil
-                        UIManager:close(dialog)
-                        Search.showList(rs)
-                    end,
-                },
-                { id = "next", text = _("Next") .. " ›", enabled = st.index < n, callback = function() step(1) end },
-            },
-            {
-                {
-                    id = "back",
-                    text = Search.BACK .. T(_("Back to page %1"), st.origin.label),
-                    callback = function() Search.back(rs) end,
-                },
-                { id = "stay", text = _("Stay here"), callback = function() Search.stay(rs) end },
-            },
-        },
-        -- Where it is first drawn: at the bottom, above the status bar; at the top when the result is down there.
-        anchor = function()
-            local movable = dialog and dialog.movable
-            local h = movable and movable.dimen and movable.dimen.h or 0
-            st.bar_on_top = Search.barGoesOnTop(rs, h)
-            if st.bar_on_top then
-                return { y = Size.padding.large }, true
-            end
-            return { y = Screen:getHeight() - bottomGap(rs) }
-        end,
-        -- A tap outside the bar, Back, Menu or Home: the search ends on this page, and says how to return.
-        tap_close_callback = function()
-            st.bar = nil
-            Search.stay(rs)
-        end,
-    }
-    if Device:hasKeys() then
-        dialog.key_events.CrossPlaySearchNext = { { Device.input.group.PgFwd } }
-        dialog.key_events.CrossPlaySearchPrev = { { Device.input.group.PgBack } }
-        dialog.onCrossPlaySearchNext = function() return step(1) end
-        dialog.onCrossPlaySearchPrev = function() return step(-1) end
-    end
-    dialog.crossplay_step = step
-    st.bar = dialog
-    UIManager:show(dialog)
-    return dialog
+    return Place.showBar(state(rs))
 end
 
 ----------------------------------------------------------------------------------------------------
@@ -438,121 +269,65 @@ local function rowOfResult(rows, k)
     end
 end
 
-local Results = InputContainer:extend{
-    name = "crossplay_search_results",
-    covers_fullscreen = true,
-    rs = nil,
-}
-
-function Results:init()
-    local rs = self.rs
-    local st = state(rs)
-    local W, H = Screen:getWidth(), Screen:getHeight()
-    self.dimen = Geom:new{ x = 0, y = 0, w = W, h = H }
+function Search.showList(rs)
+    local st = begin(rs)
+    if not (st.results and #st.results > 0) then return Search.openBox(rs) end
+    closeWidgets(st)
     local here = place(rs)
-    local away = st.moved and here.page ~= st.origin.page
-
-    local row = {
-        {
-            id = "back",
-            text = Search.BACK .. T(_("Back to page %1"), st.origin.label),
-            callback = function() Search.back(rs) end,
-        },
-    }
+    local away = Place.away(st)
+    local buttons = { Place.backButton(st) }
     if away then
-        row[#row + 1] = { id = "stay", text = T(_("Stay on page %1"), here.label), callback = function() Search.stay(rs) end }
+        buttons[#buttons + 1] = { id = "stay", text = T(_("Stay on page %1"), here.label), callback = function() Search.stay(rs) end }
     end
-    self.bar = ButtonTable:new{ width = W, buttons = { row }, zero_sep = true, show_parent = self }
-    local rule = LineWidget:new{ background = Blitbuffer.COLOR_BLACK, dimen = Geom:new{ w = W, h = Size.line.thick } }
-    -- The Verta's bezel hides the last pixels of the screen: the buttons end a little above it.
-    local foot = LineWidget:new{ background = Blitbuffer.COLOR_WHITE, dimen = Geom:new{ w = W, h = Size.padding.default } }
-    local bar_h = self.bar:getSize().h + rule:getSize().h + foot:getSize().h
-
     local rows = st.rows or buildRows(rs)
     local focus = st.index and rowOfResult(rows, st.index) or st.marker_at
     rows.current = st.index and focus or nil -- (KOReader's list writes this row in bold)
     local n = #st.results
     local subtitle = T(_("“%1” · your place: page %2"), shorten(st.query), st.origin.label)
     if away then subtitle = T(_("“%1” · your place: page %2, now on %3"), shorten(st.query, 18), st.origin.label, here.label) end
-    local per_page = rs.findall_results_per_page or 10
-    self.menu = Menu:new{
-        title = n == 1 and _("1 result") or T(_("%1 results"), n),
-        subtitle = subtitle,
-        item_table = rows,
-        items_per_page = per_page,
-        items_max_lines = rs.findall_results_max_lines,
-        multilines_forced = true, -- so the match is always in bold
-        width = W,
-        height = H - bar_h,
-        is_borderless = true,
-        is_popout = false,
-        is_enable_shortcut = false,
-        title_bar_fm_style = true,
-        title_bar_left_icon = "appbar.search",
-        show_parent = self,
-        onLeftButtonTap = function()
-            st.list = nil
-            UIManager:close(self)
-            Search.openBox(rs, { text = st.query, on_cancel = function() Search.showList(rs) end })
-        end,
-        onMenuChoice = function(_menu, item)
-            self.chosen = item
-        end,
-        onMenuHold = function(_menu, item)
-            if not item.result then return true end
-            local res = st.results[item.result]
-            local lines = { T(_("Page: %1"), item.mandatory) }
-            local chapters = rs.ui.toc:getFullTocTitleByPage(res.start)
-            local last = table.remove(chapters)
-            local indent = ""
-            for _i, level in ipairs(chapters) do
-                lines[#lines + 1] = indent .. "▾ " .. level
-                indent = indent .. " "
-            end
-            if last then lines[#lines + 1] = indent .. "• " .. last end
-            UIManager:show(InfoMessage:new{ text = table.concat(lines, "\n") })
-            return true
-        end,
-        -- After a tap on a row, and for the X, Back and Home.
-        close_callback = function()
-            local chosen = self.chosen
-            self.chosen = nil
-            st.list = nil
-            UIManager:close(self)
-            if not chosen then
-                -- Closed without a choice: the book stays on the page it is on.
-                return Search.stay(rs)
-            elseif chosen.is_place then
-                return Search.back(rs)
-            end
+    local list
+    list = Place.List:new{
+        name = "crossplay_search_results",
+        buttons = buttons,
+        focus = focus,
+        menu_args = {
+            title = n == 1 and _("1 result") or T(_("%1 results"), n),
+            subtitle = subtitle,
+            item_table = rows,
+            items_per_page = rs.findall_results_per_page or 10,
+            items_max_lines = rs.findall_results_max_lines,
+            title_bar_left_icon = "appbar.search",
+            onLeftButtonTap = function()
+                st.list = nil
+                UIManager:close(list)
+                Search.openBox(rs, { text = st.query, on_cancel = function() Search.showList(rs) end })
+            end,
+            onMenuHold = function(_menu, item)
+                if not item.result then return true end
+                local res = st.results[item.result]
+                local lines = { T(_("Page: %1"), item.mandatory) }
+                local chapters = rs.ui.toc:getFullTocTitleByPage(res.start)
+                local last = table.remove(chapters)
+                local indent = ""
+                for _i, level in ipairs(chapters) do
+                    lines[#lines + 1] = indent .. "▾ " .. level
+                    indent = indent .. " "
+                end
+                if last then lines[#lines + 1] = indent .. "• " .. last end
+                UIManager:show(InfoMessage:new{ text = table.concat(lines, "\n") })
+                return true
+            end,
+        },
+        on_gone = function() st.list = nil end,
+        -- A row: the reader's own place goes back to it; a result shows its page with the bar.
+        on_choice = function(chosen)
+            if chosen.is_place then return Search.back(rs) end
             Search.showResult(rs, chosen.result)
             Search.showBar(rs)
         end,
+        -- Closed without a choice (the X, Back, Home): the book stays on the page it is on.
+        on_close = function() return Search.stay(rs) end,
     }
-    self.menu:switchItemTable(nil, rows, focus)
-    self[1] = FrameContainer:new{
-        background = Blitbuffer.COLOR_WHITE,
-        bordersize = 0,
-        padding = 0,
-        margin = 0,
-        VerticalGroup:new{ align = "left", self.menu, rule, self.bar, foot },
-    }
-end
-
-function Results:onShow()
-    UIManager:setDirty(self, "ui")
-    return true
-end
-
-function Results:onCloseWidget()
-    UIManager:setDirty(nil, "ui")
-end
-
-function Search.showList(rs)
-    local st = begin(rs)
-    if not (st.results and #st.results > 0) then return Search.openBox(rs) end
-    closeWidgets(st)
-    local list = Results:new{ rs = rs }
     st.list = list
     UIManager:show(list)
     return list

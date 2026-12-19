@@ -69,12 +69,15 @@ def pdf(path, n_pages=30, lines_per_page=28):
     open(path, "wb").write(body)
 pdf(os.path.join(out, "Search Fixture.pdf"))
 EOF
-# (swipe_to_go_back: on, as CrossPlay's reading defaults set it on the Verta)
+# (swipe_to_go_back on and cre_partial_rerendering off, as CrossPlay's reading defaults set them on the Verta;
+# with partial re-rendering on, KOReader numbers pages anew as they are visited after a turn of the reader and
+# reloads the book by itself once it is idle)
 cat > "$H/settings.reader.lua" <<EOF
 return {
     home_dir = "$H/books",
     start_with = "bookshelf",
     swipe_to_go_back = true,
+    cre_partial_rerendering = false,
     kinda = { home = false, navbar = false, library_header = false, ui_size = "standard", store_zlibrary = false, store_annas = false, auto_update_check = false },
 }
 EOF
