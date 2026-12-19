@@ -464,16 +464,19 @@ function CrossPlay:reindexEnv()
             local ext = fp:lower():match("%.(%w+)$")
             return ext ~= nil and REINDEX_EXT[ext] == true
         end,
-        -- Every row BIM has, in one read: path -> { in_progress, unsupported }.
+        -- Every row BIM has, in one read: path -> { in_progress, unsupported, series }.
         allRows = function()
             local rows = {}
             local ok = pcall(function()
                 BIM:openDbConnection()
-                local res = BIM.db_conn:exec("SELECT directory, filename, in_progress, unsupported FROM bookinfo;")
+                local res = BIM.db_conn:exec(
+                    "SELECT directory, filename, in_progress, unsupported, series FROM bookinfo;")
                 if res then
                     for i = 1, #res[1] do
+                        local series = res[5] and res[5][i]
                         rows[tostring(res[1][i]) .. tostring(res[2][i])] = {
-                            in_progress = tonumber(res[3][i]), unsupported = res[4][i] }
+                            in_progress = tonumber(res[3][i]), unsupported = res[4][i],
+                            series = series ~= nil and tostring(series) or nil }
                     end
                 end
             end)

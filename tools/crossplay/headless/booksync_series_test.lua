@@ -198,7 +198,17 @@ else
             check("after a restart the start sweep read the 5 unread books", readRows("v3") == N,
                 readRows("v3") .. " of " .. N)
             check("the Test Saga stack has every book", stackSize() == N, "stack " .. stackSize())
-            finish()
+            -- The library check line the server reads, from KOReader's real book info rows.
+            waitFor(function() return require("crossplay_reindex").idle() end, 10, function()
+                local env = FM.instance.crossplay:reindexEnv()
+                local got
+                env.log = function(m) got = m end
+                require("crossplay_reindex").census(env)
+                local want = string.format("CrossPlay LIBRARY: %d book file(s) in the books folder, %d read, 0 unread,"
+                    .. " 0 unreadable; series: %s=%d", N, N, SERIES, N)
+                check("the library check line counts every book in its series", got == want, tostring(got))
+                finish()
+            end)
         end)
     end))
 end

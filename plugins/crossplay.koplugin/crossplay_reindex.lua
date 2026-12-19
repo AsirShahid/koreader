@@ -76,11 +76,14 @@ function M.plan(ledger, getRow, exists)
     return p
 end
 
---- Books under dir (recursive) that KOReader can open and BIM has no finished row for, from one batch read of the
---- table. rows: { [filepath] = { in_progress =, unsupported = } }. isBook(fp) -> bool. listDir(dir) -> iterator of
---- names; attr(fp) -> "file" / "directory" / nil. Unsupported rows are left alone (the sweep is not for bad files).
-function M.unread(dir, rows, isBook, listDir, attr)
-    local out = {}
+--- One walk of dir (recursive, skipping .sdr and dot names) against BIM's rows, read in one batch. rows:
+--- { [filepath] = { in_progress =, unsupported =, series = } }. isBook(fp) -> bool. listDir(dir) -> iterator of
+--- names; attr(fp) -> "file" / "directory" / nil. Returns { unread = {fp...} sorted (no row or half-read: what the
+--- sweep queues; unsupported rows are left alone, the sweep is not for bad files), files = n, done = n, bad = n,
+--- series = { [name] = books with a finished row in it } }: the series counts are what Bookshelf's Series shelf
+--- can show.
+function M.scan(dir, rows, isBook, listDir, attr)
+    local s = { unread = {}, files = 0, done = 0, bad = 0, series = {} }
     local stack = { (dir:gsub("/+$", "")) }
     while #stack > 0 do
         local d = table.remove(stack)
@@ -93,15 +96,60 @@ function M.unread(dir, rows, isBook, listDir, attr)
                     if mode == "directory" then
                         if not name:match("%.sdr$") then stack[#stack + 1] = fp end
                     elseif mode == "file" and isBook(fp) then
-                        local st = M.rowState(rows[fp], false)
-                        if st == "missing" or st == "cut" then out[#out + 1] = fp end
+                        s.files = s.files + 1
+                        local row = rows[fp]
+                        local st = M.rowState(row, false)
+                        if st == "missing" or st == "cut" then
+                            s.unread[#s.unread + 1] = fp
+                        elseif st == "bad" then
+                            s.bad = s.bad + 1
+                        else
+                            s.done = s.done + 1
+                            local name_s = type(row.series) == "string" and row.series:match("^%s*(.-)%s*$") or ""
+                            if name_s ~= "" then s.series[name_s] = (s.series[name_s] or 0) + 1 end
+                        end
                     end
                 end
             end
         end
     end
-    table.sort(out)
-    return out
+    table.sort(s.unread)
+    return s
+end
+
+--- Books under dir that KOReader can open and BIM has no finished row for (see scan).
+function M.unread(dir, rows, isBook, listDir, attr)
+    return M.scan(dir, rows, isBook, listDir, attr).unread
+end
+
+--- The library check line the server reads (~/.hermes/scripts/verta_library_watch.py compares the series counts
+--- with the books it serves): "CrossPlay LIBRARY: F book file(s) in the books folder, D read, U unread, B
+--- unreadable; series: Name=n|Name=n" (names sorted; '|' and '=' in a name become '/' and '-').
+function M.censusLine(s)
+    local names = {}
+    for name in pairs(s.series) do names[#names + 1] = name end
+    table.sort(names)
+    local parts = {}
+    for _i, name in ipairs(names) do
+        parts[#parts + 1] = name:gsub("|", "/"):gsub("=", "-") .. "=" .. s.series[name]
+    end
+    return string.format("CrossPlay LIBRARY: %d book file(s) in the books folder, %d read, %d unread, %d unreadable;"
+        .. " series: %s", s.files, s.done, #s.unread, s.bad, table.concat(parts, "|"))
+end
+
+--- Logs the library check (after every re-read run, and once a start when nothing needed reading). scanned: a
+--- scan already made this moment (the start sweep's), else one is made now. Returns the scan, or nil without a
+--- books folder or BIM.
+function M.census(env, scanned)
+    local s = scanned
+    if not s then
+        if not (env.books_dir and env.allRows) then return nil end
+        local rows = env.allRows()
+        if not rows then return nil end
+        s = M.scan(env.books_dir, rows, env.isBook, env.listDir, env.attr)
+    end
+    env.log(M.censusLine(s))
+    return s
 end
 
 -- Runtime state: one runner at a time per KOReader process.
@@ -140,13 +188,15 @@ end
 function M.sweep(env)
     local rows = env.allRows and env.allRows() or nil
     if not rows then return M.run(env) end
-    local found = M.unread(env.books_dir, rows, env.isBook, env.listDir, env.attr)
+    local scanned = M.scan(env.books_dir, rows, env.isBook, env.listDir, env.attr)
+    local found = scanned.unread
     if #found > 0 then
         env.log(string.format("CrossPlay REINDEX: %d book(s) in the books folder were never read into the library;"
             .. " queued", #found))
         M.add(env, found)
-    else
-        M.run(env)
+    elseif not M.run(env) then
+        -- Nothing to read: the check now (a run logs its own when it ends).
+        pcall(M.census, env, scanned)
     end
     return #found
 end
@@ -181,6 +231,8 @@ function M.run(env)
         M._running = false
         M._timer = nil
         if msg then env.log(msg) end
+        -- What the library holds now, for the server's check (needs the books folder; skipped without it).
+        pcall(M.census, env)
     end
     local function waitThen(fn)
         local waited = env.now()

@@ -66,6 +66,17 @@ for ph in a b c d e f g; do
   grep -E '^(CHECK|BOOKSYNC SERIES )' "$SHOTS/ko-$ph.log"
   grep -q "^BOOKSYNC SERIES $ph PASS" "$SHOTS/ko-$ph.log" || { rc=1; break; }
 done
+# The check line was logged by the run itself (not only by the test's own call): the server's watch reads it.
+if [ $rc = 0 ]; then
+  if grep -q "CrossPlay LIBRARY: $N book file(s) in the books folder, $N read, 0 unread, 0 unreadable; series: Test Saga=$N" \
+      "$SHOTS/ko-e.log" "$SHOTS/ko-g.log"; then
+    echo "CHECK the re-read runs logged the library check line                             PASS"
+  else
+    echo "CHECK the re-read runs logged the library check line                             FAIL"
+    grep -h "CrossPlay LIBRARY" "$SHOTS"/ko-*.log | head -3
+    rc=1
+  fi
+fi
 if [ $rc = 0 ]; then
   echo "BOOKSYNC SERIES PASS"
   rm -rf "$H"

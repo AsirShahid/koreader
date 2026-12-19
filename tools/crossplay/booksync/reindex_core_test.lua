@@ -197,7 +197,45 @@ check("sweep finds the 2 unread books", Reindex.sweep(env) == 2)
 tick()
 check("sweep: both read", Reindex.rowState(bimrows["/lib/A/Two/Two.epub"]) == "done"
     and Reindex.rowState(bimrows["/lib/loose.epub"]) == "done")
+check("sweep: a run's end logs the library check", (function()
+    for _i, l in ipairs(logs) do
+        if l:find("^CrossPlay LIBRARY: 3 book file%(s%) in the books folder, 3 read, 0 unread, 0 unreadable") then
+            return true
+        end
+    end
+    return false end)(), table.concat(logs, " | "))
+logs = {}
 check("sweep: nothing found means no run", Reindex.sweep(env) == 0 and Reindex.idle())
+check("sweep: with nothing to read it still logs the library check once", #logs == 1
+    and logs[1]:find("^CrossPlay LIBRARY: 3 book file%(s%)") ~= nil, table.concat(logs, " | "))
+
+-- scan and the check line: files, read, unread, unreadable, and series counts from finished rows only
+local tree2 = {
+    ["/L"] = { "a.epub", "b.epub", "c.epub", "d.epub", "e.epub", "f.epub", "notes.txt.sdr" },
+    ["/L/notes.txt.sdr"] = {},
+}
+local function listDir2(d)
+    local names = tree2[d] or {}
+    local i = 0
+    return function() i = i + 1; return names[i] end
+end
+local function attr2(fp) return tree2[fp] and "directory" or "file" end
+local rows2 = {
+    ["/L/a.epub"] = { in_progress = 0, series = "Discworld" },
+    ["/L/b.epub"] = { in_progress = 0, series = " Discworld " },
+    ["/L/c.epub"] = { in_progress = 0, series = "A|B=C" },
+    ["/L/d.epub"] = { in_progress = 1, series = "Discworld" },        -- half-read: unread, not counted
+    ["/L/e.epub"] = { in_progress = 0, unsupported = "not readable by engine", series = "Discworld" },
+    -- f.epub: no row
+}
+local sc = Reindex.scan("/L/", rows2, isBook, listDir2, attr2)
+check("scan: 6 files, 3 read, 2 unread, 1 unreadable", sc.files == 6 and sc.done == 3 and #sc.unread == 2
+    and sc.bad == 1, string.format("%d %d %d %d", sc.files, sc.done, #sc.unread, sc.bad))
+check("scan: series from finished rows only, names trimmed", sc.series["Discworld"] == 2 and sc.series["A|B=C"] == 1)
+local line = Reindex.censusLine(sc)
+check("check line format, names sorted, | and = escaped", line == "CrossPlay LIBRARY: 6 book file(s) in the books"
+    .. " folder, 3 read, 2 unread, 1 unreadable; series: A/B-C=1|Discworld=2", line)
+check("no books folder: no check", Reindex.census({ log = function() end }) == nil)
 
 io.stderr:write(string.format("reindex_core_test: %d passed, %d failed\n", passed, failed))
 os.exit(failed == 0 and 0 or 1)
