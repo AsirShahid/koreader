@@ -244,10 +244,10 @@ table.insert(steps, function()
             and math.abs((ds:readSetting("percent_finished") or 0) - 0.42) < 0.001
             and ds:readSetting("partial_md5_checksum") == "deadbeef0123456789abcdef01234567")
         -- Wait for BIM background re-extraction AND CrossPlay's post-extraction cache reload to settle!
-        local CrossPlayCls = getmetatable(cp).__index
+        local Reindex = require("crossplay_reindex")
         waitFor(function()
             local bi = BIM:getBookInfo(hero_path, false)
-            return bi and bi.series == "Discworld" and CrossPlayCls._meta_watch_fn == nil
+            return bi and bi.series == "Discworld" and Reindex.idle()
         end, 20, function(extracted)
             local bi = BIM:getBookInfo(hero_path, false)
             check("step 5: BIM re-extracted updated series='Discworld' index=27 without restart",

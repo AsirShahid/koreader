@@ -27,6 +27,7 @@ local UIManager = require("ui/uimanager")
 local WidgetContainer = require("ui/widget/container/widgetcontainer")
 local logger = require("logger")
 local util = require("util")
+local lfs = require("libs/libkoreader-lfs")
 local Event = require("ui/event")
 local _ = require("gettext")
 local T = require("ffi/util").template
@@ -63,6 +64,7 @@ local Dictionary = require("crossplay_dict")
 local WordHold = require("crossplay_wordhold")
 local OneStats = require("crossplay_stats")
 local StatsMerge = require("crossplay_statsmerge")
+local Reindex = require("crossplay_reindex")
 
 -- Home-screen defaults (crossplay_home.lua) at load time, before any plugin's init runs: Kinda reads its
 -- update-check setting in its own init.
@@ -175,6 +177,18 @@ function CrossPlay:init()
         UIManager:scheduleIn(4, function()
             local okm, errm = pcall(StatsMerge.sweep)
             if not okm then logger.warn("CrossPlay STATS merge failed:", errm) end
+        end)
+    end
+    -- Books Sync wrote that KOReader has not read yet (a read cut short, a restart straight after a sync, or an
+    -- older version's sync): queued and read in the background, so every series shelf is whole (crossplay_reindex.lua).
+    -- Only where Sync Books has run: the sweep is for the books it wrote, and books_dir defaults to <home>/Books.
+    if not CrossPlay.reindex_scheduled and self.settings.last_sync then
+        CrossPlay.reindex_scheduled = true
+        UIManager:scheduleIn(8, function()
+            local env = self:reindexEnv()
+            if not env then return end
+            local okr, errr = pcall(Reindex.sweep, env)
+            if not okr then logger.warn("CrossPlay REINDEX: start sweep failed:", errr) end
         end)
     end
     -- The Kinda settings CrossPlay writes still exist (crossplay_kinda.lua), and the hooks whose target loads
@@ -380,43 +394,109 @@ end
 
 --- Drops cached metadata for books replaced in place and triggers re-extraction so Bookshelf and
 -- CoverBrowser pick up updated series, title and author tags without restarting KOReader.
-function CrossPlay:invalidateUpdatedBooks(replaced_paths, new_count)
-    replaced_paths = type(replaced_paths) == "table" and replaced_paths or {}
+--- Bookshelf's caches for books whose file Sync wrote (crossplay-booksync: drop_files, right after the swap;
+--- crossplay-booksync-extracted: after each read of them, crossplay_reindex.lua). new_count > 0 also drops the
+--- shelf's file walk so new books are listed.
+function CrossPlay:dropShelfCaches(paths, reason, drop_files, new_count)
+    paths = type(paths) == "table" and paths or {}
     new_count = tonumber(new_count) or 0
-    if #replaced_paths == 0 and new_count == 0 then return end
+    local path_set = {}
+    for _i, fp in ipairs(paths) do path_set[fp] = true end
+    -- Reports what the drops below can reach (crossplay_hooks.lua: bookshelf.cache_drop); nothing is loaded for it.
+    pcall(Hooks.probe, "bookshelf.cache_drop")
+    local Repo = package.loaded["lib/bookshelf_book_repository"]
+    if type(Repo) ~= "table" then return end
+    local SCC = package.loaded["lib/bookshelf_scaled_cover_cache"]
+    for _i, fp in ipairs(paths) do
+        if drop_files and Repo.forgetBook then pcall(Repo.forgetBook, fp) end
+        -- Both passes, as Bookshelf's own Refresh metadata does: while the book is re-read, the file browser
+        -- under the shelf can re-extract its cover first, at its list-row size (131 px tall on the Verta), and
+        -- the shelf then scales that up for the hero card and keeps it. Dropping the scaled cover and firing
+        -- the per-book invalidation (invalidateProgressCache -> on_book_invalidated, which clears the shelf's
+        -- "cover already checked" memo) once the re-read is done lets the shelf see the cover is too small for
+        -- the card and extract it again at the card's size (Immune on Dec 17: a blurry hero card until
+        -- Refresh metadata).
+        if type(SCC) == "table" and SCC.drop then pcall(SCC.drop, SCC, fp) end
+        if Repo.invalidateProgressCache then pcall(Repo.invalidateProgressCache, fp) end
+    end
+    -- The hero card's record memo (Refresh metadata clears it too).
+    for _i, e in ipairs(UIManager._window_stack or {}) do
+        local w = e.widget
+        if type(w) == "table" and w.name == "bookshelf" and type(w._hero_current_memo) == "table"
+                and path_set[w._hero_current_memo.fp] then
+            w._hero_current_memo = nil
+        end
+    end
+    if drop_files and new_count > 0 and Repo.invalidateWalkCache then
+        pcall(Repo.invalidateWalkCache)
+    end
+    -- After a read: the rows in memory are from before it, so the books it read would have no series until
+    -- Bookshelf's background refresh (its issue 581); reloadLightMeta also drops the Series/Authors shelves.
+    if not drop_files and #paths > 0 and Repo.reloadLightMeta then
+        pcall(Repo.reloadLightMeta)
+    end
+    if #paths > 0 and Repo.invalidateLightMeta then
+        pcall(Repo.invalidateLightMeta)
+    end
+    if Repo.invalidateBookCache then
+        pcall(Repo.invalidateBookCache, reason)
+    end
+end
+
+local REINDEX_EXT = { epub = true, pdf = true, fb2 = true, mobi = true, azw3 = true, azw = true, djvu = true,
+    cbz = true, txt = true, docx = true, rtf = true, html = true, htm = true, md = true }
+
+--- What crossplay_reindex.lua needs from KOReader, Bookshelf and this plugin.
+function CrossPlay:reindexEnv()
+    local ok_bim, BIM = pcall(require, "bookinfomanager")
+    if not (ok_bim and BIM and BIM.extractInBackground and BIM.getBookInfo) then return nil end
+    return {
+        settings = G_reader_settings,
+        ui = UIManager,
+        bim = BIM,
+        books_dir = self.settings.books_dir,
+        now = os.time,
+        log = function(msg) logger.info(msg) end,
+        exists = function(fp) return lfs.attributes(fp, "mode") == "file" end,
+        attr = function(fp) return lfs.attributes(fp, "mode") end,
+        listDir = function(d) return lfs.dir(d) end,
+        isBook = function(fp)
+            local ext = fp:lower():match("%.(%w+)$")
+            return ext ~= nil and REINDEX_EXT[ext] == true
+        end,
+        -- Every row BIM has, in one read: path -> { in_progress, unsupported }.
+        allRows = function()
+            local rows = {}
+            local ok = pcall(function()
+                BIM:openDbConnection()
+                local res = BIM.db_conn:exec("SELECT directory, filename, in_progress, unsupported FROM bookinfo;")
+                if res then
+                    for i = 1, #res[1] do
+                        rows[tostring(res[1][i]) .. tostring(res[2][i])] = {
+                            in_progress = tonumber(res[3][i]), unsupported = res[4][i] }
+                    end
+                end
+            end)
+            return ok and rows or nil
+        end,
+        onRound = function(paths)
+            self:dropShelfCaches(paths, "crossplay-booksync-extracted", false, 0)
+            UIManager:broadcastEvent(Event:new("BookMetadataChanged"))
+            self:refreshFileBrowser()
+        end,
+    }
+end
+
+--- After Sync wrote books: their old rows go (replaced files are read again), Bookshelf's caches are dropped, and
+--- every replaced or new book is queued until KOReader has read it (crossplay_reindex.lua), so it shows in its
+--- series, author and genre shelves even when the read is cut short or KOReader restarts first.
+function CrossPlay:invalidateUpdatedBooks(replaced_paths, new_count, new_paths)
+    replaced_paths = type(replaced_paths) == "table" and replaced_paths or {}
+    new_paths = type(new_paths) == "table" and new_paths or {}
+    new_count = tonumber(new_count) or #new_paths
+    if #replaced_paths == 0 and new_count == 0 and #new_paths == 0 then return end
 
     local ok_bim, BIM = pcall(require, "bookinfomanager")
-    local replaced_set = {}
-    for _i, fp in ipairs(replaced_paths) do replaced_set[fp] = true end
-    -- Rows of replaced books left half-read: an extraction that another one cut short (the file browser or the
-    -- shelf starting theirs terminates the running one) counts as a failed try, and after BIM's max_extract_tries
-    -- (3) neither the shelf nor the file browser asks again, so the book shows no cover until Refresh metadata
-    -- (The MVP Machine on Dec 17). A fresh download is not a bad file: once nothing is extracting, drop those rows
-    -- so the book starts from no row, like right after the swap.
-    local function dropCutShortRows()
-        if not (ok_bim and BIM and #replaced_paths > 0) then return 0 end
-        local loc = BIM.db_location
-        if type(loc) == "string" and not loc:find("/bookinfo_cache%.sqlite3$") then return 0 end
-        local n = 0
-        pcall(function()
-            BIM:openDbConnection()
-            local conn = BIM.db_conn
-            if not conn then return end
-            local stmt = conn:prepare("DELETE FROM bookinfo WHERE directory=? AND filename=? AND in_progress > 0;")
-            for _i, fp in ipairs(replaced_paths) do
-                local dir, name = util.splitFilePathName(fp)
-                if dir and name then
-                    stmt:reset()
-                    stmt:bind(dir, name)
-                    stmt:step()
-                    stmt:clearbind()
-                    n = n + (tonumber(conn:rowexec("SELECT changes();")) or 0)
-                end
-            end
-            stmt:close()
-        end)
-        return n
-    end
     if #replaced_paths > 0 then
         local deleted_tx = false
         if ok_bim and BIM then
@@ -451,87 +531,18 @@ function CrossPlay:invalidateUpdatedBooks(replaced_paths, new_count)
         end
     end
 
-    local function dropBookshelfCaches(reason, drop_files)
-        -- Reports what the drops below can reach (crossplay_hooks.lua: bookshelf.cache_drop); nothing is loaded for it.
-        pcall(Hooks.probe, "bookshelf.cache_drop")
-        local Repo = package.loaded["lib/bookshelf_book_repository"]
-        if type(Repo) ~= "table" then return end
-        local SCC = package.loaded["lib/bookshelf_scaled_cover_cache"]
-        for _i, fp in ipairs(replaced_paths) do
-            if drop_files and Repo.forgetBook then pcall(Repo.forgetBook, fp) end
-            -- Both passes, as Bookshelf's own Refresh metadata does: while the book is re-read, the file browser
-            -- under the shelf can re-extract its cover first, at its list-row size (131 px tall on the Verta), and
-            -- the shelf then scales that up for the hero card and keeps it. Dropping the scaled cover and firing
-            -- the per-book invalidation (invalidateProgressCache -> on_book_invalidated, which clears the shelf's
-            -- "cover already checked" memo) once the re-read is done lets the shelf see the cover is too small for
-            -- the card and extract it again at the card's size (Immune on Dec 17: a blurry hero card until
-            -- Refresh metadata).
-            if type(SCC) == "table" and SCC.drop then pcall(SCC.drop, SCC, fp) end
-            if Repo.invalidateProgressCache then pcall(Repo.invalidateProgressCache, fp) end
-        end
-        -- The hero card's record memo (Refresh metadata clears it too).
-        for _i, e in ipairs(UIManager._window_stack or {}) do
-            local w = e.widget
-            if type(w) == "table" and w.name == "bookshelf" and type(w._hero_current_memo) == "table"
-                    and replaced_set[w._hero_current_memo.fp] then
-                w._hero_current_memo = nil
-            end
-        end
-        if drop_files and new_count > 0 and Repo.invalidateWalkCache then
-            pcall(Repo.invalidateWalkCache)
-        end
-        if not drop_files and #replaced_paths > 0 and Repo.reloadLightMeta then
-            pcall(Repo.reloadLightMeta)
-        end
-        if #replaced_paths > 0 and Repo.invalidateLightMeta then
-            pcall(Repo.invalidateLightMeta)
-        end
-        if Repo.invalidateBookCache then
-            pcall(Repo.invalidateBookCache, reason)
-        end
-    end
+    self:dropShelfCaches(replaced_paths, "crossplay-booksync", true, new_count)
 
-    dropBookshelfCaches("crossplay-booksync", true)
-
-    local extracting = false
-    if #replaced_paths > 0 and ok_bim and BIM and BIM.extractInBackground then
-        local files = {}
-        for _i, fp in ipairs(replaced_paths) do
-            files[#files + 1] = { filepath = fp }
-        end
-        extracting = pcall(function() BIM:extractInBackground(files) end)
+    local queue = {}
+    for _i, fp in ipairs(replaced_paths) do queue[#queue + 1] = fp end
+    for _i, fp in ipairs(new_paths) do queue[#queue + 1] = fp end
+    local env = #queue > 0 and self:reindexEnv() or nil
+    if env then
+        local okr, errr = pcall(Reindex.add, env, queue)
+        if not okr then logger.warn("CrossPlay REINDEX: could not queue the synced books:", errr) end
     end
 
     UIManager:broadcastEvent(Event:new("BookMetadataChanged"))
-
-    if extracting and BIM.isExtractingInBackground then
-        if CrossPlay._meta_watch_fn then
-            UIManager:unschedule(CrossPlay._meta_watch_fn)
-            CrossPlay._meta_watch_fn = nil
-        end
-        local deadline = os.time() + 60
-        local watch
-        watch = function()
-            CrossPlay._meta_watch_fn = nil
-            local ok_b, busy = pcall(function() return BIM:isExtractingInBackground() end)
-            if ok_b and busy and os.time() < deadline then
-                CrossPlay._meta_watch_fn = watch
-                UIManager:scheduleIn(1, watch)
-                return
-            end
-            if ok_b and not busy then
-                local cut = dropCutShortRows()
-                if cut > 0 then
-                    logger.info("CrossPlay BOOKSYNC: " .. cut .. " replaced book(s) were cut short while re-read; queued again")
-                end
-            end
-            dropBookshelfCaches("crossplay-booksync-extracted", false)
-            UIManager:broadcastEvent(Event:new("BookMetadataChanged"))
-            self:refreshFileBrowser()
-        end
-        CrossPlay._meta_watch_fn = watch
-        UIManager:scheduleIn(0.5, watch)
-    end
 end
 
 function CrossPlay:onCrossPlaySyncBooks()
@@ -784,7 +795,11 @@ function CrossPlay:syncBooksWrapped(creds, auto, report)
         #skipped_now > 0 and string.format(", %d skipped", #skipped_now) or "",
         stopped and ", stopped" or "")
     self:save()
-    self:invalidateUpdatedBooks(replaced, #got_new)
+    local new_paths = {}
+    for _i, book in ipairs(got_new) do
+        if type(book) == "table" and book.dest then new_paths[#new_paths + 1] = book.dest end
+    end
+    self:invalidateUpdatedBooks(replaced, #got_new, new_paths)
     self:refreshFileBrowser()
 
     local lines = {}
@@ -944,7 +959,7 @@ function CrossPlay:downloadBooksBackground(creds, queue, have, after)
     local books_dir = self.settings.books_dir
     util.makePath(books_dir)
     local started = Bg.start("books", function(status)
-        local got_new, got_changed, replaced, hash_updates, failed = 0, 0, {}, {}, {}
+        local got_new, got_changed, replaced, new_paths, hash_updates, failed = 0, 0, {}, {}, {}, {}
         local t0 = os.time()
         for i, book in ipairs(queue) do
             status{ pos = i, total = #queue, label = BookSync.label(book) }
@@ -955,6 +970,7 @@ function CrossPlay:downloadBooksBackground(creds, queue, have, after)
                     replaced[#replaced + 1] = book.dest
                 else
                     got_new = got_new + 1
+                    new_paths[#new_paths + 1] = book.dest
                 end
                 if meta then hash_updates[book.dest] = meta end
             else
@@ -971,6 +987,7 @@ function CrossPlay:downloadBooksBackground(creds, queue, have, after)
             got_new = got_new,
             got_changed = got_changed,
             replaced = replaced,
+            new_paths = new_paths,
             hash_updates = hash_updates,
             failed = failed,
         }
@@ -988,7 +1005,7 @@ function CrossPlay:downloadBooksBackground(creds, queue, have, after)
             have, #res.failed) or ("background sync: " .. tostring(err))
         self:save()
         if res then
-            self:invalidateUpdatedBooks(res.replaced, res.got_new)
+            self:invalidateUpdatedBooks(res.replaced, res.got_new, res.new_paths)
         end
         self:refreshFileBrowser()
         if after then after() end

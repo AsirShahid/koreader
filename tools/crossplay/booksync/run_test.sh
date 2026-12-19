@@ -1,5 +1,5 @@
 #!/bin/sh
-# Pure-logic tests for hash-aware Sync Books under KOReader's own LuaJIT.
+# Pure-logic tests for hash-aware Sync Books and the re-read queue under KOReader's own LuaJIT.
 #   tools/crossplay/booksync/run_test.sh
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -12,6 +12,10 @@ fi
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 cd "$KO"
-BOOKSYNC_TMP="$TMP" exec ./luajit \
+BOOKSYNC_TMP="$TMP" ./luajit \
   -e "require('setupkoenv'); package.path = '$ROOT/plugins/crossplay.koplugin/?.lua;' .. package.path" \
   "$ROOT/tools/crossplay/booksync/booksync_core_test.lua"
+# The queue of synced books KOReader has not read yet (crossplay_reindex.lua).
+exec ./luajit \
+  -e "require('setupkoenv'); package.path = '$ROOT/plugins/crossplay.koplugin/?.lua;' .. package.path" \
+  "$ROOT/tools/crossplay/booksync/reindex_core_test.lua"
