@@ -62,6 +62,7 @@ local Caps = require("crossplay_device")
 local SyncAll = require("crossplay_syncall")
 local Dictionary = require("crossplay_dict")
 local WordHold = require("crossplay_wordhold")
+local BookSearch = require("crossplay_search")
 local OneStats = require("crossplay_stats")
 local StatsMerge = require("crossplay_statsmerge")
 local Reindex = require("crossplay_reindex")
@@ -1190,6 +1191,9 @@ function CrossPlay:onReaderReady()
     -- A hold on part of a hyphenated term ("HLA-A3") looks up the whole term, a drag inside one word too
     -- (crossplay_wordhold.lua).
     pcall(WordHold.install, self.ui)
+    -- Search that keeps the reader's place: a list of results first, and "Back to page N" on screen until the
+    -- search is left (crossplay_search.lua).
+    pcall(BookSearch.install, self.ui)
     -- A replaced file whose title changed: its new statistics entry takes the old one's reading time at once, after
     -- the statistics plugin has found or made its row this ReaderReady (crossplay_statsmerge.lua).
     local ui = self.ui
