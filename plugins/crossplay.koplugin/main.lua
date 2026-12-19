@@ -63,6 +63,7 @@ local SyncAll = require("crossplay_syncall")
 local Dictionary = require("crossplay_dict")
 local WordHold = require("crossplay_wordhold")
 local BookSearch = require("crossplay_search")
+local Swipes = require("crossplay_swipes")
 local BookMarks = require("crossplay_bookmarks")
 local OneStats = require("crossplay_stats")
 local StatsMerge = require("crossplay_statsmerge")
@@ -1198,6 +1199,9 @@ function CrossPlay:onReaderReady()
     -- Bookmarks that are easy to find: the toolbar's star opens them, each says what it is, and the reader's
     -- place is a row among them (crossplay_bookmarks.lua).
     pcall(BookMarks.install, self.ui)
+    -- A short flick, a slanted swipe and a slow one across the page are swipes, and a swipe that goes back to an
+    -- earlier place says so (crossplay_swipes.lua).
+    pcall(Swipes.install, self.ui)
     -- A replaced file whose title changed: its new statistics entry takes the old one's reading time at once, after
     -- the statistics plugin has found or made its row this ReaderReady (crossplay_statsmerge.lua).
     local ui = self.ui
@@ -1732,6 +1736,8 @@ function CrossPlay:addToMainMenu(menu_items)
     local home_menu = self:homeScreenMenu()
     home_menu.sorting_hint = "tools"
     menu_items.crossplay_home = home_menu
+    -- In a book: the switch for crossplay_swipes.lua, last in Settings > Taps and gestures.
+    if self.ui and self.ui.document then menu_items.crossplay_swipes = Swipes.menuRow() end
     menu_items.crossplay = {
         text = _("CrossPlay"),
         sorting_hint = "tools",

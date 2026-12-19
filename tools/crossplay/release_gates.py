@@ -18,13 +18,13 @@ TP = pathlib.Path.home() / ".cache/crossplay-headless/thirdparty"
 
 def jobs():
     out = []
-    for s in ["battery", "booksync", "core", "devlog", "device", "input", "light", "meter", "news", "quietsync", "search", "wifisaver", "x4stats"]:
+    for s in ["battery", "booksync", "core", "devlog", "device", "input", "light", "meter", "news", "quietsync", "search", "swipes", "wifisaver", "x4stats"]:
         out.append(("logic " + s, [str(T / s / "run_test.sh")], {}))
     out.append(("logic news feed parse", [str(T / "news/run_feed_parse.sh")], {}))
     out.append(("logic shelf core", ["sh", "-c", "for t in tools/crossplay/shelf/tests/*_core_test.lua; do "
                                      "tools/crossplay/shelf/run_core_test.sh \"$t\" || exit 1; done"], {}))
     for n in ["bg", "bookmarks", "bookmenu", "books", "booksync", "controlcentre", "corner", "hybrid", "layout", "menus", "meter", "nativewifi",
-              "kosyncplace", "listtap", "nav", "news", "quietsync", "reach", "rotation", "search", "shelfpark", "startmenupage", "statsmerge", "statsone", "statsopen", "syncall", "touchtoggle", "wifisaver",
+              "kosyncplace", "listtap", "nav", "news", "quietsync", "reach", "rotation", "search", "shelfpark", "startmenupage", "statsmerge", "statsone", "statsopen", "swipes", "syncall", "touchtoggle", "wifisaver",
               "x4stats"]:
         out.append(("e2e " + n, [str(T / n / "run_e2e.sh"), str(W / ("e2e-" + n))], {}))
     out.append(("e2e quietsync legacy", [str(T / "quietsync/run_e2e.sh"), str(W / "e2e-legacy")], {"QUIET_OLD": "1"}))

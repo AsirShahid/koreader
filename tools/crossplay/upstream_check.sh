@@ -99,7 +99,7 @@ e2e() {
     name=$1; script=$2
     if [ -n "$D" ]; then
         export CC_DISPLAY=$D REACH_DISPLAY=$D HYBRID_DISPLAY=$D SHELFPARK_DISPLAY=$D NAV_DISPLAY=$D BOOKS_DISPLAY=$D \
-            LAYOUT_DISPLAY=$D MENUS_DISPLAY=":$D" BOOKSYNC_DISPLAY=":$D" STATSONE_DISPLAY=$D SEARCH_DISPLAY=$D BOOKMARKS_DISPLAY=$D KO_DISPLAY=":$D"
+            LAYOUT_DISPLAY=$D MENUS_DISPLAY=":$D" BOOKSYNC_DISPLAY=":$D" STATSONE_DISPLAY=$D SEARCH_DISPLAY=$D BOOKMARKS_DISPLAY=$D SWIPES_DISPLAY=$D KO_DISPLAY=":$D"
     fi
     "$T/$script" "$OUT/shots/$name" > "$OUT/$name.log" 2>&1
     record "$name" "$OUT/$name.log" $?
@@ -114,7 +114,7 @@ grep -E '^HOOKS HEALTH (versions|every hook|About)' "$OUT/hooks_health_test.log"
 grep -E '^CHECK .*FAIL' "$OUT/hooks_health_test.log" | cut -c1-300 | head -20 >> "$OUT/hooks.txt"
 headless shelf_tweaks_test shelf_tweaks_test 90 "$TP/bookshelf.koplugin"
 headless start_menu_keys_test start_menu_keys_test 90 "$TP/bookshelf.koplugin"
-for s in controlcentre reach hybrid menus shelfpark books nav layout syncall booksync statsone search bookmarks; do
+for s in controlcentre reach hybrid menus shelfpark books nav layout syncall booksync statsone search bookmarks swipes; do
     e2e "e2e $s" "$s/run_e2e.sh"
 done
 finish $fail
