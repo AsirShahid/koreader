@@ -111,6 +111,8 @@ Hooks.SPECS = {
         text = { "return opts.on_book_tap, opts.on_book_hold", "function row:onTap", "tap_cb == opts.on_book_tap" },
         text_in = { ["lib/bookshelf_widget"] = { "function BookshelfWidget:_openOnDoubleTap",
             "function BookshelfWidget:_isRemoteRecord", "BookshelfWidget.live = self", "bw._expanded" } } },
+    -- What Bookshelf's shelves are set to, in the device log (crossplay_shelflog.lua): reads them, changes none.
+    ["bookshelf.shelf_log"] = { plugin = "bookshelf", module = "lib/bookshelf_tab_model", needs = { "load" } },
     ["amboss.tab_model"] = { plugin = "bookshelf", module = "lib/bookshelf_tab_model", needs = { "load", "save" } },
     ["amboss.start_menu"] = { plugin = "bookshelf", module = "lib/bookshelf_start_menu_model", needs = { "load", "save" } },
     ["amboss.module_kit"] = { plugin = "bookshelf", module = "lib/bookshelf_module_kit", needs = { "valueCard" } },

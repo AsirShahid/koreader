@@ -345,6 +345,8 @@ UIManager:scheduleIn(1.5, function()
         { id = "bookshelf.start_menu_shortcuts_6", mods = { ["lib/bookshelf_start_menu_model"] = without("lib/bookshelf_start_menu_model", { "load" }) },
             pre = function() G_reader_settings:saveSetting("crossplay_bookshelf_shortcuts_rev", 5) end,
             run = function() Home.addBookshelfShortcuts6() end, want = "bookshelf_start_menu_model.load missing" },
+        { id = "bookshelf.shelf_log", mods = { ["lib/bookshelf_tab_model"] = without("lib/bookshelf_tab_model", { "load" }) },
+            run = function() require("crossplay_shelflog").log("start") end, want = "bookshelf_tab_model.load missing" },
         { id = "bookshelf.start_menu_first_page", mods = { ["lib/bookshelf_start_menu"] = without("lib/bookshelf_start_menu", { "_build" }) },
             pre = function() asVerta(true) end, post = function() asVerta(false) end,
             run = function() ShelfTweaks.installStartMenuFirstPage({ model = "PB635" }) end, want = "bookshelf_start_menu._build missing" },

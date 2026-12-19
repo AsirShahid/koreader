@@ -59,6 +59,7 @@ local Touch = require("crossplay_touch")
 local Saves = require("crossplay_saves")
 local Power = require("crossplay_power")
 local Caps = require("crossplay_device")
+local ShelfLog = require("crossplay_shelflog")
 local SyncAll = require("crossplay_syncall")
 local Dictionary = require("crossplay_dict")
 local WordHold = require("crossplay_wordhold")
@@ -306,6 +307,19 @@ function CrossPlay:init()
         if not okb6 then
             logger.warn("CrossPlay HOME Bookshelf shortcuts (6) failed:", errb6)
             Hooks.note("bookshelf.start_menu_shortcuts_6", "skipped", "raised: " .. tostring(errb6):sub(1, 100))
+        end
+    end
+    -- What Bookshelf's shelves are set to, once a start, as soon as they can be read (crossplay_shelflog.lua).
+    -- Before the start line, so its "hooks=" counts this one too; a later init of this start only looks at the hook.
+    if CrossPlay.shelves_logged then
+        pcall(Hooks.probe, ShelfLog.HOOK_ID)
+    else
+        local oks, n = pcall(ShelfLog.log, "start")
+        if not oks then
+            logger.warn("CrossPlay SHELVES could not be written:", n)
+            Hooks.note(ShelfLog.HOOK_ID, "skipped", "raised: " .. tostring(n):sub(1, 100))
+        elseif (n or 0) > 0 then
+            CrossPlay.shelves_logged = true
         end
     end
     if start_log then start_log() end
@@ -1075,6 +1089,7 @@ end
 --- The device log, in the background: no cancel box, so it can go up with a book open too.
 function CrossPlay:uploadLogBackground()
     if self.settings.send_log then self:noteBattery("log") end
+    pcall(ShelfLog.log, "upload") -- (a shelf setting changed since the last lines: it goes up with this log)
     local args = self:logArgs()
     if not args then return end
     CrossPlay.last_log_upload = os.time()
@@ -1318,6 +1333,7 @@ end
 function CrossPlay:uploadLogWrapped(interactive, report)
     -- A current reading goes up with every log.
     if self.settings.send_log then self:noteBattery("log") end
+    pcall(ShelfLog.log, "upload") -- (and what the shelves are set to, when that changed)
     local args, why = self:logArgs()
     if not args then
         if report then report[#report + 1] = why

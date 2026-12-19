@@ -112,6 +112,8 @@ grep -E '^HOOKS HEALTH (versions|every hook|About)' "$OUT/hooks_health_test.log"
 { grep -h '^HOOKS HEALTH versions:' "$OUT/hooks_health_test.log" | sed 's/^HOOKS HEALTH //'
   grep -h '^HOOKS HEALTH every hook:' "$OUT/hooks_health_test.log" | sed 's/^HOOKS HEALTH //'; } | tr '\n' ' ' > "$OUT/hooks.txt"
 grep -E '^CHECK .*FAIL' "$OUT/hooks_health_test.log" | cut -c1-300 | head -20 >> "$OUT/hooks.txt"
+# The shelves' settings in the device log are read through Bookshelf's tab model.
+headless shelf_log_test shelf_log_test 150 "$EXTRA"
 headless shelf_tweaks_test shelf_tweaks_test 90 "$TP/bookshelf.koplugin"
 headless start_menu_keys_test start_menu_keys_test 90 "$TP/bookshelf.koplugin"
 for s in controlcentre reach hybrid menus shelfpark books nav layout syncall booksync statsone search bookmarks swipes; do
