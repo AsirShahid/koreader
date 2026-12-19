@@ -1,10 +1,17 @@
 # Button shortcuts plugin
 
 Menu: Tools > Button shortcuts. Triggers: Hold Home, Hold Menu, Hold Page back, Hold Page forward, Both page buttons, Press both page buttons twice (Hold both page buttons on other readers).
-Each opens the standard action chooser. Defaults: Both page buttons = Full screen refresh, Hold Page forward = Next
-chapter, Hold Page back = Previous chapter (start of this chapter when inside one). Hold Home and Hold Menu are
-unassigned. A hold is intercepted only where one of its actions can run, so in the library (where Next chapter
-cannot) the page buttons stay instant. Also: Hold time (0.5 to 1.5 s, default 0.7), Undo first page turn on combo,
+Each opens the standard action chooser. Defaults: Both page buttons = Full screen refresh, Hold Page forward = Rotate
+right, Hold Page back = Rotate left, in a book and in the library (defaults_rev 3; before it, Next chapter and
+Previous chapter, which stay assignable). Hold Home and Hold Menu are unassigned. A hold is intercepted only where
+one of its actions can run, so where it cannot the page buttons stay instant.
+
+**A rotation hold belongs to the button.** Page forward and back are named as in portrait: forward is the
+right-hand button. While a page hold turns the screen, the hold stays with that physical button in every
+orientation, though its page-turn name changes when the screen turns (`Core.holdTrigger`): the right-hand button
+always turns right (0, 1, 2, 3, 0) and the left-hand one always left, so holding one button again and again goes
+round all four orientations and back. Page turns keep the upper-or-right-button rule below. Holds that do anything
+else (chapter jumps) follow the page direction, like page turns. Also: Hold time (0.5 to 1.5 s, default 0.7), Undo first page turn on combo,
 Home and page buttons navigate, Key tester. On the Verta, Press both page buttons twice = Toggle touch screen (see below).
 
 Settings: G_reader_settings["buttonshortcuts"] = { hold_time, undo_first_turn, nav_keys, defaults_rev, actions = {
@@ -18,7 +25,7 @@ For readers whose only keys are Home, the page buttons and power (the Verta):
 
 | Where | Home | Page forward | Page back |
 | --- | --- | --- | --- |
-| In a book | close it, go to the home screen (stock) | next page; hold: next chapter | previous page; hold: chapter start / previous chapter |
+| In a book | close it, go to the home screen (stock) | next page; hold: rotate right (the right-hand button of portrait) | previous page; hold: rotate left (the left-hand button of portrait) |
 | Menu, dialog, contents, Kinda toolbar or Settings on top | its own Home if it has one (Games and apps: back to the library); otherwise Back: up one menu level or close it, the book stays open | that window's own paging | same |
 | Kinda Home | stays | open the book being read | open the Library |
 | Library (file browser) | the home screen: Kinda Home (Kinda's hook on KOReader's Home) or Bookshelf's top shelf | next page | previous page |

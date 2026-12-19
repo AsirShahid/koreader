@@ -43,7 +43,10 @@ Settings are stored in G_reader_settings under "buttonshortcuts":
 The dispatcher tables are the same format gestures and profiles use.
 Defaults: both page buttons = full refresh; hold forward = rotate right (90° clockwise), hold back = rotate left
 (90° counter-clockwise), in a book and in the library (Asir, Dec 16: "hold page up or page down and have my verta
-change orientation in that direction"); before revision 3 the holds were next chapter / previous chapter;
+change orientation in that direction"); before revision 3 the holds were next chapter / previous chapter.
+While a page hold turns the screen, the holds go by the physical button, named as in portrait (Core.holdTrigger):
+the right-hand button always turns right and the left-hand one left, so one button goes round all four
+orientations (Asir, Dec 18); page turns keep the upper-or-right-button-forward rule;
 press both page buttons twice = Toggle touch screen on the Verta.
 
 Rotate left / Rotate right (actions "crossplay_rotate_left" / "crossplay_rotate_right"): KOReader's own rotation
@@ -703,6 +706,41 @@ function Core.rotate(step)
     return step
 end
 
+-- Actions that turn the screen a step (CrossPlay's and KOReader's own).
+local ROTATION_ACTIONS = { crossplay_rotate_right = true, crossplay_rotate_left = true, iterate_rotation = true,
+    iterate_rotation_ccw = true }
+local function turnsScreen(actions)
+    if type(actions) ~= "table" then return false end
+    for k in pairs(ROTATION_ACTIONS) do if actions[k] then return true end end
+    return false
+end
+
+--- The name page key `name` has in portrait: the same physical button. KOReader's rotation table renames the page
+--- buttons by rotation (on the Verta through Core.VERTA_PAGE_SWAP), and for page keys its entries are swaps, so the
+--- same table turns a name back.
+function Core.portraitName(name, rota)
+    rota = rota or currentRota()
+    local ok, map = pcall(function() return require("device").input.rotation_map end)
+    local m = ok and type(map) == "table" and rota and map[rota]
+    local back = type(m) == "table" and m[name] or nil
+    if back and PAGE_DIR[back] and PAGE_DIR[back] ~= PAGE_DIR[name] then return back end
+    return name
+end
+
+--- The trigger a held key runs. While a page hold turns the screen (the defaults: Rotate right / Rotate left), the
+--- page holds belong to the physical buttons, named as in portrait: the right-hand button turns right, the left-hand
+--- one left, in every orientation, so holding one button again and again goes round all four and back (Asir,
+--- Dec 18: "one button should be able to be used to rotate through all 4 orientations"). Under the page-direction
+--- names the button under the finger meant the other way after one turn: right-hand 0 -> 1 -> 0, left-hand
+--- 0 -> 3 -> 2 -> 3 -> 2. Page holds that do anything else (chapter jumps) follow the page direction, as page turns do.
+function Core.holdTrigger(name, rota)
+    local trigger = HOLD_TRIGGER[name]
+    if not PAGE_DIR[name] then return trigger end
+    local actions = getConf().actions
+    if not (turnsScreen(actions.hold_page_fwd) or turnsScreen(actions.hold_page_back)) then return trigger end
+    return HOLD_TRIGGER[Core.portraitName(name, rota)] or trigger
+end
+
 --- A hold whose action turned the screen, its key still down. On the Verta the page buttons swap names between
 -- some rotations (Core.VERTA_PAGE_SWAP, or the firmware's own mapping), so the same physical key now repeats and
 -- releases under the other name. Without this its held state would stay behind, and the next press of the other
@@ -1171,6 +1209,11 @@ function Core.onKey(handler, event)
     if not trigger then
         return false
     end
+    -- A rotation hold belongs to the physical button (Core.holdTrigger); `trigger` is what the hold runs.
+    if PAGE_DIR[name] and handler == "onKeyPress" then
+        local okt, t = pcall(Core.holdTrigger, name)
+        if okt and t then trigger = t end
+    end
     if key.modifiers then
         for _mod, pressed in pairs(key.modifiers) do
             if pressed then return false end
@@ -1256,6 +1299,11 @@ function Core.onKey(handler, event)
                 st.timer = nil
                 st.fired = true
                 st.rota_fired = currentRota() -- the turn a Rotate action makes renames the key on the Verta
+                if trigger ~= HOLD_TRIGGER[name] then
+                    logger.info(string.format("ButtonShortcuts ROTATION hold of %s at %s: the %s button in portrait, %s",
+                        name, tostring(st.rota_fired), PAGE_DIR[Core.portraitName(name, st.rota_fired)] == "fwd" and "right-hand"
+                        or "left-hand", trigger))
+                end
                 Core.execute(trigger)
             end
             UIManager:scheduleIn(getConf().hold_time, st.timer)
@@ -1690,6 +1738,7 @@ function ButtonShortcuts:genMenu()
             text_func = function()
                 return T(_("%1: %2"), title, Dispatcher:menuTextFunc(self.conf.actions[id] or {}))
             end,
+            help_text = (id == "hold_page_fwd" or id == "hold_page_back") and _("Forward and back are the buttons as they are in portrait: forward is the right-hand one. When a hold turns the screen, it stays with that button in every orientation, so holding the same button again keeps turning the same way, round all four orientations. Other hold actions follow the page direction, like page turns.") or nil,
             sub_item_table_func = function()
                 local sub = {}
                 Dispatcher:addSubMenu(self, sub, self.conf.actions, id)

@@ -3,8 +3,11 @@
 -- Key events go through KOReader's own Input:handleKeyBoardEv with the Verta's codes and its page-button table
 -- (Core.fixPageRotation), so a key held across a turn changes its name exactly as on the reader.
 --   tools/crossplay/headless/run.sh tools/crossplay/headless/hold_rotate_test.lua SHOTS 150
--- Mutation runs: HOLD_ROTATE_MUTANT=noadopt (the held key's state is not handed to its new name) and
--- HOLD_ROTATE_MUTANT=chapters (the old default holds) must fail.
+-- One button goes round all four orientations (Asir, Dec 18): the right-hand button (forward in portrait) always turns
+-- right, the left-hand one always left, though their page-turn names change with the rotation (Core.holdTrigger).
+-- Mutation runs: HOLD_ROTATE_MUTANT=noadopt (the held key's state is not handed to its new name),
+-- HOLD_ROTATE_MUTANT=chapters (the old default holds) and HOLD_ROTATE_MUTANT=logical (the holds follow the
+-- page-turn names, as before Dec 18) must fail.
 local UIManager = require("ui/uimanager")
 local Device = require("device")
 local Dispatcher = require("dispatcher")
@@ -38,6 +41,13 @@ end
 local Core = FileManager.instance.buttonshortcuts.Core
 local MUTANT = os.getenv("HOLD_ROTATE_MUTANT")
 if MUTANT == "noadopt" then Core.adoptTurnedHold = function() return nil end end
+if MUTANT == "logical" then
+    Core.holdTrigger = function(name)
+        if name:find("Fwd", 1, true) then return "hold_page_fwd" end
+        if name:find("Back", 1, true) then return "hold_page_back" end
+        return ({ Home = "hold_home", Menu = "hold_menu" })[name]
+    end
+end
 
 -- Every action a key runs, by trigger.
 local ran = {}
@@ -215,11 +225,12 @@ step(1.0, function()
     check("portrait to start", rota() == 0, tostring(rota()))
 end)
 
--- 1. Library: hold the right-hand button (forward in portrait) -> right (clockwise) ------------------------------
+-- 1. Library: the right-hand button, held four times, goes round clockwise and back ------------------------------
 local mark, lib_page
+local ROUND = { [0] = 1, [1] = 2, [2] = 3, [3] = 0 }
 step(0.2, function() mark, lib_page = #ran + 1, fcNow().page end)
 hold("fwd", nil, function(names)
-    check("library hold forward: turned right (0 -> 1)", rota() == 1, tostring(rota()))
+    check("library hold, right-hand button: turned right (0 -> 1)", rota() == 1, tostring(rota()))
     check("... the hold action ran once", ranCount("hold_page_fwd", mark) == 1, table.concat(ran, ",", mark))
     check("... the key read as forward when pressed", names[1] == "LPgFwd", names[1])
     check("... and as back after the turn (the Verta's table)", names[#names] == "LPgBack", names[#names])
@@ -239,12 +250,22 @@ tap("fwd", function(names)
     check("... nothing left held", downCount() == 0)
     mark = #ran + 1
 end)
--- Hold it again: it is back now, so the screen turns left, to portrait.
-hold("fwd", nil, function()
-    check("library hold back: turned left (1 -> 0)", rota() == 0, tostring(rota()))
-    check("... the back hold ran once", ranCount("hold_page_back", mark) == 1, table.concat(ran, ",", mark))
-    check("... nothing left held", downCount() == 0)
-    check("... no combo", ranCount("combo", mark) == 0)
+-- Held again it reads as back, but it is still the right-hand button: it keeps turning right, round to portrait.
+for _k = 1, 3 do
+    local from
+    step(0.1, function() from, mark = rota(), #ran + 1 end)
+    hold("fwd", nil, function(names)
+        check(string.format("library, the right-hand button held again: turned right (%d -> %d)", from, ROUND[from]),
+            rota() == ROUND[from], tostring(rota()) .. ", read as " .. tostring(names[1]))
+        check("... its rotation hold ran once (hold_page_fwd)", ranCount("hold_page_fwd", mark) == 1 and ranCount("hold_page_back", mark) == 0,
+            table.concat(ran, ",", mark))
+        check("... nothing left held, no combo", downCount() == 0 and ranCount("combo", mark) == 0)
+    end)
+end
+step(0.1, function()
+    check("library: four holds of one button went round and back to portrait", rota() == 0, tostring(rota()))
+    check("... the log names the physical button", logged("the right-hand button in portrait") ~= nil)
+    check("... the list stayed on its page", fcNow().page == lib_page - 1, tostring(fcNow().page))
 end)
 
 -- 2. In a book ----------------------------------------------------------------------------------------------------
@@ -260,7 +281,7 @@ local seen_after
 local function probe(r0) return function() if rota() ~= r0 and not seen_after then seen_after = page() end end end
 step(0.2, function() seen_after = nil end)
 hold("fwd", probe(0), function(names)
-    check("book hold forward: turned right (0 -> 1)", rota() == 1, tostring(rota()))
+    check("book hold, right-hand button: turned right (0 -> 1)", rota() == 1, tostring(rota()))
     check("... the hold action ran once", ranCount("hold_page_fwd", mark) == 1, table.concat(ran, ",", mark))
     check("... no page turned by the repeats or release after the turn", seen_after ~= nil and page() == seen_after,
         tostring(seen_after) .. " -> " .. tostring(page()))
@@ -270,7 +291,7 @@ hold("fwd", probe(0), function(names)
 end)
 local p0
 step(0.2, function() p0 = page() end)
--- In this landscape the left-hand button is the upper one: forward.
+-- Page turns keep their rule: in this landscape the left-hand button is the upper one, forward.
 tap("back", function(names)
     check("book short press, upper button: read as forward", names[1] == "LPgFwd", names[1])
     check("... one page forward", page() == p0 + 1, tostring(p0) .. " -> " .. tostring(page()))
@@ -283,26 +304,63 @@ tap("fwd", function(names)
     check("... one page back", page() == p0 - 1, tostring(p0) .. " -> " .. tostring(page()))
     mark = #ran + 1
 end)
-step(0.2, function() seen_after = nil end)
-hold("fwd", probe(1), function()
-    check("book hold back (lower button): turned left (1 -> 0)", rota() == 0, tostring(rota()))
-    check("... no page turned after the turn", seen_after ~= nil and page() == seen_after, tostring(seen_after) .. " -> " .. tostring(page()))
-    check("... nothing left held", downCount() == 0)
-    mark = #ran + 1
+-- The right-hand button again, three times: 1 -> 2 -> 3 -> 0.
+for _k = 1, 3 do
+    local from
+    step(0.1, function() from, mark, seen_after = rota(), #ran + 1, nil end)
+    hold("fwd", function() if from and rota() ~= from and not seen_after then seen_after = page() end end, function(names)
+        check(string.format("book, the right-hand button held again: turned right (%d -> %d)", from, ROUND[from]),
+            rota() == ROUND[from], tostring(rota()) .. ", read as " .. tostring(names[1]) .. " .. " .. tostring(names[#names]))
+        check("... no page turned after the turn", seen_after ~= nil and page() == seen_after, tostring(seen_after) .. " -> " .. tostring(page()))
+        check("... nothing left held, no combo", downCount() == 0 and ranCount("combo", mark) == 0)
+    end)
+end
+step(0.1, function()
+    check("book: the right-hand button went round all four and back to portrait", rota() == 0, tostring(rota()))
 end)
--- The other landscape: hold back from portrait turns left (0 -> 3); the names do not change there.
-hold("back", nil, function(names)
-    check("book hold back from portrait: turned left (0 -> 3)", rota() == 3, tostring(rota()))
-    check("... the key kept its name", names[1] == "LPgBack" and names[#names] == "LPgBack", table.concat(names, ","))
-    check("... nothing left held", downCount() == 0)
-    mark = #ran + 1
-end)
--- In that landscape the right-hand button is the upper one (forward): holding it turns right, back to portrait.
-hold("fwd", nil, function(names)
-    check("book hold upper button from left landscape: turned right (3 -> 0)", rota() == 0, tostring(rota()))
-    check("... read as forward", names[1] == "LPgFwd", names[1])
-    check("... nothing left held", downCount() == 0)
+-- The left-hand button, four times: 0 -> 3 -> 2 -> 1 -> 0. In upside down, a short press still pages by the rule.
+local LEFT = { [0] = 3, [3] = 2, [2] = 1, [1] = 0 }
+for k = 1, 4 do
+    local from
+    step(0.1, function() from, mark, seen_after = rota(), #ran + 1, nil end)
+    hold("back", function() if from and rota() ~= from and not seen_after then seen_after = page() end end, function(names)
+        check(string.format("book, the left-hand button held: turned left (%d -> %d)", from, LEFT[from]),
+            rota() == LEFT[from], tostring(rota()) .. ", read as " .. tostring(names[1]) .. " .. " .. tostring(names[#names]))
+        check("... its rotation hold ran once (hold_page_back)", ranCount("hold_page_back", mark) == 1 and ranCount("hold_page_fwd", mark) == 0,
+            table.concat(ran, ",", mark))
+        check("... no page turned after the turn", seen_after ~= nil and page() == seen_after, tostring(seen_after) .. " -> " .. tostring(page()))
+        check("... nothing left held, no combo", downCount() == 0 and ranCount("combo", mark) == 0)
+    end)
+    if k == 2 then
+        -- Upside down: the left-hand button of portrait is now on the right, so it pages forward.
+        step(0.2, function() p0, mark = page(), #ran + 1 end)
+        tap("back", function(names)
+            check("upside down, a short press of that button (now on the right): forward", rota() == 2 and names[1] == "LPgFwd"
+                and page() == p0 + 1, tostring(rota()) .. " " .. tostring(names[1]) .. " " .. tostring(p0) .. " -> " .. tostring(page()))
+            check("... no hold, no combo", #ran == mark - 1, table.concat(ran, ",", mark))
+        end)
+    end
+end
+step(0.1, function()
+    check("book: the left-hand button went round all four and back to portrait", rota() == 0, tostring(rota()))
     check("... no combo across the whole book run", ranCount("combo", 1) == 0)
+end)
+
+-- 3. Holds that do not turn the screen follow the page direction --------------------------------------------------
+step(0.2, function()
+    local conf = Core.getConf()
+    local keep = util.tableDeepCopy(conf.actions)
+    check("rotation holds: at 1 the key read as back is the right-hand button (hold_page_fwd)",
+        Core.holdTrigger("LPgBack", 1) == "hold_page_fwd" and Core.holdTrigger("LPgFwd", 1) == "hold_page_back")
+    check("... at 2 too, at 3 and 0 the names are the portrait ones",
+        Core.holdTrigger("LPgBack", 2) == "hold_page_fwd" and Core.holdTrigger("LPgFwd", 3) == "hold_page_fwd"
+        and Core.holdTrigger("LPgFwd", 0) == "hold_page_fwd")
+    conf.actions.hold_page_fwd = { next_chapter = true }
+    conf.actions.hold_page_back = { prev_chapter = true }
+    check("chapter holds: the hold follows the page direction (forward = next chapter in every rotation)",
+        Core.holdTrigger("LPgFwd", 1) == "hold_page_fwd" and Core.holdTrigger("LPgBack", 1) == "hold_page_back"
+        and Core.holdTrigger("LPgFwd", 2) == "hold_page_fwd")
+    conf.actions = keep
 end)
 step(0.3, function()
     -- The reader stays open: closing it with no library under it would end KOReader before the verdict.
