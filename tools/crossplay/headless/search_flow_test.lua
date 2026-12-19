@@ -5,6 +5,10 @@
 --     the four switches; reached from Kinda's toolbar icon, KOReader's action and a hold on Search in a selection
 --   * Search turns no page: a list, the reader's place a row among the results in book order, the list open on it,
 --     "Back to page N" under it; the X leaves the book where it was, with nothing in the location history
+--   * a row is a passage: the result's sentence whole, results close together in one paragraph in one row with
+--     each in bold, the chapter's name and the number of its results above its rows, no row cut short and no name
+--     left at the foot of a page; "Chapters" shows the chapters alone on one screen, a tap on one is back in the
+--     list at it, a tap on a name in the list shows the chapters
 --   * a result: its page, the bar with every button named, never over the result (bottom, or top when the result
 --     is low), on-screen and page-button steps, the ends
 --   * the ways out: Back to page N (no trace), Stay here / a tap outside / Home (the page kept, a notice, and one
@@ -14,7 +18,8 @@
 --     turns the page at once: the control), landscape, the page and Home buttons on the list and the box, and a
 --     PDF (a fixed-layout book: pages, not positions)
 -- SEARCH_MUTANT=stock (no hook), nostack (the starting page not put in the location history), nodock (the bar
--- always at the bottom): each must fail. Prints CHECK lines and "SEARCH PASS" / "SEARCH FAIL n".
+-- always at the bottom), nopassage (a row as KOReader's own list writes it: five words either side, every result
+-- a row), nochapters (no chapter told): each must fail. Prints CHECK lines and "SEARCH PASS" / "SEARCH FAIL n".
 local UIManager = require("ui/uimanager")
 local Event = require("ui/event")
 local Geom = require("ui/geometry")
@@ -51,6 +56,17 @@ local function tapWidget(w)
     assert(w and w.dimen, "no widget to tap")
     tapAt(w.dimen.x + math.floor(w.dimen.w / 2), w.dimen.y + math.floor(w.dimen.h / 2))
 end
+local function holdWidget(w)
+    assert(w and w.dimen, "no widget to hold")
+    UIManager:sendEvent(Event:new("Gesture", { ges = "hold", pos = Geom:new{ x = w.dimen.x + math.floor(w.dimen.w / 2),
+        y = w.dimen.y + math.floor(w.dimen.h / 2), w = 0, h = 0 }, time = require("ui/time").realtime() }))
+end
+local function infoText()
+    for _i, entry in ipairs(UIManager._window_stack) do
+        if getmetatable(entry.widget) == InfoMessage then return tostring(entry.widget.text) end
+    end
+    return nil
+end
 local function key(name)
     UIManager:sendEvent(Event:new("KeyPress", Key:new(name, {})))
     UIManager:sendEvent(Event:new("KeyRelease", Key:new(name, {})))
@@ -86,6 +102,7 @@ local function clearToasts()
 end
 
 local rui, rs, S, doc, P0, pages
+local BUTTON_SIZE -- the letters of a button under the list when there are two of them
 local LANTERN_PAGES = {} -- pages with a result of the main search on them
 local function st() return rs._crossplay_search or {} end
 local function topName()
@@ -133,8 +150,35 @@ local function tapRow(row_index)
 end
 local function rowOf(k)
     for i, row in ipairs(st().rows) do
-        if row.result == k then return i end
+        if row.result and row.result <= k and k <= (row.last or row.result) then return i end
     end
+end
+-- A row's words without the marks around what is in bold, and how many stretches of bold it has.
+local function plain(row) return (tostring(row.text):gsub("\u{FFF1}", ""):gsub("\u{FFF2}", ""):gsub("\u{FFF3}", "")) end
+local function bolds(row)
+    local _s, n = tostring(row.text):gsub("\u{FFF2}", "")
+    return n
+end
+-- How many rows of each kind the list has: passages, chapters' names, the reader's place.
+local function kinds()
+    local n = { result = 0, chapter = 0, place = 0 }
+    for _i, row in ipairs(st().rows) do
+        if row.result then n.result = n.result + 1 elseif row.is_chapter then n.chapter = n.chapter + 1
+        elseif row.is_place then n.place = n.place + 1 end
+    end
+    return n
+end
+-- The rows on screen that the list itself cut short (their last words given up for "…"), and how many it drew.
+local function cutRows(menu)
+    local cut, seen = 0, 0
+    for _i, w in ipairs(menu.item_group) do
+        local box = find(w, function(x) return x.vertical_string_list ~= nil and x.lines_per_page ~= nil end)
+        if box then
+            seen = seen + 1
+            if #box.vertical_string_list > box.lines_per_page then cut = cut + 1 end
+        end
+    end
+    return cut, seen
 end
 -- The first result on a page after `p` (dir 1) or the last on a page before it (dir -1).
 local function resultBeyond(p, dir)
@@ -232,6 +276,24 @@ UIManager:scheduleIn(2, function()
             end
         elseif MUTANT == "nodock" then
             S.barGoesOnTop = function() return false end
+        elseif MUTANT == "nopassage" then
+            local function some(text, n, from_end)
+                local words = {}
+                for w in (text or ""):gsub("\n", " "):gmatch("%S+") do words[#words + 1] = w end
+                local a, b = 1, math.min(n, #words)
+                if from_end then a, b = math.max(1, #words - n + 1), #words end
+                return table.concat(words, " ", a, b)
+            end
+            require("crossplay_passages").build = function(results)
+                local rows = {}
+                for k, r in ipairs(results) do
+                    rows[k] = { first = k, last = k, parts = { { text = some(r.prev_text, 5, true) .. " " },
+                        { text = r.matched_text, bold = true }, { text = " " .. some(r.next_text, 5) } } }
+                end
+                return rows
+            end
+        elseif MUTANT == "nochapters" then
+            S.chapterOf = function() return 0 end
         end
         local items = {}
         rs:addToMainMenu(items)
@@ -288,8 +350,11 @@ UIManager:scheduleIn(2, function()
         for k = 1, #s.results do LANTERN_PAGES[resultPage(k)] = true end
         check("[list] the book has not moved and nothing is in the location history", page() == P0 and stack() == 0,
             page() .. "/" .. stack())
-        check("[list] 60 results, and one row more for the reader's place", #s.results == 60 and #s.rows == 61, #s.results .. "/" .. #s.rows)
-        check("[list] titled by the count", list.menu.title == "60 results", tostring(list.menu.title))
+        local n = kinds()
+        check("[list] 60 results: a row each, a row for each of the 12 chapters' names, and one for the reader's place",
+            #s.results == 60 and n.result == 60 and n.chapter == 12 and n.place == 1 and #s.rows == 73,
+            #s.results .. "/" .. n.result .. "/" .. n.chapter .. "/" .. n.place .. "/" .. #s.rows)
+        check("[list] titled by the count of results and of chapters", list.menu.title == "60 results in 12 chapters", tostring(list.menu.title))
         check("[list] the search and the place are under the title", tostring(list.menu.subtitle):find("lantern", 1, true) ~= nil
             and tostring(list.menu.subtitle):find("page " .. P0, 1, true) ~= nil, tostring(list.menu.subtitle))
         local m = s.marker_at
@@ -307,10 +372,37 @@ UIManager:scheduleIn(2, function()
         check("[list] it opens on the place row", list.menu.page == list.menu:getPageNumber(m) and rowWidget(list.menu, place_row) ~= nil,
             tostring(list.menu.page))
         local back = list.bar:getButtonById("back")
-        check("[list] Back to page N is under the list, alone", back and tostring(back.text):find("Back to page " .. P0, 1, true) ~= nil
+        check("[list] Back to page N is under the list, and no Stay while the book has not moved", back and tostring(back.text):find("Back to page " .. P0, 1, true) ~= nil
             and list.bar:getButtonById("stay") == nil, back and tostring(back.text))
-        local row = rowWidget(list.menu, s.rows[m + 1])
-        check("[list] a result row shows its words with the match", row ~= nil and tostring(s.rows[m + 1].text):find("lantern", 1, true) ~= nil)
+        local row
+        for i = m + 1, #s.rows do
+            if s.rows[i].result then row = s.rows[i] break end
+        end
+        check("[list] a result's row is its sentence, whole, with the result in bold", row ~= nil
+            and plain(row):find("^Chapter %d+, paragraph %d+: the keeper raised the lantern over the quiet road and waited for the tide to turn%.$") ~= nil
+            and tostring(row.text):find("\u{FFF2}lantern\u{FFF3}", 1, true) ~= nil, row and plain(row))
+        local cut, seen = cutRows(list.menu)
+        check("[list] no row on screen is cut short by the list", seen > 3 and cut == 0, cut .. " of " .. seen)
+        local names_ok, total = n.chapter > 0, 0
+        for i, r in ipairs(s.rows) do
+            if r.is_chapter then
+                total = total + (tonumber(r.mandatory) or 0)
+                local after = s.rows[i + 1]
+                if tostring(r.text):find("^Chapter %d+$") == nil or r.mandatory ~= 5 or not (after and (after.result or after.is_place)) then
+                    names_ok = false
+                end
+            end
+        end
+        check("[list] each chapter's name stands above its rows, with the number of its results", names_ok and total == 60, tostring(total))
+        local foot = 0
+        for _pg, items in ipairs(list.menu.page_items or {}) do
+            if s.rows[items[#items]].is_chapter then foot = foot + 1 end
+        end
+        check("[list] no page of the list ends on a chapter's name", list.menu.page_items ~= nil and #list.menu.page_items > 2 and foot == 0,
+            tostring(foot))
+        local view = list.bar:getButtonById("view")
+        check("[list] Chapters is under the list, beside Back to page N", view ~= nil and view.text == "Chapters", view and tostring(view.text))
+        BUTTON_SIZE = back and back.label_widget and back.label_widget.face and back.label_widget.face.orig_size
         shot("3-list")
         tapWidget(list.menu.title_bar.right_button)
     end)
@@ -487,6 +579,15 @@ UIManager:scheduleIn(2, function()
         check("[relist] under the list: Back to page N and Stay on page M", back and stay
             and tostring(back.text):find("Back to page " .. P0, 1, true) ~= nil
             and stay.text == "Stay on page " .. resultPage(K), stay and tostring(stay.text))
+        local view = list.bar:getButtonById("view")
+        local sizes = {}
+        for i, b in ipairs({ back, stay, view }) do
+            sizes[i] = b and b.label_widget and b.label_widget.face and b.label_widget.face.orig_size or 0
+        end
+        check("[relist] Chapters is the third, narrower than the two ways out, and none of the three is in smaller letters to fit",
+            view ~= nil and view.text == "Chapters" and BUTTON_SIZE ~= nil and sizes[1] == BUTTON_SIZE and sizes[2] == BUTTON_SIZE
+            and sizes[3] == BUTTON_SIZE and view.dimen.w < back.dimen.w and back.dimen.w == stay.dimen.w
+            and view.dimen.x + view.dimen.w <= Screen:getWidth(), table.concat(sizes, "/") .. " of " .. tostring(BUTTON_SIZE))
         shot("6-list-on-a-result")
         tapWidget(stay)
     end)
@@ -565,8 +666,8 @@ UIManager:scheduleIn(2, function()
         rs:searchText("silver compass") -- Search in the selection menu and in the dictionary window
     end)
     when(listUp, function(up)
-        check("[selected] selected text goes straight to the list", up and #st().results == 2 and st().list.menu.title == "2 results"
-            and page() == P0 and stack() == 0, topName())
+        check("[selected] selected text goes straight to the list", up and #st().results == 2 and st().list.menu.title == "2 results in 2 chapters"
+            and page() == P0 and stack() == 0, up and tostring(st().list.menu.title) or topName())
         if up then tapWidget(st().list.menu.title_bar.right_button) end
     end)
     step(1.0, function()
@@ -581,9 +682,138 @@ UIManager:scheduleIn(2, function()
     end)
     when(listUp, function(up)
         local s = st()
-        check("[one] one result: titled 1 result, the place row after it", up and #s.results == 1 and s.list.menu.title == "1 result"
-            and s.marker_at == 2 and #s.rows == 2, up and tostring(s.list.menu.title))
+        check("[one] one result: titled 1 result, its chapter's name above it, the place row after it, and no Chapters to choose from",
+            up and #s.results == 1 and s.list.menu.title == "1 result" and #s.rows == 3 and s.rows[1].is_chapter and s.rows[1].text == "Chapter 2"
+            and s.rows[2].result == 1 and s.marker_at == 3 and s.list.bar:getButtonById("view") == nil, up and (tostring(s.list.menu.title) .. " " .. #s.rows))
         if up then tapWidget(s.list.menu.title_bar.right_button) end
+    end)
+
+    -- The chapters alone ------------------------------------------------------------------------------------------------
+    step(1.0, function() reset() searchFor("lantern") end)
+    when(listUp, function(up)
+        if not up then return check("[chapters] the list came up", false, topName()) end
+        tapWidget(st().list.bar:getButtonById("view"))
+    end)
+    step(1.5, function()
+        local s, list = st(), st().list
+        if not (listUp() and s.view == "chapters") then return check("[chapters] Chapters shows the chapters", false, topName()) end
+        local n = kinds()
+        check("[chapters] Chapters: the twelve chapters and the reader's place, nothing else, on one screen", n.chapter == 12 and n.result == 0
+            and n.place == 1 and #s.rows == 13 and list.menu.page_num == 1, n.chapter .. "/" .. n.result .. "/" .. n.place .. " pages " .. tostring(list.menu.page_num))
+        local ok, total = true, 0
+        for _i, row in ipairs(s.rows) do
+            if row.is_chapter then
+                total = total + row.mandatory
+                if row.mandatory ~= 5 or not rowWidget(list.menu, row) then ok = false end
+            end
+        end
+        check("[chapters] each with the number of its results, all sixty accounted for", ok and total == 60, tostring(total))
+        local own = rui.toc:getTocTitleByPage(P0)
+        local m = s.marker_at
+        check("[chapters] the reader's place stands after the chapter the reader is in", m > 1 and s.rows[m].is_place and s.rows[m - 1].text == own
+            and tostring(s.rows[m].mandatory) == tostring(P0), tostring(own) .. " / " .. tostring(s.rows[m - 1] and s.rows[m - 1].text))
+        local view = list.bar:getButtonById("view")
+        check("[chapters] the button now leads back to all results; the title and the way back are as they were", view and view.text == "All results"
+            and list.menu.title == "60 results in 12 chapters" and list.bar:getButtonById("back") ~= nil, view and tostring(view.text))
+        check("[chapters] the book has not moved", page() == P0 and stack() == 0, page() .. "/" .. stack())
+        shot("3b-chapters")
+        for i, row in ipairs(s.rows) do
+            if row.text == "Chapter 10" then tapRow(i) break end
+        end
+    end)
+    step(1.5, function()
+        local s, list = st(), st().list
+        local name
+        for i, row in ipairs(s.rows or {}) do
+            if row.is_chapter and row.text == "Chapter 10" then name = i end
+        end
+        check("[chapters] a tap on a chapter: all results again, on the page with that chapter's name", listUp() and s.view == nil and name ~= nil
+            and kinds().result == 60 and list.menu.page == list.menu:getPageNumber(name) and rowWidget(list.menu, s.rows[name]) ~= nil
+            and page() == P0 and stack() == 0, tostring(name))
+        if name then tapRow(name) end
+    end)
+    step(1.5, function()
+        local s = st()
+        local on_screen
+        for _i, row in ipairs(s.rows or {}) do
+            if row.is_chapter and row.text == "Chapter 10" then on_screen = rowWidget(s.list.menu, row) ~= nil end
+        end
+        check("[chapters] a tap on a chapter's name in the list shows the chapters", listUp() and s.view == "chapters" and on_screen == true
+            and kinds().result == 0, tostring(s.view))
+        if listUp() then tapWidget(s.list.bar:getButtonById("view")) end
+    end)
+    step(1.5, function()
+        check("[chapters] All results: the list of results again", listUp() and st().view == nil and kinds().result == 60, tostring(st().view))
+        if listUp() then tapWidget(st().list.bar:getButtonById("view")) end
+    end)
+    step(1.5, function()
+        if listUp() then tapWidget(st().list.bar:getButtonById("back")) end
+    end)
+    step(1.0, function()
+        check("[chapters] Back to page N from the chapters: the starting page, no trace", topName() == "reader" and page() == P0 and stack() == 0
+            and not st().active and toastText() == nil, topName() .. " " .. page() .. "/" .. stack())
+    end)
+
+    -- Passages: results close together share a row ------------------------------------------------------------------------
+    step(0.5, function() reset() searchFor("Marlow") end)
+    when(listUp, function(up)
+        if not up then return check("[passage] the list came up", false, topName()) end
+        local s = st()
+        local n = kinds()
+        check("[passage] six results in four rows, under three chapters' names", #s.results == 6 and n.result == 4 and n.chapter == 3
+            and s.list.menu.title == "6 results in 3 chapters", #s.results .. "/" .. n.result .. "/" .. n.chapter)
+        local rows = {}
+        for _i, row in ipairs(s.rows) do
+            if row.result then rows[#rows + 1] = row end
+        end
+        check("[passage] three results close together in a paragraph are one row, each in bold; Dr. and Mr. end no sentence, the next sentence is left out",
+            rows[1] ~= nil and rows[1].result == 1 and rows[1].last == 3 and bolds(rows[1]) == 3 and plain(rows[1])
+            == "Chapter 6, paragraph 44: Dr. Marlow kept the log of the light. In it Marlow wrote the tides and the weather, as Mr. Marlow, his father, had done before him.",
+            rows[1] and plain(rows[1]))
+        check("[passage] a result by itself: its sentence", rows[2] ~= nil and bolds(rows[2]) == 1
+            and plain(rows[2]) == "Chapter 9, paragraph 44: Long after that winter, Marlow came back to the light alone.", rows[2] and plain(rows[2]))
+        local a, b = rows[3] and plain(rows[3]) or "", rows[4] and plain(rows[4]) or ""
+        local _x, in_a = a:gsub("Marlow", "")
+        local _y, in_b = b:gsub("Marlow", "")
+        check("[passage] two results far apart in one paragraph: two rows, each with its own result only, marked as cut where they meet",
+            rows[4] ~= nil and rows[3].result == 5 and rows[3].last == 5 and rows[4].result == 6 and in_a == 1 and in_b == 1
+            and a:sub(-3) == "…" and b:sub(1, 3) == "…" and b:sub(-1) == ".", a .. " || " .. b)
+        local _n, night = (a .. " " .. b):gsub("night", "")
+        check("[passage] ... and the words between them are shared out, none shown twice", a:find("dusk", 1, true) ~= nil and b:find("dusk", 1, true) == nil
+            and b:find("gulls", 1, true) ~= nil and a:find("gulls", 1, true) == nil and night == 1, tostring(night))
+        local cut, seen = cutRows(s.list.menu)
+        check("[passage] the whole list is on one screen and no row is cut short", cut == 0 and seen == #s.rows, cut .. " of " .. seen)
+        shot("3c-passages")
+        holdWidget(rowWidget(s.list.menu, rows[1]))
+    end)
+    step(1.0, function()
+        local text = infoText() or ""
+        check("[passage] a hold on a shared row: its page, how many results it holds, its chapter", text:find("Page: ", 1, true) ~= nil
+            and text:find("3 results in this passage", 1, true) ~= nil and text:find("Chapter 6", 1, true) ~= nil and listUp()
+            and page() == P0, (text:gsub("\n", " / ")))
+        clearToasts()
+        tapRow(rowOf(2))
+    end)
+    when(barUp, function(up)
+        if not up then return check("[passage] the bar came up", false, topName()) end
+        local s = st()
+        check("[passage] a tap on a shared row goes to the first of its results", s.index == 1 and page() == resultPage(1), tostring(s.index))
+        tapWidget(s.bar:getButtonById("next"))
+    end)
+    step(1.0, function()
+        local s = st()
+        check("[passage] Next is the second result of that row, counted as the second of six", s.index == 2
+            and tostring(s.bar:getButtonById("counter").text):find("2 of 6", 1, true) ~= nil, tostring(s.index))
+        tapWidget(s.bar:getButtonById("counter"))
+    end)
+    when(listUp, function(up)
+        check("[passage] the list again: the shared row is the one in bold", up and rowOf(2) == rowOf(1) and rowOf(3) == rowOf(1) and rowOf(4) ~= rowOf(1)
+            and st().rows.current == rowOf(2), up and tostring(st().rows.current))
+        if up then tapWidget(st().list.bar:getButtonById("back")) end
+    end)
+    step(1.0, function()
+        check("[passage] Back to page N: the starting page, no trace", topName() == "reader" and page() == P0 and stack() == 0 and not st().active,
+            topName() .. " " .. page() .. "/" .. stack())
     end)
 
     -- A search left open from outside, a failure inside, the switch ---------------------------------------------------

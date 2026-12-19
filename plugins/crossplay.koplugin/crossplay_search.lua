@@ -16,6 +16,10 @@ findAllText):
   2. Search never turns a page. It lists every result in the order of the book, with the reader's own place as
      a row among them ("Your place", its page on the right), and opens on that row. Under the list, always on
      screen: "Back to page N".
+     A row is a passage (crossplay_passages.lua): the sentence the result is in, so a mention can be read where
+     it stands, and results close together in one paragraph share a row, each in bold. The chapter's name and
+     the number of its results stand above its rows. "Chapters" under the list (and a tap on a chapter's name)
+     shows the chapters alone, each with its number, on one screen; a tap on one is back in the list at it.
   3. A tap on a result shows its page with the result marked and a bar that is kept clear of it:
          ‹ Previous | 3 of 38 · List | Next ›
          Back to page N | Stay here
@@ -34,6 +38,8 @@ the search text goes to the log, only its length.
 local CheckButton = require("ui/widget/checkbutton")
 local InfoMessage = require("ui/widget/infomessage")
 local InputDialog = require("ui/widget/inputdialog")
+local Menu = require("ui/widget/menu")
+local Passages = require("crossplay_passages")
 local TextBoxWidget = require("ui/widget/textboxwidget")
 local UIManager = require("ui/uimanager")
 local Utf8Proc = require("ffi/utf8proc")
@@ -42,13 +48,19 @@ local time = require("ui/time")
 local _ = require("gettext")
 local T = require("ffi/util").template
 local Device = require("device")
+local Font = require("ui/font")
 local Place = require("crossplay_place")
+local Size = require("ui/size")
+local TextWidget = require("ui/widget/textwidget")
 local Screen = Device.screen
 
 local Search = {
     SETTING = "crossplay_search_simple", -- nil or true: this search; false: KOReader's own
     MARKER = Place.MARKER, -- before "Your place" in the list
     BACK = Place.BACK, -- before "Back to page N"
+    MAX_LINES = 6, -- a row of the list is as high as its passage needs, up to this many lines
+    FONT_SIZE = 19, -- the list's letters (KOReader's own size for lists, when one is set, goes first)
+    MEASURED_ROWS = 600, -- up to this many rows each is laid out to learn its height; more are estimated
 }
 
 function Search.enabled()
@@ -60,7 +72,7 @@ local closeWidgets, finish
 
 -- One search, from the moment the box or the list comes up until the reader is back in the book: a visit of
 -- crossplay_place.lua (origin, moved, pushed, index), with what the search adds to it. What outlives it: results,
--- hash and query of the last search, for "Last fulltext search results".
+-- hash and query of the last search with their passages and chapters, for "Last fulltext search results".
 local function state(rs)
     local st = rs._crossplay_search
     if not st then
@@ -102,7 +114,7 @@ local function begin(rs)
     st.pushed = nil
     st.index = nil
     st.rows = nil
-    st.texts = st.texts or {}
+    st.view = nil
     -- KOReader's action "Fulltext search: go back to original page" reads this.
     rs.start_page = st.origin.xp or st.origin.page
     return st
@@ -125,6 +137,7 @@ function finish(rs)
     st.pushed = nil
     st.index = nil
     st.rows = nil
+    st.view = nil
 end
 
 -- A search asked for from the book (the toolbar, a menu row, a gesture, selected text). One that was left without
@@ -220,43 +233,96 @@ local function resultPage(rs, item)
     return ui.rolling and ui.document:getPageFromXPointer(item.start) or item.start
 end
 
--- One row a result, as KOReader's own list writes them (the words around it, the match in bold, its page on the
--- right), and one row for the reader's own place, before the first result on a later page.
+--- The chapter a place in the book is in, by KOReader's table of contents: its number there (0 before the first
+-- entry and in a book without one) and its name.
+function Search.chapterOf(rs, pos)
+    local toc = rs.ui.toc
+    local ok, index = pcall(toc.getTocIndexByPage, toc, pos, toc.toc_chapter_title_bind_to_ticks)
+    if not ok or not index then return 0 end
+    local entry = toc.toc and toc.toc[index]
+    local title = entry and toc:cleanUpTocTitle(entry.title) or nil
+    return index, title ~= "" and title or nil
+end
+
+-- What the list is made from, once for a set of results: the passages (the sentence of each result, results close
+-- together in one row) and the chapters they are in, each with the number of its results.
+local function digest(rs)
+    local st = state(rs)
+    if st.passages and st.chapters then return end
+    local passages = Passages.build(st.results, { exact = rs.ui.rolling and true or false })
+    local chapters, chapter = {}, nil
+    for _i, p in ipairs(passages) do
+        local index, title = Search.chapterOf(rs, st.results[p.first].start)
+        if not chapter or chapter.index ~= index then
+            chapter = { index = index, title = title or _("Start of the book"), named = title ~= nil, count = 0 }
+            chapters[#chapters + 1] = chapter
+        end
+        chapter.count = chapter.count + p.last - p.first + 1
+        p.chapter = chapter
+        local text = { TextBoxWidget.PTF_HEADER }
+        for _j, part in ipairs(p.parts) do
+            if part.bold then
+                text[#text + 1] = TextBoxWidget.PTF_BOLD_START
+                text[#text + 1] = part.text
+                text[#text + 1] = TextBoxWidget.PTF_BOLD_END
+            else
+                text[#text + 1] = part.text
+            end
+        end
+        p.text = table.concat(text)
+    end
+    st.passages, st.chapters, st.lines = passages, chapters, {}
+    -- (a book without a table of contents has one chapter without a name: no names above the rows then)
+    st.headed = #chapters > 1 or (chapters[1] ~= nil and chapters[1].named)
+end
+
+-- The rows. All results: one row a passage, the chapter's name above its first one, and one row for the reader's
+-- own place, before the first passage on a later page. By chapter: one row a chapter, the reader's place after
+-- the chapter it is in.
 local function buildRows(rs)
     local st = state(rs)
     local ui = rs.ui
+    digest(rs)
     local rows, marker_at = {}, nil
+    local own_chapter = Search.chapterOf(rs, st.origin.xp or st.origin.page)
     local function marker()
         marker_at = #rows + 1
         rows[marker_at] = { text = Search.MARKER .. _("Your place"), mandatory = st.origin.label, bold = true, is_place = true }
     end
-    for k, item in ipairs(st.results) do
-        local pageno = resultPage(rs, item)
-        if not marker_at and pageno and pageno > st.origin.page then marker() end
-        local text = st.texts[k]
-        if not text then
-            local parts = { TextBoxWidget.PTF_HEADER }
-            if item.prev_text then
-                parts[#parts + 1] = item.prev_text
-                if not item.prev_text:find("%s$") then parts[#parts + 1] = " " end
-            end
-            parts[#parts + 1] = TextBoxWidget.PTF_BOLD_START
-            parts[#parts + 1] = item.matched_word_prefix or ""
-            parts[#parts + 1] = item.matched_text or ""
-            parts[#parts + 1] = item.matched_word_suffix or ""
-            parts[#parts + 1] = TextBoxWidget.PTF_BOLD_END
-            if item.next_text then
-                if not item.next_text:find("^[%s%p]") then parts[#parts + 1] = " " end
-                parts[#parts + 1] = item.next_text
-            end
-            text = table.concat(parts)
-            st.texts[k] = text
+    local function chapterRow(chapter, bold)
+        rows[#rows + 1] = { text = chapter.title, mandatory = chapter.count, bold = bold, is_chapter = true, chapter = chapter }
+        chapter.row = #rows
+    end
+    if st.view == "chapters" then
+        for _i, chapter in ipairs(st.chapters) do
+            if not marker_at and chapter.index > own_chapter then marker() end
+            chapterRow(chapter)
         end
-        rows[#rows + 1] = {
-            text = text,
-            mandatory = ui.annotation:getPageRef(item.start, pageno) or pageno,
-            result = k,
-        }
+    else
+        local current
+        for _i, p in ipairs(st.passages) do
+            local item = st.results[p.first]
+            local pageno = resultPage(rs, item)
+            local opens = st.headed and p.chapter ~= current
+            if not marker_at and pageno and pageno > st.origin.page then
+                -- (the reader is in this chapter, before its first result: the chapter's name comes first)
+                if opens and p.chapter.index == own_chapter then
+                    chapterRow(p.chapter, true)
+                    current, opens = p.chapter, false
+                end
+                marker()
+            end
+            if opens then
+                chapterRow(p.chapter, true)
+                current = p.chapter
+            end
+            rows[#rows + 1] = {
+                text = p.text,
+                mandatory = ui.annotation:getPageRef(item.start, pageno) or pageno,
+                result = p.first,
+                last = p.last,
+            }
+        end
     end
     if not marker_at then marker() end
     st.rows, st.marker_at = rows, marker_at
@@ -265,24 +331,101 @@ end
 
 local function rowOfResult(rows, k)
     for i, row in ipairs(rows) do
-        if row.result == k then return i end
+        if row.result and row.result <= k and k <= row.last then return i end
     end
 end
 
-function Search.showList(rs)
+-- KOReader gives each row of such a list the height its text is estimated to need and fills the pages with the
+-- rows as they come. Two things are done better here. A row's lines are counted by laying its text out (the
+-- estimate is often a line short, and the row then ends in "…" before its last words); a list longer than
+-- MEASURED_ROWS keeps the estimate. And a chapter's name is never the last row of a page: it goes over to the
+-- next page with its first passage. `known`: the lines counted so far (a list is laid out more than once while
+-- it is up, and again each time it comes back).
+local function setupItemHeights(menu, known)
+    local ok, err = pcall(function()
+        local items = menu.item_table
+        if #items > Search.MEASURED_ROWS then
+            Menu.setupItemHeights(menu)
+        else
+            local face = Font:getFace("smallinfofont", menu.font_size)
+            local info_face = Font:getFace("infont", menu.items_mandatory_font_size or (menu.font_size - 4))
+            local probe = TextBoxWidget:new{ text = "A", face = face }
+            local line_height = probe:getSize().h
+            probe:free()
+            local content_width = menu.inner_dimen.w - 2 * Size.padding.fullscreen
+            local widths = {}
+            for _i, item in ipairs(items) do
+                local mandatory = item.mandatory and tostring(item.mandatory) or ""
+                local key = mandatory .. (item.bold and "\0b" or "")
+                if not widths[key] then widths[key] = TextWidget.getTextWidth(mandatory, info_face, item.bold) end
+                local width = content_width - (item.mandatory and Size.span.horizontal_default or 0) - widths[key]
+                local id = table.concat({ menu.font_size, width, item.bold and 1 or 0, item.text }, "\0")
+                local lines = known[id]
+                if not lines then
+                    local box = TextBoxWidget:new{ text = item.text, face = face, width = width, alignment = "left", bold = item.bold }
+                    lines = #box.vertical_string_list
+                    box:free()
+                    known[id] = lines
+                end
+                lines = math.max(1, math.min(lines, menu.items_max_lines))
+                item.height = lines * line_height + 2 * Size.span.vertical_default + menu.linesize
+            end
+        end
+        local pages = Passages.pages(items, menu.available_height)
+        assert(#pages > 0, "no pages")
+        menu.page_items = pages
+    end)
+    if not ok then
+        logger.warn("CrossPlay SEARCH: the list's rows and pages are laid out as KOReader does it:", err)
+        Menu.setupItemHeights(menu)
+    end
+end
+
+--- opts.view: "chapters" for the chapters alone, false for all results again; opts.chapter: the chapter the list
+-- opens on.
+function Search.showList(rs, opts)
+    opts = opts or {}
     local st = begin(rs)
     if not (st.results and #st.results > 0) then return Search.openBox(rs) end
     closeWidgets(st)
+    local t0 = time.now()
+    local first_time = not st.passages
+    digest(rs)
+    if opts.view ~= nil then st.view = opts.view or nil end
+    if #st.chapters < 2 then st.view = nil end
+    local by_chapter = st.view == "chapters"
     local here = place(rs)
     local away = Place.away(st)
     local buttons = { Place.backButton(st) }
     if away then
         buttons[#buttons + 1] = { id = "stay", text = T(_("Stay on page %1"), here.label), callback = function() Search.stay(rs) end }
     end
-    local rows = st.rows or buildRows(rs)
-    local focus = st.index and rowOfResult(rows, st.index) or st.marker_at
-    rows.current = st.index and focus or nil -- (KOReader's list writes this row in bold)
+    if #st.chapters > 1 then
+        buttons[#buttons + 1] = {
+            id = "view",
+            text = by_chapter and _("All results") or _("Chapters"),
+            -- (the third in the row is the narrow one: the two ways out keep the room their page numbers need)
+            width = away and math.floor(Screen:getWidth() * 0.26) or nil,
+            callback = function() Search.showList(rs, { view = not by_chapter and "chapters" }) end,
+        }
+    end
+    local rows = buildRows(rs)
+    st.lines = st.lines or {}
+    local focus
+    if opts.chapter and opts.chapter.row then
+        focus = opts.chapter.row
+    elseif st.index and by_chapter then
+        for _i, p in ipairs(st.passages) do
+            if p.first <= st.index and st.index <= p.last then focus = p.chapter.row break end
+        end
+    elseif st.index then
+        focus = rowOfResult(rows, st.index)
+    end
+    focus = focus or st.marker_at
+    rows.current = (st.index and not by_chapter) and rowOfResult(rows, st.index) or nil -- (KOReader's list writes this row in bold)
     local n = #st.results
+    local title = n == 1 and _("1 result") or T(_("%1 results"), n)
+    if #st.chapters > 1 then title = T(_("%1 results in %2 chapters"), n, #st.chapters) end
     local subtitle = T(_("“%1” · your place: page %2"), shorten(st.query), st.origin.label)
     if away then subtitle = T(_("“%1” · your place: page %2, now on %3"), shorten(st.query, 18), st.origin.label, here.label) end
     local list
@@ -291,11 +434,13 @@ function Search.showList(rs)
         buttons = buttons,
         focus = focus,
         menu_args = {
-            title = n == 1 and _("1 result") or T(_("%1 results"), n),
+            title = title,
             subtitle = subtitle,
             item_table = rows,
             items_per_page = rs.findall_results_per_page or 10,
-            items_max_lines = rs.findall_results_max_lines,
+            items_max_lines = rs.findall_results_max_lines or Search.MAX_LINES,
+            items_font_size = not G_reader_settings:has("items_font_size") and Search.FONT_SIZE or nil,
+            setupItemHeights = Menu.setupItemHeights and function(menu) return setupItemHeights(menu, st.lines) end or nil,
             title_bar_left_icon = "appbar.search",
             onLeftButtonTap = function()
                 st.list = nil
@@ -306,6 +451,9 @@ function Search.showList(rs)
                 if not item.result then return true end
                 local res = st.results[item.result]
                 local lines = { T(_("Page: %1"), item.mandatory) }
+                if item.last > item.result then
+                    lines[#lines + 1] = T(_("%1 results in this passage"), item.last - item.result + 1)
+                end
                 local chapters = rs.ui.toc:getFullTocTitleByPage(res.start)
                 local last = table.remove(chapters)
                 local indent = ""
@@ -319,9 +467,13 @@ function Search.showList(rs)
             end,
         },
         on_gone = function() st.list = nil end,
-        -- A row: the reader's own place goes back to it; a result shows its page with the bar.
+        -- A row: the reader's own place goes back to it; a chapter's name shows the chapters alone, and a chapter
+        -- there shows all results again, at that chapter; a passage shows its page with the bar.
         on_choice = function(chosen)
             if chosen.is_place then return Search.back(rs) end
+            if chosen.is_chapter then
+                return Search.showList(rs, { view = not by_chapter and "chapters", chapter = chosen.chapter })
+            end
             Search.showResult(rs, chosen.result)
             Search.showBar(rs)
         end,
@@ -330,6 +482,10 @@ function Search.showList(rs)
     }
     st.list = list
     UIManager:show(list)
+    if first_time then
+        logger.info(string.format("CrossPlay SEARCH: the list: %d passage(s) in %d chapter(s), %d row(s) on %d page(s), made in %.2f s",
+            #st.passages, #st.chapters, #rows, list.menu.page_num or 0, time.to_s(time.now() - t0)))
+    end
     return list
 end
 
@@ -352,14 +508,14 @@ function Search.run(rs, text, opts)
     end
     local use_regex = rs.current_search_type.regex
     local hash = table.concat({ text, tostring(rs.case_insensitive), tostring(rs.whole_words), tostring(flags),
-        tostring(use_regex), tostring(rs.findall_nb_context_words) }, "\0")
+        tostring(use_regex), tostring(Passages.CONTEXT_WORDS) }, "\0")
     local function nothing(notice)
         Search.openBox(rs, { text = text, notice = notice, on_cancel = opts.on_cancel })
     end
     local function show(results, fresh)
         st.results, st.hash, st.query = results, hash, text
-        if fresh or not st.texts then st.texts = {} end
-        st.rows, st.index = nil, nil
+        if fresh then st.passages, st.chapters, st.lines = nil, nil, nil end
+        st.rows, st.index, st.view = nil, nil, nil
         rs.last_search_text = text
         ui.doc_settings:saveSetting("fulltext_search_last_search_text", text)
         Search.showList(rs)
@@ -378,7 +534,8 @@ function Search.run(rs, text, opts)
             UIManager:forceRePaint()
             local t0 = time.now()
             local completed, res = Trapper:dismissableRunInSubprocess(function()
-                return ui.document:findAllText(pattern, rs.case_insensitive, rs.findall_nb_context_words,
+                -- (more words around each result than KOReader's own list asks for: a row shows the sentence)
+                return ui.document:findAllText(pattern, rs.case_insensitive, Passages.CONTEXT_WORDS,
                     rs.findall_max_hits, use_regex, flags)
             end, info)
             st.searching = false
@@ -613,7 +770,7 @@ function Search.install(ui)
         if type(settings) ~= "table" or type(settings.sub_item_table) ~= "table" then return end
         table.insert(settings.sub_item_table, 1, {
             text = _("Results as a list first, with a way back"),
-            help_text = _("Search shows a list of every result and never turns a page by itself. Your place is a row in the list, and Back to page N is on screen until you leave the search. Off: KOReader's own search, which goes to the next page with a result at once."),
+            help_text = _("Search shows a list of every result and never turns a page by itself. Each result is shown with its sentence, under the name of its chapter; Chapters shows where in the book the results are. Your place is a row in the list, and Back to page N is on screen until you leave the search. Off: KOReader's own search, which goes to the next page with a result at once."),
             checked_func = Search.enabled,
             callback = function()
                 G_reader_settings:saveSetting(Search.SETTING, not Search.enabled())

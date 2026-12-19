@@ -1,10 +1,12 @@
 #!/bin/sh
-# Search in a book that keeps the reader's place (crossplay_search.lua): the box, the list with "Your place", a
-# result on its page with the bar, and every way out.
+# Search in a book that keeps the reader's place (crossplay_search.lua): the box, the list with "Your place" (a row
+# a passage, under its chapter's name; the chapters alone), a result on its page with the bar, and every way out.
 #   tools/crossplay/search/run_e2e.sh [SHOTS]
 # One headless KOReader start at the Verta's size with Bookshelf + Kinda's reading menus, as on the Verta
 # (tools/crossplay/headless/search_flow_test.lua): a reflowable book (EPUB), then a fixed-layout one (PDF).
-# SEARCH_MUTANT=stock|nostack|nodock runs the same checks on the code with that part taken out; each must fail.
+# SEARCH_MUTANT=stock|nostack|nodock|nopassage|nochapters runs the same checks on the code with that part taken
+# out; each must fail. The words of a row (sentences, results that share a row) and the list's pages have checks
+# of their own without KOReader: tools/crossplay/search/run_test.sh.
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 SHOTS=$(mkdir -p "${1:-$(mktemp -d)}" && cd "${1:-.}" && pwd)
@@ -25,6 +27,16 @@ def para(ch, k):
         return "on the table lay a silver compass that nobody in the house had seen before that day."
     if k == 10 and ch == 2:
         return "a single heliotrope stood in the window, turned toward what little light there was."
+    # a name, at the end of three chapters: three times close together in one paragraph (after "Dr." and "Mr."),
+    # once by itself, and twice in one paragraph with more words between than a row of the list takes
+    if k == 44 and ch == 6:
+        return ("Dr. Marlow kept the log of the light. In it Marlow wrote the tides and the weather, as Mr. Marlow, his father, "
+                "had done before him. Nobody else was allowed to read it.")
+    if k == 44 and ch == 9:
+        return "Long after that winter, Marlow came back to the light alone."
+    if k == 44 and ch == 11:
+        return ("Marlow lit the lamp at dusk, and the beam went round over the black water all through the long night while "
+                "the wind rose and the rain came in and the gulls kept still, until Marlow put it out again at dawn.")
     return FILL
 def epub(path, title, n_ch, paras, ident):
     with zipfile.ZipFile(path, "w") as z:
