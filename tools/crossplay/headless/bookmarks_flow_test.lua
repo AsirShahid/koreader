@@ -121,7 +121,30 @@ local function stack() return #rui.link.location_stack end
 local function notes() return #rui.annotation.annotations end
 local function listUp() return v().list ~= nil and top() == v().list end
 local function barUp() return v().bar ~= nil and top() == v().bar end
-local function stockUp() return bm.bookmark_menu ~= nil and top() == bm.bookmark_menu end
+-- KOReader's own bookmark list when it is the window on top: its Menu and how many it says it lists. Until
+-- KOReader's Dec 12 rework of the list (#16523, in the Verta's v2026.07.2-411) ReaderBookmark kept it as
+-- bookmark_menu, a container around the Menu, titled "Bookmarks (6)". Since, ui/widget/bookmarkbrowser shows the
+-- Menu itself, titled "Bookmarks: 6", and ReaderBookmark keeps no handle on it: it is told by what that list has.
+local function stockList()
+    local w = top()
+    if not w or w == rui then return nil end
+    local menu
+    if bm.bookmark_menu ~= nil then
+        if w ~= bm.bookmark_menu then return nil end
+        menu = w[1]
+    elseif w ~= v().list and w.title_bar and w.title_bar_fm_style and w.search_callback and w.close_callback then
+        menu = w
+    end
+    if not menu then return nil end
+    -- (the title as given when the Menu was made, or as its title bar shows it once the list was filled)
+    local tb = menu.title_bar
+    for _i, title in ipairs({ tostring(menu.title), tostring(tb and tb.title), tostring(tb and tb.title_widget and tb.title_widget.text) }) do
+        local n = tonumber(title:match("^Bookmarks[%s:(]+(%d+)"))
+        if n then return menu, n, title end
+    end
+    return menu, nil, tostring(menu.title)
+end
+local function stockUp() return (stockList()) ~= nil end
 local function toolbarShown()
     local T = package.loaded["kinda/toolbar"]
     return T ~= nil and T.is_shown()
@@ -131,7 +154,11 @@ local function reset(p)
     clearToasts()
     -- (KOReader's own list is closed the way its X closes it: KOReader tells by it whether a list is open)
     local own = bm.bookmark_menu and bm.bookmark_menu[1]
-    if own and own.close_callback then own.close_callback() end
+    if own and own.close_callback then
+        own.close_callback()
+    elseif stockUp() then
+        (stockList()):onClose() -- (since the rework: the Menu's own close, which tells the browser)
+    end
     while #UIManager._window_stack > 0 and UIManager._window_stack[#UIManager._window_stack].widget ~= rui do
         UIManager:close(UIManager._window_stack[#UIManager._window_stack].widget)
     end
@@ -689,9 +716,9 @@ UIManager:scheduleIn(2, function()
         if d then tapWidget(d:getButtonById("stock")) end
     end)
     step(1.5, function()
-        local own = bm.bookmark_menu and bm.bookmark_menu[1]
-        check("[kinds] KOReader's own list: there, with all six, this one put away", stockUp() and own.title == "Bookmarks (6)"
-            and not v().active and page() == P0, topName())
+        local _own, n, title = stockList()
+        check("[kinds] KOReader's own list: there, with all six, this one put away", stockUp() and n == 6
+            and not v().active and page() == P0, topName() .. " / " .. tostring(title))
         reset()
         show()
     end)
@@ -766,9 +793,9 @@ UIManager:scheduleIn(2, function()
         show()
     end)
     step(1.5, function()
-        local own = bm.bookmark_menu and bm.bookmark_menu[1]
-        check("[failure] when the list fails, KOReader's own list comes up", stockUp() and tostring(own.title):find("^Bookmarks %(") ~= nil
-            and not v().active, topName())
+        local _own, n, title = stockList()
+        check("[failure] when the list fails, KOReader's own list comes up", stockUp() and n ~= nil
+            and not v().active, topName() .. " / " .. tostring(title))
         reset()
         tapAt(math.floor(W() / 2), math.floor(H() / 2))
     end)

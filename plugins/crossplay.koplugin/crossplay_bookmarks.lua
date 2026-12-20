@@ -47,6 +47,15 @@ local Bookmarks = {
 
 local KINDS = { bookmark = true, highlight = true, note = true }
 
+--- What an entry of the book's annotations is: "bookmark" (a page's), "highlight" or "note".
+-- KOReader's own rule, kept here because its home moved: ReaderBookmark.getBookmarkType until its Dec 12 rework
+-- of the bookmark list (#16523, in the Verta's v2026.07.2-411), ui/widget/bookmarkbrowser's since. 0.5.8 asked
+-- ReaderBookmark for it, found nothing on the Verta's KOReader and left the whole list out.
+function Bookmarks.kindOf(ann)
+    if ann.drawer then return ann.note and "note" or "highlight" end
+    return "bookmark"
+end
+
 function Bookmarks.enabled()
     return G_reader_settings:nilOrTrue(Bookmarks.SETTING)
 end
@@ -194,7 +203,7 @@ local function buildItems(rb)
     local showing = Bookmarks.showing()
     local items, counts = {}, { bookmark = 0, highlight = 0, note = 0 }
     for _i, ann in ipairs(rb.ui.annotation.annotations) do
-        local kind = rb.getBookmarkType(ann)
+        local kind = Bookmarks.kindOf(ann)
         counts[kind] = (counts[kind] or 0) + 1
         if showing == "all" or showing == kind then
             items[#items + 1] = {
@@ -573,7 +582,7 @@ function Bookmarks.toolbarOnTop()
 end
 
 local NEEDS = { "onShowBookmark", "onToggleBookmark", "addToMainMenu", "isPageBookmarked", "gotoBookmark", "removeItem",
-    "getBookmarkPageNumber", "getBookmarkPageString", "getBookmarkType" }
+    "getBookmarkPageNumber", "getBookmarkPageString" }
 
 --- Puts this list on the open book's ReaderBookmark. KOReader's own stays reachable (the switch, and the list's
 -- menu button), and takes over by itself when something here fails.
