@@ -2,13 +2,20 @@
 What Bookshelf's shelves are set to, in the device log.
 
 Asir, Dec 19, with a photo of the Recent shelf: "How'd I mess up the ux this time?" The AMBOSS articles he had
-opened stood in Recent as one row, "AMBOSS - PHD - Unit 1, 8 books", its name at the far left and a fan of covers
-at the right. Two settings of that shelf give that row (Series boxes on, and the AMBOSS folder no longer left out
-of it), and neither could be read on the server: the log said nothing about the shelves, so when they changed, and
-whether they changed together, could not be answered.
+opened stood in Recent as one row, a series with "8 books", its name at the far left and a fan of covers at the
+right. Two settings of that shelf give that row (Series boxes on, and the AMBOSS folder no longer left out of it),
+and neither could be read on the server: the log said nothing about the shelves, so when they changed, and whether
+they changed together, could not be answered.
 
-So, one line a shelf:
+The next day, about the same photo: "the description and stuff for the book I was reading wasn't showing up
+anymore and instead the description for the books in the shelf was showing up." That is a third setting, and not
+one of a shelf: Bookshelf gives the top panel the height its COVER GRID leaves (columns and rows, one pair for
+every shelf, lists and spines too). Six columns and two rows in landscape leave the panel its minimum, where the
+title and the author fit and the description is dropped; the list then has the room, and its rows grow.
 
+So, one line for that pair and one line a shelf:
+
+    CrossPlay SHELVES layout: cover grid columns 6, rows 2; gestures off: full_screen_up
     CrossPlay SHELF 2/5 "Recent": source recent; list, rows 2, series boxes; sort last_opened desc; filters none; AMBOSS shown
 
   * at each start, once Bookshelf's shelves can be read;
@@ -155,12 +162,42 @@ local function ambossDir()
     return nil
 end
 
+--- The cover grid and what else decides the top panel's size, as one line; nil without a settings store.
+-- store: Bookshelf's settings store (read). gestures: its gesture list ({ IDS = { id = key } }), for the ones
+-- switched off (several of them change these numbers: a pinch, a swipe on the top panel).
+function M.layout(store, gestures)
+    if type(store) ~= "table" or type(store.read) ~= "function" or MUTANT == "nolayout" then return nil end
+    local function rd(key)
+        local ok, v = pcall(store.read, key)
+        if ok then return v end
+        return nil
+    end
+    local function num(key)
+        local v = rd(key)
+        return v ~= nil and tostring(v) or "auto"
+    end
+    local parts = { "cover grid columns " .. num("bookshelf_columns"), "rows " .. num("bookshelf_rows") }
+    local taken = rd("top_panel_rows_taken")
+    if taken ~= nil then parts[#parts + 1] = "rows taken by the top panel " .. tostring(taken) end
+    if rd("home_expanded") == true then parts[#parts + 1] = "full screen shelves" end
+    local line = "CrossPlay SHELVES layout: " .. table.concat(parts, ", ")
+    local off = {}
+    for id, key in pairs(type(gestures) == "table" and type(gestures.IDS) == "table" and gestures.IDS or {}) do
+        if rd(key) == false then off[#off + 1] = tostring(id) end
+    end
+    table.sort(off)
+    if #off > 0 then line = line .. "; gestures off: " .. table.concat(off, ", ") end
+    return line
+end
+
 --- Writes the lines. why: "start" (always, once Bookshelf's shelves can be read) or "upload" (only when they
--- differ from the lines last written). opts.tabs / opts.amboss_dir stand in for Bookshelf's and AMBOSS's (tests).
--- Returns how many lines were written.
+-- differ from the lines last written). opts.tabs / opts.amboss_dir / opts.store / opts.gestures stand in for
+-- Bookshelf's and AMBOSS's (tests; with opts.tabs and no opts.store there is no layout line).
+-- Returns how many shelves were written.
 function M.log(why, opts)
     opts = opts or {}
     local tabs = opts.tabs
+    local store, gestures = opts.store, opts.gestures
     if not tabs then
         local Hooks = require("crossplay_hooks")
         if not Hooks.inUse("bookshelf") then
@@ -176,16 +213,22 @@ function M.log(why, opts)
         end
         Hooks.confirm(M.HOOK_ID)
         tabs = loaded
+        local oks, st = pcall(require, "lib/bookshelf_settings_store")
+        local okg, ge = pcall(require, "lib/bookshelf_gestures")
+        store, gestures = oks and st or nil, okg and ge or nil
     end
     local lines = M.lines(tabs, opts.amboss_dir or ambossDir())
+    local shelves = #lines
+    local okl, layout = pcall(M.layout, store, gestures)
+    if okl and layout then table.insert(lines, 1, layout) end
     local sig = table.concat(lines, "\n")
     if why ~= "start" and sig == M.last_sig and MUTANT ~= "always" then return 0 end
     local changed = M.last_sig ~= nil and sig ~= M.last_sig
     M.last_sig = sig
-    logger.info(string.format("CrossPlay SHELVES: %d shelf(s) in Bookshelf (%s)", #lines,
+    logger.info(string.format("CrossPlay SHELVES: %d shelf(s) in Bookshelf (%s)", shelves,
         why == "start" and "at this start" or (changed and "changed since the last lines" or "before this log goes up")))
     for _i, line in ipairs(lines) do logger.info(line) end
-    return #lines
+    return shelves
 end
 
 return M

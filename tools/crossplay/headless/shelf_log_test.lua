@@ -6,10 +6,14 @@
 --     beside it or inside it; the AMBOSS shelf itself is not asked;
 --   * the lines are written at a start, not again before a log goes up while nothing changed, and again once
 --     something did (with the new setting in them);
+--   * the layout line (Asir, Dec 20: the top panel had lost the book's description; it is sized by what the cover
+--     grid's columns and rows leave): 6 columns and 2 rows as stored, "auto" for what was never set, the gestures
+--     switched off; a change of the rows alone writes the lines again;
 --   * with the real Bookshelf: its own shelves are read through its tab model, a change saved through that model
 --     shows in the next lines, and nothing about the shelves is changed by reading them;
 --   * CrossPlay's init wrote them at this start, and its log upload writes them when they changed.
--- SHELFLOG_MUTANT=always (written before every log, changed or not) and noamboss (no AMBOSS word): each must fail.
+-- SHELFLOG_MUTANT=always (written before every log, changed or not), noamboss (no AMBOSS word) and nolayout (no
+-- layout line): each must fail.
 -- Run: KO_EXTRA_PLUGINS="$TP/kinda.koplugin $TP/bookshelf.koplugin" tools/crossplay/headless/run.sh \
 --        tools/crossplay/headless/shelf_log_test.lua SHOTS 150
 local UIManager = require("ui/uimanager")
@@ -35,7 +39,8 @@ UIManager:scheduleIn(3, function()
         local sig_at_start = ShelfLog.last_sig
         local state_at_start = Hooks.state[ShelfLog.HOOK_ID] and Hooks.state[ShelfLog.HOOK_ID].state
         check("[init] Bookshelf is loaded and its shelves were written at this start", Hooks.inUse("bookshelf") == true
-            and type(sig_at_start) == "string" and sig_at_start:find("CrossPlay SHELF 1/", 1, true) == 1
+            and type(sig_at_start) == "string" and sig_at_start:find("CrossPlay SHELVES layout: ", 1, true) == 1
+            and sig_at_start:find("\nCrossPlay SHELF 1/", 1, true) ~= nil
             and CP ~= nil and CP.shelves_logged == true, tostring(state_at_start) .. " / " .. tostring(sig_at_start):sub(1, 60))
         check("[init] the hook reports ok", state_at_start == "ok", tostring(state_at_start))
 
@@ -125,6 +130,43 @@ UIManager:scheduleIn(3, function()
         check("[when] the next start writes them whether or not anything changed", ShelfLog.log("start", { tabs = tabs, amboss_dir = AMB }) == 2
             and #shelfLines(from) == 3)
 
+        -- 2b. The layout line.
+        local function standIn(values)
+            return { read = function(key) return values[key] end }
+        end
+        local GEST = { IDS = { density = "gesture_density", top_panel_rows = "gesture_top_panel_rows", full_screen_up = "gesture_full_screen_up",
+            full_screen_down = "expanded_swipe_back" } }
+        local l1 = ShelfLog.layout(standIn({ bookshelf_columns = 6, bookshelf_rows = 2, gesture_full_screen_up = false }), GEST)
+        check("[layout] six columns and two rows, as in the photo, and the gesture CrossPlay switches off", l1
+            == "CrossPlay SHELVES layout: cover grid columns 6, rows 2; gestures off: full_screen_up", tostring(l1))
+        local l2 = ShelfLog.layout(standIn({}), GEST)
+        check("[layout] never set: auto, and no gesture named", l2 == "CrossPlay SHELVES layout: cover grid columns auto, rows auto", tostring(l2))
+        local l3 = ShelfLog.layout(standIn({ bookshelf_rows = 1, top_panel_rows_taken = 1, home_expanded = true, gesture_density = false,
+            gesture_top_panel_rows = false }), GEST)
+        check("[layout] a row taken by the top panel, full screen shelves, two gestures off (in order)", l3
+            == "CrossPlay SHELVES layout: cover grid columns auto, rows 1, rows taken by the top panel 1, full screen shelves; "
+            .. "gestures off: density, top_panel_rows", tostring(l3))
+        check("[layout] no settings store, or one that raises: no line and nothing raised", ShelfLog.layout(nil, GEST) == nil
+            and ShelfLog.layout({ read = function() error("gone") end }, GEST) == "CrossPlay SHELVES layout: cover grid columns auto, rows auto")
+        local vals = { bookshelf_columns = 6, bookshelf_rows = 2 }
+        ShelfLog.last_sig = nil
+        from = #lines + 1
+        ShelfLog.log("start", { tabs = tabs, amboss_dir = AMB, store = standIn(vals), gestures = GEST })
+        got = shelfLines(from)
+        check("[layout] written after the heading, before the shelves", #got == 4 and got[1]:find("2 shelf(s)", 1, true) ~= nil
+            and got[2] == "CrossPlay SHELVES layout: cover grid columns 6, rows 2" and got[3]:find("^CrossPlay SHELF 1/2") ~= nil,
+            table.concat(got, " || "))
+        from = #lines + 1
+        check("[layout] unchanged: nothing before the next log", ShelfLog.log("upload", { tabs = tabs, amboss_dir = AMB, store = standIn(vals), gestures = GEST }) == 0
+            and #shelfLines(from) == 0)
+        vals.bookshelf_rows = 1
+        from = #lines + 1
+        ShelfLog.log("upload", { tabs = tabs, amboss_dir = AMB, store = standIn(vals), gestures = GEST })
+        got = shelfLines(from)
+        check("[layout] the rows alone changed: the lines are written again, with the new number", #got == 4
+            and got[1]:find("changed since the last lines", 1, true) ~= nil and got[2] == "CrossPlay SHELVES layout: cover grid columns 6, rows 1",
+            table.concat(got, " || "))
+
         -- 3. The real Bookshelf.
         local TabModel = require("lib/bookshelf_tab_model")
         local function dumpTabs() return require("dump")(TabModel.load()) end
@@ -138,7 +180,9 @@ UIManager:scheduleIn(3, function()
         got = shelfLines(from)
         local recent_line
         for _i, l in ipairs(got) do if l:find('"Recent"', 1, true) then recent_line = l end end
-        check("[bookshelf] its own shelves are read: a line each", n4 == #real and #real >= 4 and #got == #real + 1, n4 .. " of " .. #real)
+        check("[bookshelf] its own shelves are read: a line each", n4 == #real and #real >= 4 and #got == #real + 2, n4 .. " of " .. #real)
+        check("[bookshelf] its cover grid is read from its settings store: the layout line", got[2] ~= nil
+            and got[2]:find("^CrossPlay SHELVES layout: cover grid columns %S+, rows %S+") ~= nil, tostring(got[2]))
         check("[bookshelf] Recent is the list Bookshelf ships, and says whether AMBOSS is left out", recent_line ~= nil
             and recent_line:find('"Recent": source recent; list', 1, true) ~= nil
             and (recent_line:find("; AMBOSS left out$") ~= nil or recent_line:find("; AMBOSS shown$") ~= nil), tostring(recent_line))
@@ -156,12 +200,22 @@ UIManager:scheduleIn(3, function()
         got = shelfLines(from)
         recent_line = nil
         for _i, l in ipairs(got) do if l:find('"Recent"', 1, true) then recent_line = l end end
-        check("[upload] CrossPlay's log upload writes them once a shelf setting changed", oku and #got == #real + 1
+        check("[upload] CrossPlay's log upload writes them once a shelf setting changed", oku and #got == #real + 2
             and got[1]:find("changed since the last lines", 1, true) ~= nil and recent_line ~= nil
             and recent_line:find("list, rows 2, series boxes;", 1, true) ~= nil, tostring(erru or recent_line))
         from = #lines + 1
         pcall(function() cp:uploadLogBackground() end)
         check("[upload] ... and not again with the next one", #shelfLines(from) == 0, tostring(#shelfLines(from)))
+        -- The cover grid's rows changed the way Bookshelf's "Adjust shelf/top panel size" saves them.
+        local BStore = require("lib/bookshelf_settings_store")
+        local rows_before = BStore.read("bookshelf_rows")
+        BStore.save("bookshelf_rows", 2)
+        from = #lines + 1
+        pcall(function() cp:uploadLogBackground() end)
+        got = shelfLines(from)
+        check("[upload] ... and once the cover grid's rows changed", #got == #real + 2 and got[2] ~= nil
+            and got[2]:find("rows 2", 1, true) ~= nil, tostring(got[2]))
+        BStore.save("bookshelf_rows", rows_before)
         -- As it was.
         local back = TabModel.load()
         for _i, t in ipairs(back) do

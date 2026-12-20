@@ -28,6 +28,16 @@ memory when CrossPlay started, so the animation stayed on, and its own next save
 wrote the file back without the key. The revision was recorded anyway, so the Verta kept the animation
 (measured headless with the real start order, Dec 14). Revision 2 goes through the store, which changes the
 running value and the file together, and runs again where revision 1 was recorded.
+
+Revision 5 (Dec 20): the swipe up for full screen shelves was never switched off. Revision 4 (0.5.0, after Asir's
+Dec 14 photo of the expanded shelf, "I somehow did this and idk how to get the old home screen back") wrote
+`full_screen_up` = false, and the Verta's log has the line saying so (Dec 15, 15:59). Bookshelf reads that key
+nowhere: its gestures are stored as `gesture_<id>` (`lib/bookshelf_gestures.lua`; only `expanded_swipe_back` keeps
+an older name), and its swipe-up handler asks `Gestures.on("full_screen_up")`. Measured headless with the real
+Bookshelf and a real swipe up on the shelf: with revision 4's key stored, the shelves still went full screen.
+The key is now the one Bookshelf reads, still only while never set, and the revision runs once more. Bookshelf's
+Settings > Behavior > Bookshelf gestures still lists it, and ticking it there wins. Revision 4's key stays in
+Bookshelf's settings, where nothing reads it.
 ]]
 
 local logger = require("logger")
@@ -36,14 +46,15 @@ local Hooks = require("crossplay_hooks")
 
 local ShelfTweaks = {}
 
-ShelfTweaks.REV = 4
+ShelfTweaks.REV = 5
 
 -- Bookshelf settings CrossPlay picks on the Verta, each only while it has never been set.
 ShelfTweaks.DEFAULTS = {
     { key = "start_menu_animation", value = "off", why = "it opened in 2-3 laggy steps" },
     { key = "show_close_msg", value = false, why = "the Closing book box over each full close" },
     { key = "home_expanded", value = false, why = "avoid accidental full-screen shelf lock-in" },
-    { key = "full_screen_up", value = false, why = "avoid accidental swipe-up shelf lock-in" },
+    -- Bookshelf's gesture "full_screen_up": stored under gesture_<id> (see revision 5 above).
+    { key = "gesture_full_screen_up", value = false, why = "avoid accidental swipe-up shelf lock-in" },
 }
 
 --- Bookshelf's settings store, or nil when Bookshelf is not installed.

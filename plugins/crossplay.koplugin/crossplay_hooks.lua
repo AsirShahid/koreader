@@ -112,7 +112,11 @@ Hooks.SPECS = {
         text_in = { ["lib/bookshelf_widget"] = { "function BookshelfWidget:_openOnDoubleTap",
             "function BookshelfWidget:_isRemoteRecord", "BookshelfWidget.live = self", "bw._expanded" } } },
     -- What Bookshelf's shelves are set to, in the device log (crossplay_shelflog.lua): reads them, changes none.
-    ["bookshelf.shelf_log"] = { plugin = "bookshelf", module = "lib/bookshelf_tab_model", needs = { "load" } },
+    -- The layout line reads the cover grid's columns and rows from the settings store: the keys are checked in the
+    -- widget that sizes the top panel by them.
+    ["bookshelf.shelf_log"] = { plugin = "bookshelf", module = "lib/bookshelf_tab_model", needs = { "load" },
+        also = { { module = "lib/bookshelf_settings_store", needs = { "read" } } },
+        text_in = { ["lib/bookshelf_widget"] = { '"bookshelf_columns"', '"bookshelf_rows"', '"top_panel_rows_taken"' } } },
     ["amboss.tab_model"] = { plugin = "bookshelf", module = "lib/bookshelf_tab_model", needs = { "load", "save" } },
     ["amboss.start_menu"] = { plugin = "bookshelf", module = "lib/bookshelf_start_menu_model", needs = { "load", "save" } },
     ["amboss.module_kit"] = { plugin = "bookshelf", module = "lib/bookshelf_module_kit", needs = { "valueCard" } },

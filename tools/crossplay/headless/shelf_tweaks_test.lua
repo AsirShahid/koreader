@@ -70,6 +70,31 @@ UIManager:scheduleIn(1.5, function()
     check("a box turned back on stays on", Store.read("show_close_msg") == true, tostring(Store.read("show_close_msg")))
     check("Bookshelf reads it as on", require("lib/bookshelf_settings_store").nilOrTrue("show_close_msg") == true)
 
+    -- Revision 5 (Dec 20): the swipe up for full screen shelves. Revision 4 wrote "full_screen_up", which Bookshelf
+    -- reads nowhere, so on the Verta the swipe stayed on.
+    local Gestures = require("lib/bookshelf_gestures")
+    reset(4)
+    Store.save("full_screen_up", false) -- as revision 4 left the Verta
+    Store.save("gesture_full_screen_up", nil)
+    Store.save("home_expanded", false)
+    check("Bookshelf stores that gesture under the key CrossPlay writes", Gestures.key("full_screen_up") == "gesture_full_screen_up",
+        tostring(Gestures.key("full_screen_up")))
+    check("as revision 4 left it, Bookshelf has the swipe on", Gestures.on("full_screen_up") == true)
+    check("a Verta on revision 4 gets it again", ShelfTweaks.install({ model = "PB635" }) == true)
+    check("Bookshelf has the swipe up for full screen shelves off", Gestures.on("full_screen_up") == false,
+        tostring(Store.read("gesture_full_screen_up")))
+    check("... on disk too", onDisk("gesture_full_screen_up") == false, tostring(onDisk("gesture_full_screen_up")))
+    check("... and its other gestures are on", Gestures.on("refresh") == true and Gestures.on("density") == true
+        and Gestures.on("top_panel_rows") == true and Gestures.on("full_screen_down") == true)
+    check("written once", ShelfTweaks.install({ model = "PB635" }) == false)
+    -- He ticked it again in Bookshelf's gesture list (that stores "on" as nothing): it stays on.
+    Gestures.set("full_screen_up", true)
+    check("ticked again in Bookshelf's list: on, and not switched off again", ShelfTweaks.install({ model = "PB635" }) == false
+        and Gestures.on("full_screen_up") == true)
+    Store.save("gesture_full_screen_up", nil)
+    Store.save("full_screen_up", nil)
+    Store.save("home_expanded", nil)
+
     -- No Bookshelf: nothing written, and the revision stays open for a later start.
     reset(0)
     check("no Bookshelf: nothing written", ShelfTweaks.install({ model = "PB635" }, false) == false)
