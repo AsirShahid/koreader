@@ -1,0 +1,7 @@
+# The KOReader the test suites run on, and the one a release's full package and koreader-ota.json carry: the
+# nightly the Verta runs. Its log says which: the koreader= of its last "CrossPlay: start" line, without the
+# _pocketbookhf (tools/crossplay/headless/core_check.sh compares the two, and is one of the release gates).
+# Upstream builds each nightly for linux and for pocketbookhf from the same commit.
+# To move the Verta to a newer nightly: run the gates with CROSSPLAY_CORE=<that version> first, then change the
+# line below. The next release then brings that KOReader to the Verta.
+v2026.07.2-411-g0fddd7f_2026-12-12

@@ -4,6 +4,10 @@
 
 A gate passes on exit code 0, at least one check, no "CHECK ... FAIL" line and a verdict line; suites with a phase
 that must fail (controlcentre) are judged by their own "... E2E PASS" line.
+
+Every suite runs on the KOReader named in headless/core.txt, the Verta's (headless/core.sh; CROSSPLAY_CORE=<version>
+for another). The first line printed and the gate "core pin" say which, and whether the Verta's own log agrees
+(headless/core_check.sh): gates on a KOReader the Verta does not run are red.
 """
 import os, re, subprocess as sp, concurrent.futures as cf, pathlib, sys, time
 
@@ -17,7 +21,7 @@ TP = pathlib.Path.home() / ".cache/crossplay-headless/thirdparty"
 
 
 def jobs():
-    out = []
+    out = [("core pin", [str(T / "headless/core_check.sh")], {})]
     for s in ["battery", "booksync", "core", "devlog", "device", "input", "light", "meter", "news", "quietsync", "search", "swipes", "wifisaver", "x4stats"]:
         out.append(("logic " + s, [str(T / s / "run_test.sh")], {}))
     out.append(("logic news feed parse", [str(T / "news/run_feed_parse.sh")], {}))
@@ -87,6 +91,8 @@ def run(job):
     return label, n, ok
 
 
+core = sp.run([str(T / "headless/core_check.sh")], capture_output=True, text=True).stdout.strip().splitlines()
+print("CORE " + " ".join((core[0] if core else "CHECK unknown").split()[1:]), flush=True)
 sp.run([str(T / "thirdparty.sh"), str(TP), str(TP / ".dl")], capture_output=True)
 with cf.ThreadPoolExecutor(4) as pool:
     results = list(pool.map(run, list(enumerate(jobs()))))

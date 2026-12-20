@@ -35,11 +35,11 @@ jobs:
             done
           done < tools/crossplay/plugins.txt
 
-      - name: Fetch the newest upstream KOReader nightly (cached by the runner's first run.sh call)
+      - name: Fetch the KOReader nightly the Verta runs (headless/core.txt; cached by the runner's first run.sh call)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # run.sh downloads the newest linux nightly into ~/.cache/crossplay-headless on its first call.
+          # run.sh downloads that nightly's linux build into ~/.cache/crossplay-headless on its first call.
           tools/crossplay/headless/run.sh tools/crossplay/headless/smoke.lua "$PWD/prefetch" 120 > prefetch.log 2>&1 || true
           ls ~/.cache/crossplay-headless
 

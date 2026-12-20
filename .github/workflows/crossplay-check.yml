@@ -1,5 +1,6 @@
 # Checks the fork's plugins on every push to the crossplay branch: parse every Lua file, then load all
-# plugins in a headless KOReader (newest upstream linux nightly) and run tools/crossplay/headless/smoke.lua.
+# plugins in a headless KOReader (the nightly the Verta runs: tools/crossplay/headless/core.txt) and run
+# tools/crossplay/headless/smoke.lua.
 name: CrossPlay check
 
 on:

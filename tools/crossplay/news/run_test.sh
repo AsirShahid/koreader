@@ -4,7 +4,7 @@
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CACHE=${CROSSPLAY_CACHE:-$HOME/.cache/crossplay-headless}
-KO=$(ls -d "$CACHE"/koreader-linux-*.d 2>/dev/null | tail -1)/lib/koreader
+KO=$(CROSSPLAY_CACHE="$CACHE" "$ROOT/tools/crossplay/headless/core.sh")
 if [ ! -x "$KO/luajit" ]; then
   echo "No cached KOReader: run tools/crossplay/headless/run.sh once first." >&2
   exit 2

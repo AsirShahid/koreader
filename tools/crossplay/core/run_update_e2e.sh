@@ -17,7 +17,7 @@ newest_without_core() {
 }
 FROM_TAG=${2:-$(newest_without_core)}
 CACHE=${CROSSPLAY_CACHE:-$HOME/.cache/crossplay-headless}
-KO=$(ls -d "$CACHE"/koreader-linux-*.d 2>/dev/null | tail -1)/lib/koreader
+KO=$(CROSSPLAY_CACHE="$CACHE" "$ROOT/tools/crossplay/headless/core.sh")
 H=$(mktemp -d "$CACHE/coreupd.XXXXXX")
 W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT

@@ -2,7 +2,8 @@
 #
 # Tag crossplay-v<version> (matching plugins/crossplay.koplugin/crossplay_version.lua) to publish:
 #   crossplay-plugins.zip    what Tools > CrossPlay > Check for CrossPlay updates installs
-#   koreader-crossplay-*.zip  newest upstream pocketbookhf nightly with the plugins (and the pinned
+#   koreader-crossplay-*.zip  the upstream pocketbookhf nightly named in tools/crossplay/headless/core.txt (the
+#                            KOReader the Verta runs and the suites ran on) with the plugins (and the pinned
 #                            third-party plugins in tools/crossplay/thirdparty.txt) added; copy
 #                            applications/ and system/ to the device root
 #   SHA256SUMS
@@ -90,9 +91,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          asset=$(gh release view ota -R koreader/koreader --json assets --jq \
-            '[.assets[].name | select(test("^koreader-pocketbookhf-v.*_[0-9]{4}-[0-9]{2}-[0-9]{2}\\.tar\\.xz$"))]
-             | sort_by(capture("_(?<d>[0-9-]{10})\\.tar").d) | last')
+          # The KOReader of the full package and of koreader-ota.json is the one the suites ran on
+          # (tools/crossplay/headless/core.txt: the Verta's), not whatever upstream published last. 0.5.8 was
+          # tagged the day after a new nightly and would have taken the Verta to a KOReader nothing had run on.
+          asset=koreader-pocketbookhf-$(tools/crossplay/headless/core.sh version).tar.xz
           echo "Upstream package: $asset"
           gh release download ota -R koreader/koreader -p "$asset" -D out
           mkdir -p out/pkg

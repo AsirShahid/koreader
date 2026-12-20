@@ -3,8 +3,9 @@
 #
 #   tools/crossplay/headless/run.sh TEST.lua [SHOTS_DIR] [TIMEOUT_S]
 #
-# Downloads the newest upstream linux nightly (same Lua frontend as the pocketbookhf build) into
-# $CROSSPLAY_CACHE (default ~/.cache/crossplay-headless), makes a fresh KO_HOME with the plugins listed in
+# Runs on the KOReader the Verta runs (core.txt and core.sh beside this file: upstream's linux build of that
+# nightly, same Lua frontend as the pocketbookhf build, fetched once into $CROSSPLAY_CACHE, default
+# ~/.cache/crossplay-headless; CROSSPLAY_CORE=<version>|newest for another), makes a fresh KO_HOME with the plugins listed in
 # tools/crossplay/plugins.txt symlinked in, and runs KOReader at the Verta's 1072x1448 under Xvfb.
 # TEST.lua runs 1.5 s after the UI is up (patch 2-harness.lua); it can call any KOReader API, take
 # screenshots with require("device").screen:shot(os.getenv("KO_SHOTS") .. "/name.png") and must end with
@@ -19,23 +20,9 @@ SHOTS=$(realpath -m "${2:-./headless-shots}")
 TIMEOUT=${3:-90}
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CACHE=${CROSSPLAY_CACHE:-$HOME/.cache/crossplay-headless}
-case $(uname -m) in aarch64|arm64) KARCH=arm64 ;; x86_64) KARCH=x86_64 ;; *) echo "unsupported arch"; exit 1 ;; esac
 mkdir -p "$CACHE" "$SHOTS"
 
-cached=$(ls -d "$CACHE"/koreader-linux-$KARCH-*.d 2>/dev/null | tail -1 || true)
-if [ -n "$cached" ] && [ -z "${CROSSPLAY_REFRESH:-}" ]; then
-  # Reuse the cached nightly (set CROSSPLAY_REFRESH=1 to fetch the newest one).
-  asset=$(basename "$cached" .d)
-else
-asset=$(gh release view ota -R koreader/koreader --json assets --jq \
-  "[.assets[].name | select(test(\"^koreader-linux-$KARCH-v.*_[0-9]{4}-[0-9]{2}-[0-9]{2}\\\\.tar\\\\.xz\$\"))]
-   | sort_by(capture(\"_(?<d>[0-9-]{10})\\\\.tar\").d) | last")
-fi
-if [ ! -d "$CACHE/$asset.d" ]; then
-  gh release download ota -R koreader/koreader -p "$asset" -D "$CACHE" --clobber
-  mkdir -p "$CACHE/$asset.d" && tar -xJf "$CACHE/$asset" -C "$CACHE/$asset.d" && rm -f "$CACHE/$asset"
-fi
-KO="$CACHE/$asset.d/lib/koreader"
+KO=$(CROSSPLAY_CACHE="$CACHE" "$ROOT/tools/crossplay/headless/core.sh")
 
 HOME_DIR=${KO_HOME_DIR:-$(mktemp -d "$CACHE/home.XXXXXX")}
 mkdir -p "$HOME_DIR/plugins" "$HOME_DIR/patches" "$HOME_DIR/books"
