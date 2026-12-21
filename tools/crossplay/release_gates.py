@@ -22,7 +22,7 @@ TP = pathlib.Path.home() / ".cache/crossplay-headless/thirdparty"
 
 def jobs():
     out = [("core pin", [str(T / "headless/core_check.sh")], {})]
-    for s in ["battery", "booksync", "core", "devlog", "device", "input", "light", "meter", "news", "quietsync", "search", "swipes", "wifisaver", "x4stats"]:
+    for s in ["battery", "booksync", "core", "devlog", "device", "input", "light", "meter", "news", "quietsync", "search", "swipes", "touchlog", "wifisaver", "x4stats"]:
         out.append(("logic " + s, [str(T / s / "run_test.sh")], {}))
     out.append(("logic news feed parse", [str(T / "news/run_feed_parse.sh")], {}))
     out.append(("logic shelf core", ["sh", "-c", "for t in tools/crossplay/shelf/tests/*_core_test.lua; do "
@@ -46,7 +46,7 @@ def jobs():
     out.append(("e2e light toast", [str(T / "light/run_toast_e2e.sh"), str(W / "e2e-light-toast")], {}))
     for s in ["battery_test", "devhome_test", "devhome_state_test", "home_key_test", "library_corners_test",
               "light_notice_test", "lloyd_epub_test", "page_rotation_test", "power_sleep_test", "sleep_action_test",
-              "sleep_trace_test", "start_menu_keys_test", "touch_test", "updater_flow_test", "updater_thirdparty_test",
+              "sleep_trace_test", "start_menu_keys_test", "touch_test", "touch_log_test", "updater_flow_test", "updater_thirdparty_test",
               "verta_lock_test", "verta_lock_screen_test", "verta_lock_touch_test", "verta_lock_seethrough_test",
               "verta_lock_longsleep_test", "verta_lock_status_test", "dispatcher_quickmenu_test",
               "devhome_desktop_test", "nativeapp_test", "input_router_test", "hooks_health_test",

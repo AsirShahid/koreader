@@ -91,7 +91,12 @@ step(0.8, function()
         table.concat(Input.ORDER, " > ") == "lock > power > window > touch > corners > keys")
     check("both plugins registered their stages (window only on the Verta)",
         Input.describe() == "lock > power > window > touch > corners > keys (registered: lock, power, touch, corners, keys)", Input.describe())
-    check("the trace is an observer, not a stage", #Input.observers == 1 and Input.observers[1].name == "trace")
+    -- Observers see every event after the lock stage and never consume: the sleep trace (buttonshortcuts) and the
+    -- touch counts (crossplay_touchlog.lua, 0.5.10).
+    local names = {}
+    for _i, o in ipairs(Input.observers) do names[#names + 1] = o.name end
+    table.sort(names)
+    check("the trace and the touch counts are observers, not stages", table.concat(names, ",") == "touchlog,trace", table.concat(names, ","))
     check("buttonshortcuts has no wrapper of its own any more", type(Core.orig_sendEvent) == "function" and Core.stageKeys ~= nil)
     Input.chain_pending = true
     local from = #logs + 1

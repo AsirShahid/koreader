@@ -34,6 +34,7 @@ local T = require("ffi/util").template
 
 local BookSync = require("crossplay_booksync")
 local Battery = require("crossplay_battery")
+local TouchLog = require("crossplay_touchlog")
 local Bg = require("crossplay_bg")
 local X4Stats = require("crossplay_x4stats")
 local QuietSync = require("crossplay_quietsync")
@@ -267,6 +268,7 @@ function CrossPlay:init()
                 require("version"):getCurrentRevision() or "?", tostring(Device.model), mem, kb, colemak,
                 okv and versions or "unknown", Hooks.summary()))
             self:noteBattery("start")
+            self:touchLogBegin()
         end
     end
     -- The library opening (at start, or after closing a book with Wi-Fi still on) is a quiet moment.
@@ -1198,6 +1200,37 @@ end
 
 function CrossPlay:onPageUpdate()
     checkpoint(self, true)
+    TouchLog.page()
+end
+
+-- Touch counts ---------------------------------------------------------------
+
+--- Starts counting how the screen is touched in this awake stretch (crossplay_touchlog.lua): one CrossPlay TOUCH
+--- line when it ends, for setting a lock against a wake in a pocket. Only while the device log is sent. The
+--- counters are put in once a start: the frames on the gesture detector, gestures and keys as an observer of
+--- CrossPlay's input router, which never consumes.
+function CrossPlay:touchLogBegin()
+    local ok, err = pcall(function()
+        if not CrossPlay.touch_log_wired then
+            CrossPlay.touch_log_wired = true
+            local Device = require("device")
+            TouchLog.install(Device)
+            require("crossplay_input").observe("touchlog", function(event, handler)
+                if not TouchLog.state or (handler ~= "onGesture" and handler ~= "onKeyPress") then return end
+                local screen = Device.screen
+                local line = TouchLog.event(event, handler, os.time(), screen:getWidth(), screen:getHeight())
+                if line then logger.info(line) end
+            end)
+        end
+        if self.settings.send_log then TouchLog.begin(os.time()) else TouchLog.stop() end
+    end)
+    if not ok then logger.warn("CrossPlay TOUCH counting could not start:", err) end
+end
+
+--- The stretch is over: its line, when there was any input in it.
+function CrossPlay:touchLogEnd(why)
+    local ok, line = pcall(TouchLog.finish, os.time(), why)
+    if ok and line then logger.info(line) end
 end
 
 function CrossPlay:onFrontlightStateChanged()
@@ -1244,6 +1277,7 @@ function CrossPlay:onSuspend()
         logger.info("CrossPlay WIFI native menu: Suspend ignored (the firmware's Wi-Fi menu, no power key)")
         return
     end
+    self:touchLogEnd("sleep")
     -- Whether Wi-Fi was on going into the sleep, so the next wake line's drain can be read against it.
     local okw, on = pcall(function() return require("ui/network/manager"):isWifiOn() end)
     self:noteBattery((okw and on or WifiSaver.on_since ~= nil) and "sleep, Wi-Fi was on" or "sleep")
@@ -1261,6 +1295,7 @@ end
 function CrossPlay:onResume()
     if NativeWifi.active() then return end -- the firmware's Wi-Fi menu closing, not a wake
     self:noteBattery("wake")
+    self:touchLogBegin()
 end
 
 --- The X4 import leaves a book waiting until KOReader's statistics know it, which they do once it has been
