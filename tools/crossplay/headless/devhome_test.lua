@@ -101,6 +101,45 @@ UIManager:scheduleIn(1.0, function()
     boot(); check("regular launches also disarm first", not read(f))
     DeviceHome.onReady(true)
     check("regular success re-arms without another question", row.checked_func())
+    -- A kept direct start that never got to "ready" (the Verta, Dec 20: KOReader froze one second into a start).
+    -- The shortcut stays parked, the next boot is PocketBook's, and KOReader is opened there as an app: it says so
+    -- and asks, instead of leaving the reader on PocketBook's desktop with no reason.
+    check("armed and kept: nothing to ask", DeviceHome.failedStart() == false and DeviceHome.afterFailedStart() == false)
+    boot()
+    check("a kept start that never got ready: the next boot is PocketBook's", not read(f) and not row.checked_func())
+    check("... which the next app start can tell", DeviceHome.failedStart() == true)
+    DeviceHome.onReady(false)
+    check("... and still does not put back by itself", not read(f))
+    local env = DeviceHome.getenv
+    DeviceHome.getenv = function(name) if name == "CROSSPLAY_BOOT" then return "1" end return env(name) end
+    check("a start from the shortcut is not asked (it is handled by onReady)", DeviceHome.failedStart() == false)
+    DeviceHome.getenv = env
+    local before = top()
+    DeviceHome.startup()
+    check("startup only schedules the question (nothing on screen yet)", top() == before)
+    os.remove(base .. "/system/bin/koreader.app.bak") -- startup's backup of the launcher: the "launcher lost" case below is without one
+    check("asked", DeviceHome.afterFailedStart() == true and top() ~= before and top().text:find("did not finish", 1, true) ~= nil
+        and top().text:find("wallpapers", 1, true) ~= nil, tostring(top().text))
+    shot("failed-start"); press(top(), 1)
+    check("Use PocketBook: nothing armed, the preference says off, not asked again",
+        not read(f) and G_reader_settings:readSetting("crossplay_boot_mode") == "off" and DeviceHome.failedStart() == false
+        and DeviceHome.afterFailedStart() == false)
+    assert(DeviceHome.set(true)); boot(); DeviceHome.onReady(true); press(top(), 2)
+    check("kept again from the menu", row.checked_func() and G_reader_settings:readSetting("crossplay_boot_mode") == "keep")
+    boot()
+    check("the same failure again", DeviceHome.failedStart() == true and not read(f))
+    DeviceHome.afterFailedStart(); press(top(), 2)
+    check("Start in KOReader: the shortcut is back for the next boot, still kept",
+        read(f) == DeviceHome.body() and row.checked_func() and G_reader_settings:readSetting("crossplay_boot_mode") == "keep"
+        and DeviceHome.failedStart() == false)
+    check("... with a line saying a restart is needed", top() ~= nil and tostring(top().text):find("Restart the reader", 1, true) ~= nil, tostring(top() and top().text))
+    UIManager:close(top())
+    -- A trial that never got ready is the old case: one try, over, nothing asked.
+    assert(DeviceHome.set(false)); assert(DeviceHome.set(true)); boot()
+    check("a trial that never got ready is not asked about", G_reader_settings:readSetting("crossplay_boot_mode") == "trial"
+        and DeviceHome.failedStart() == false and DeviceHome.afterFailedStart() == false)
+    assert(DeviceHome.set(true)); boot(); DeviceHome.onReady(true); press(top(), 2)
+    check("back to kept and armed for the rest of this test", row.checked_func() and read(f) == DeviceHome.body())
     assert(os.rename(launch, launch .. ".missing"))
     check("launcher lost after install: runs stock, stays disarmed", boot() == "stock" and not read(f))
     assert(os.rename(launch .. ".missing", launch))

@@ -25,6 +25,7 @@ local Home = {
     handoff = "/tmp/crossplay-desktop", -- this uptime belongs to PocketBook's desktop
     LEGACY = '#!/bin/sh\nexec /mnt/ext1/applications/koreader.app "$@"\n',
     READY_SECONDS = 12,
+    ASK_SECONDS = 4, -- after an app start, before asking about a direct start that did not finish
     getenv = os.getenv, -- tests replace it
 }
 local preference = "crossplay_boot_mode"
@@ -305,6 +306,39 @@ function Home.onReady(from_hook)
     })
 end
 
+--- A kept direct startup whose last start never got as far as onReady, seen from a start out of PocketBook's
+-- desktop: the shortcut took itself out of service before it ran KOReader and nothing put it back (KOReader hung,
+-- crashed or lost power in its first seconds). The boot after that is PocketBook's, by design, and so is every
+-- later one. Until 0.5.9 nothing said so: on Dec 20 the Verta's KOReader froze one second into a start, and the
+-- reader found PocketBook's home screen, its own lock picture in place of his wallpapers, and no reason.
+function Home.failedStart()
+    if Home.getenv("CROSSPLAY_BOOT") == "1" then return false end
+    if not G_reader_settings or G_reader_settings:readSetting(preference) ~= "keep" then return false end
+    return kind(Home.file()) == "missing" and ours(kind(parked()))
+end
+
+--- Says what happened and asks, once per start, whether the next start should be KOReader again. Never silent:
+-- a start out of PocketBook's desktop still does not put the shortcut back by itself.
+function Home.afterFailedStart()
+    if not Home.failedStart() then return false end
+    UIManager:show(ConfirmBox:new{
+        text = _("The last start straight into KOReader did not finish, so the reader now starts in PocketBook (with PocketBook's lock picture instead of your wallpapers).\n\nStart straight into KOReader again?"),
+        ok_text = _("Start in KOReader"), cancel_text = _("Use PocketBook"),
+        ok_callback = function()
+            local ok, err = prepare()
+            if ok then ok, err = move(parked(), Home.file()) end
+            if not ok then return failed(err) end
+            logger.info("CrossPlay DEVHOME: direct startup turned back on after a start that did not finish; next boot enabled")
+            notice(_("Restart the reader to start in KOReader."))
+        end,
+        cancel_callback = function()
+            remember("off")
+            logger.info("CrossPlay DEVHOME: direct startup left off after a start that did not finish (Use PocketBook)")
+        end,
+    })
+    return true
+end
+
 function Home.startup()
     -- A v1/v2 shortcut, armed or parked, becomes v3 (never the file a running shell reads: that is v3 already).
     local okr, errr = pcall(Home.refresh)
@@ -331,6 +365,9 @@ function Home.startup()
     if Home.getenv("CROSSPLAY_BOOT") == "1" then
         Home.armed_this_boot = true
         UIManager:scheduleIn(Home.READY_SECONDS, function() Home.onReady(true) end)
+    elseif Home.failedStart() then
+        logger.warn("CrossPlay DEVHOME: the last start straight into KOReader did not finish (its shortcut is still parked), so this start came from PocketBook's desktop; asking whether to turn it back on")
+        UIManager:scheduleIn(Home.ASK_SECONDS, function() Home.afterFailedStart() end)
     end
 end
 
