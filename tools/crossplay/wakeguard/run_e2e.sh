@@ -7,7 +7,7 @@
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 SHOTS=${1:-$(mktemp -d)}
-mkdir -p "$SHOTS" && SHOTS=$(cd "$SHOTS" && pwd) || SHOTS=
+mkdir -p "$SHOTS" && SHOTS=$(cd "$SHOTS" && pwd -P) || SHOTS=
 [ -n "$SHOTS" ] && [ "$SHOTS" != / ] || { echo "$0: no output directory" >&2; exit 2; }
 # The book, its sidecar and the broken plugins live in a directory of this script's own; SHOTS gets the logs.
 WORK=$SHOTS/wakeguard.work
@@ -58,8 +58,18 @@ mutant opens "s.replace('    hold.asked = now\n', '    hold.asked = now\n    Cor
   "... and touch goes on waiting until the sleep has come"
 mutant everytouch "s.replace('    if hold.asked and time.to_s(now - hold.asked) < Core.WAKE_HOLD_RETRY_S then return false end\n', '')" \
   "... more touches in the same moment ask for nothing more"
-mutant tail "s.replace('    Core.wake_tail = (type(detector) == \"table\" and (tonumber(detector.contact_count) or 0) > 0) or nil\n', '')" \
+mutant tail "s.replace('    Core.wake_tail = now\n', '')" \
   "a finger already on the screen at the press: its lift does nothing"
+mutant batch "s.replace('    Core.wake_tail = now\n', '    Core.wake_tail = ((require(\"device\").input.gesture_detector.contact_count or 0) > 0) and now or nil\n')" \
+  "a lift decoded in the same batch as the press does nothing"
+mutant pair "s.replace('        if not (type(detector) == \"table\" and (tonumber(detector.contact_count) or 0) > 1) then return nil end\n', '        do return nil end\n')" \
+  "a second finger beside the first does not end it"
+mutant forever "s.replace('    if time.to_s(time.boottime_or_realtime() - Core.wake_tail) >= Core.WAKE_TAIL_S then return nil end\n', '')" \
+  "... and passes once the tail has run out"
+mutant queued "s.replace('    Core.wake_hold = { since = time.boottime_or_realtime(), dropped = 0, reminders = 0, asleep = true }\n', '    Core.wake_hold = nil\n')" \
+  "a touch decoded before the sleep and dispatched after it does nothing"
+mutant latelock "s.replace('        if Core.wake_hold ~= hold or hold.asleep then return end\n', '')" \
+  "an overdue touch and a page button in the same batch of input"
 mutant stale "s.replace('    if not (NW and NW.active()) then pcall(Core.wakeHoldSleep) end\n', '')" \
   "a sleep ends the wait"
 # 0.5.9's plugin: no wake guard at all.

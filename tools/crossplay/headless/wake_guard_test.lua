@@ -135,27 +135,34 @@ local raw_clock, raw_id = 3000, 10
 local function raw(t, code, value)
     return Device.input:handleTouchEv({ type = t, code = code, value = value, time = { sec = raw_clock, usec = 0 } })
 end
-local function report()
+-- The frame is decoded here (the gesture detector has seen it); its gestures are sent with dispatch().
+local function decode()
+    return raw(C.EV_SYN, C.SYN_REPORT, 0) or {}
+end
+local function dispatch(events)
     local names = {}
-    for _, ev in ipairs(raw(C.EV_SYN, C.SYN_REPORT, 0) or {}) do
+    for _, ev in ipairs(events) do
         names[#names + 1] = tostring(ev.args and ev.args[1] and ev.args[1].ges)
         UI:sendEvent(ev)
     end
     return table.concat(names, ",")
 end
-local function fingerDown(fx, fy)
+local function report() return dispatch(decode()) end
+local function putDown(fx, fy, slot)
     raw_clock, raw_id = raw_clock + 5, raw_id + 1
-    raw(C.EV_ABS, C.ABS_MT_SLOT, 0)
+    raw(C.EV_ABS, C.ABS_MT_SLOT, slot or 0)
     raw(C.EV_ABS, C.ABS_MT_TRACKING_ID, raw_id)
     raw(C.EV_ABS, C.ABS_MT_POSITION_X, math.floor(Screen:getWidth() * fx))
     raw(C.EV_ABS, C.ABS_MT_POSITION_Y, math.floor(Screen:getHeight() * fy))
-    return report()
 end
-local function fingerUp()
-    raw(C.EV_ABS, C.ABS_MT_SLOT, 0)
+local function putUp(slot)
+    raw(C.EV_ABS, C.ABS_MT_SLOT, slot or 0)
     raw(C.EV_ABS, C.ABS_MT_TRACKING_ID, -1)
-    return report()
 end
+local function fingerDown(fx, fy, slot) putDown(fx, fy, slot); return report() end
+local function fingerUp(slot) putUp(slot); return report() end
+-- A fresh tap by a real finger in the book's bottom-right corner: "touch|tap".
+local function fingerTap() return fingerDown(0.92, 0.92) .. "|" .. fingerUp() end
 
 -- 0. Open the book; the emulator is not a Verta ---------------------------------------------------------------
 step(1.5, function()
@@ -210,6 +217,10 @@ step(0.3, function()
     local p = page()
     down(FWD); up(FWD)
     check("off: a page button turns the page", page() == p + 1, tostring(p) .. " -> " .. tostring(page()))
+    plugin:onSuspend()
+    cornerTap()
+    check("off: a sleep shuts nothing either", Core.wake_hold == nil and reached())
+    plugin:onResume()
 end)
 
 -- B. The menu row ----------------------------------------------------------------------------------------------
@@ -290,11 +301,11 @@ step(0.3, function()
     local line = logged("ButtonShortcuts TOUCH wake guard: " .. FWD .. " pressed", from)
     check("... the log says which button, how soon, and how many touches were dropped",
         line ~= nil and line:find("touch on (" .. dropped .. " touches dropped)", 1, true) ~= nil, line)
-    cornerTap()
-    check("touch works again", reached())
+    local made = fingerTap()
+    check("touch works again: the next finger's tap reaches its target", made == "touch|tap" and reached(), made)
     local n0 = #notices
-    cornerTap()
-    check("... with nothing said", reached() and #notices == n0)
+    made = fingerTap()
+    check("... with nothing said", reached() and #notices == n0, made)
     -- The other page button, and Home.
     wake()
     p0 = page()
@@ -317,38 +328,71 @@ step(0.3, function()
     local made = fingerDown(0.92, 0.92)
     check("a finger comes down while touch waits: the gesture detector holds its contact, nothing reaches the page",
         made == "touch" and Device.input.gesture_detector.contact_count == 1 and not reached(), made)
-    local from = #logs + 1
     p0 = page()
     down(FWD); up(FWD)
     check("the page button ends the wait and turns one page", Core.wake_hold == nil and page() == p0 + 1, tostring(page()))
-    check("... and the log says a finger is on the screen", logged("a finger is on the screen, its touch is dropped too", from) ~= nil,
-        logged("TOUCH wake guard", from))
     made = fingerUp()
     check("a finger already on the screen at the press: its lift does nothing", made == "tap" and not reached() and page() == p0 + 1, made)
-    made = fingerDown(0.92, 0.92) .. "|" .. fingerUp()
+    made = fingerTap()
     check("the next finger that comes down is a fresh one: its tap reaches its target", made == "touch|tap" and reached() and Core.wake_tail == nil, made)
-    -- No finger down at the press: nothing to wait out.
+
+    -- The lift decoded in the same batch of input as the press: the detector has let go of the contact before
+    -- the press is handled, and its tap is sent after the press.
+    wake()
+    fingerDown(0.92, 0.92)
+    putUp()
+    local queued = decode()
+    check("(the lift is decoded: the detector holds no contact any more)", Device.input.gesture_detector.contact_count == 0 and #queued == 1)
+    p0 = page()
+    down(FWD)
+    made = dispatch(queued)
+    up(FWD)
+    check("a lift decoded in the same batch as the press does nothing: one press, one page", made == "tap" and not reached() and page() == p0 + 1,
+        made .. " page " .. tostring(page() - p0))
+    made = fingerTap()
+    check("... and the tap after it works", made == "touch|tap" and reached(), made)
+
+    -- A second finger beside the one that was down before the press.
+    wake()
+    fingerDown(0.92, 0.92)
+    down(FWD); up(FWD)
+    made = fingerDown(0.5, 0.5, 1)
+    check("a second finger beside the first does not end it", Core.wake_tail ~= nil and not reached(), made)
+    made = fingerUp(0) .. "|" .. fingerUp(1)
+    check("... what the two of them make reaches nothing", not reached() and Corner.pending == nil, made)
+    made = fingerTap()
+    check("... and a finger that then comes down alone works", made == "touch|tap" and reached() and Core.wake_tail == nil, made)
+
+    -- Nothing can keep it on: it runs out by the clock.
     wake()
     down(FWD); up(FWD)
-    check("no finger on the screen at the press: nothing more is dropped", Core.wake_tail == nil)
     cornerTap()
-    check("... a tap right after it works", reached())
+    check("a gesture that begins with no contact of its own is dropped while the tail is on", not reached() and Core.wake_tail ~= nil)
+    Core.wake_tail = secondsAgo(Core.WAKE_TAIL_S + 1)
+    cornerTap()
+    check("... and passes once the tail has run out", reached() and Core.wake_tail == nil)
 end)
 
--- C1b: a sleep ends the wait; the next wake starts its own.
+-- C1b: a sleep ends the wait, touch stays shut through it, and the next wake starts its own.
 step(0.3, function()
     clear()
     wake()
     cornerTap()
     local first = Core.wake_hold
     local from = #logs + 1
+    local n0 = #notices
     plugin:onSuspend()
-    check("a sleep ends the wait", Core.wake_hold == nil)
+    check("a sleep ends the wait", Core.wake_hold ~= nil and Core.wake_hold ~= first and Core.wake_hold.asleep == true)
     check("... and the log says it slept again with no page button, and how many touches were dropped",
         logged("ButtonShortcuts TOUCH wake guard: asleep again", from) ~= nil
         and logged("no page button pressed (1 touches dropped)", from) ~= nil, logged("TOUCH wake guard", from))
+    plugin:onSuspend()
+    check("the other view's Suspend of the same sleep changes nothing", countLogged("TOUCH wake guard: asleep again", from) == 1)
+    cornerTap()
+    check("a touch decoded before the sleep and dispatched after it does nothing", not reached())
+    check("... and nothing is said or counted for it", #notices == n0 and Core.wake_hold.dropped == 0 and Core.wake_hold.asks == nil)
     wake()
-    check("the next wake starts its own wait, at zero", Core.wake_hold ~= nil and Core.wake_hold ~= first and Core.wake_hold.dropped == 0)
+    check("the next wake starts its own wait, at zero", Core.wake_hold ~= nil and not Core.wake_hold.asleep and Core.wake_hold.dropped == 0)
     local NW = require("crossplay_nativewifi")
     local active = NW.active
     NW.active = function() return true end
@@ -357,6 +401,15 @@ step(0.3, function()
     plugin:onResume()
     check("the firmware's Wi-Fi menu opening and closing is neither a sleep nor a wake: the same wait goes on", Core.wake_hold == hold)
     NW.active = active
+    down(FWD); up(FWD)
+    -- Reading (a page button was pressed since the wake), a finger comes down, then the sleep.
+    local made = fingerDown(0.92, 0.92)
+    check("(reading: a finger comes down and is accepted)", made == "touch" and Core.wake_hold == nil and Core.wake_tail == nil)
+    plugin:onSuspend()
+    made = fingerUp()
+    check("reading, a finger down, then the sleep: its lift after the Suspend does nothing", made == "tap" and not reached()
+        and Core.wake_hold ~= nil and Core.wake_hold.asleep == true, made)
+    wake()
     down(FWD); up(FWD)
 end)
 
@@ -402,8 +455,8 @@ step(0.3, function()
     down(FWD); up(FWD)
     check("a page button resets the idle lock", lock.last ~= old and Core.wake_hold == nil)
     lock.last = old
-    cornerTap()
-    check("a touch that is accepted resets it as before", lock.last ~= old and reached())
+    local made = fingerTap()
+    check("a touch that is accepted resets it as before", lock.last ~= old and reached(), made)
     -- Touch turned off by the user (both page buttons twice): the same rule.
     Core.touch_user_off = true
     lock.last = old
@@ -435,30 +488,45 @@ step(0.3, function()
 end)
 
 -- D2. No idle lock of our own: the wait asks for the lock itself, and opens nothing until the sleep has come.
-local suspends = 0
+local suspends, d2_from, d2_idle = 0, 1, nil
 step(0.3, function()
     -- The direct-boot lock with its idle time set to never: the real lock comes.
     local lock = Core.verta_lock
-    local idle = lock.idle_s
+    d2_idle = lock.idle_s
     lock.idle_s = 0
     wake()
     Core.wake_hold.since = secondsAgo(Core.WAKE_HOLD_MAX_S - 5)
     cornerTap()
     check("without an idle lock of our own: nothing before the longest wait", lock.locked == false and Core.wake_hold.asked == nil)
     Core.wake_hold.since = secondsAgo(Core.WAKE_HOLD_MAX_S + 5)
-    local from = #logs + 1
+    d2_from = #logs + 1
     cornerTap()
+    check("a touch after the longest wait asks for the lock, after the rest of this batch of input",
+        Core.wake_hold.asks == 1 and lock.locked == false and logged("ButtonShortcuts TOUCH wake guard: no page button in", d2_from) ~= nil)
+end)
+step(0.3, function()
+    local lock = Core.verta_lock
     check("without an idle lock of our own: a touch after the longest wait locks again", lock.locked == true and touch_on == false,
-        logged("TOUCH wake guard", from))
-    check("... the log says why, and that sleep ended the wait",
-        logged("ButtonShortcuts TOUCH wake guard: no page button in", from) ~= nil
-        and logged("ButtonShortcuts LOCAL LOCK: no page button after a wake", from) ~= nil
-        and logged("ButtonShortcuts TOUCH wake guard: asleep again", from) ~= nil and Core.wake_hold == nil, logged("LOCAL LOCK", from))
+        logged("TOUCH wake guard", d2_from))
+    check("... the log says why, the wait is over and touch stays shut through the sleep",
+        logged("ButtonShortcuts LOCAL LOCK: no page button after a wake", d2_from) ~= nil
+        and logged("ButtonShortcuts TOUCH wake guard: asleep again", d2_from) ~= nil
+        and Core.wake_hold ~= nil and Core.wake_hold.asleep == true, logged("LOCAL LOCK", d2_from))
     Core.sleep_guard_until = 0
     down("Menu"); up("Menu")
-    check("power wakes it again, and touch waits again", lock.locked == false and touch_on == true and Core.wake_hold ~= nil)
+    check("power wakes it again, and touch waits again", lock.locked == false and touch_on == true
+        and Core.wake_hold ~= nil and not Core.wake_hold.asleep)
+    -- An overdue touch and a page button in the same batch of input: the person is there.
+    Core.wake_hold.since = secondsAgo(Core.WAKE_HOLD_MAX_S + 5)
+    cornerTap()
+    check("(overdue again: the lock is asked for)", Core.wake_hold.asks == 1)
     down(FWD); up(FWD)
-    lock.idle_s = idle
+end)
+step(0.3, function()
+    local lock = Core.verta_lock
+    check("an overdue touch and a page button in the same batch of input: the page button wins, nothing is locked",
+        lock.locked == false and Core.wake_hold == nil and touch_on == true)
+    lock.idle_s = d2_idle
     -- As an app on PocketBook's desktop there is no lock of ours: the firmware is asked, and may not answer.
     Core.verta_lock = nil
     Device.suspend = function() suspends = suspends + 1 end
@@ -478,6 +546,9 @@ step(0.4, function()
     Core.wake_hold.asked = secondsAgo(Core.WAKE_HOLD_RETRY_S + 1)
     cornerTap()
     check("... and it is asked again a minute later, not with every touch", Core.wake_hold.asks == 2 and not reached())
+end)
+step(0.4, function()
+    check("the firmware was asked a second time", suspends == 2, tostring(suspends))
     -- Touch turned off with the buttons as well: the wait still runs out.
     Core.touch_user_off = true
     Core.wake_hold.asked = secondsAgo(Core.WAKE_HOLD_RETRY_S + 1)
@@ -489,9 +560,10 @@ step(0.4, function()
     check("the firmware was asked three times in all", suspends == 3, tostring(suspends))
     local from = #logs + 1
     plugin:onSuspend()
-    check("when the sleep comes, the wait is over", Core.wake_hold == nil and logged("ButtonShortcuts TOUCH wake guard: asleep again", from) ~= nil)
+    check("when the sleep comes, the wait is over", Core.wake_hold ~= nil and Core.wake_hold.asleep == true
+        and logged("ButtonShortcuts TOUCH wake guard: asleep again", from) ~= nil)
     wake()
-    check("... and the wake after it starts a new one", Core.wake_hold ~= nil and Core.wake_hold.asks == nil)
+    check("... and the wake after it starts a new one", Core.wake_hold ~= nil and not Core.wake_hold.asleep and Core.wake_hold.asks == nil)
     down(FWD); up(FWD)
     Core.sleep_guard_until = 0
     Core.trace = nil

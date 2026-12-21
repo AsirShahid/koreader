@@ -67,15 +67,17 @@ that either native touch API caused the exit. Only the sleep lock needs to switc
 
 Touch waits for a page button after a wake (setting wake_touch_hold, off unless switched on; CrossPlay 0.5.10):
 for a reader that wakes in a pocket. On Dec 21 2026 the Verta woke 36 s after it was locked and took touches
-for about 2 h 40 m (98% to 43%). With the setting on, every wake starts with touch gestures dropped by the same
+(19 minutes of it are in the log, 98% to 94%; his photo of 12:02 shows 42%). With the setting on, every wake starts with touch gestures dropped by the same
 stage as above (Core.wake_hold); the first press of a page button or Home ends that, and the press itself does
 what it always does, so waking and turning a page costs nothing. A sleep ends it too; the next wake starts its
 own. A touch that is dropped, for this or because the user turned touch off, is not activity: it does not reset
 the idle lock (Core.stageLock), so a reader nobody is holding locks again by itself; without the direct-boot
 lock's idle timer the first dropped touch after Core.WAKE_HOLD_MAX_S asks for the lock, and touch goes on
-waiting until the sleep has come (a refused lock opens nothing). A finger already on the screen when the button
-is pressed began its touch while touch was waiting: the rest of that touch is dropped (Core.wake_tail). A tap
-while it waits says what to press, at most Core.WAKE_HOLD_REMINDERS times a wake.
+waiting until the sleep has come (a refused lock opens nothing). Touch stays shut through the sleep, so a touch
+decoded before it and dispatched after it does nothing. A finger already on the screen when the button is
+pressed began its touch before it: the rest of that touch is dropped (Core.wake_tail), also when its lift came in
+the same batch of input as the press. A tap while it waits says what to press, at most
+Core.WAKE_HOLD_REMINDERS times a wake.
 ]]
 
 local Dispatcher = require("dispatcher")
@@ -1098,7 +1100,11 @@ local function wakeHoldOverdue(hold)
     hold.asks = (hold.asks or 0) + 1
     logger.info(string.format("ButtonShortcuts TOUCH wake guard: no page button in %d s (%d touches dropped): locking again, touch keeps waiting (request %d)",
         math.floor(waited), hold.dropped, hold.asks))
-    Core.sleepNow("no page button after a wake")
+    -- After the rest of this batch of input: a page button in it ends the wait, and then nothing is locked.
+    UIManager:nextTick(function()
+        if Core.wake_hold ~= hold or hold.asleep then return end
+        Core.sleepNow("no page button after a wake")
+    end)
     return true
 end
 
@@ -1109,16 +1115,18 @@ end
 function Core.stageTouch(event, handler)
     local why = Core.touchBlocked(event, handler)
     if not why then
-        -- A contact that comes down after the page button is a fresh one: the rest passes again.
+        -- A gesture that passes while the tail is on is the fresh contact that ends it, or the tail has run out.
         if Core.wake_tail and handler == "onGesture" then
             local first = event and event.args and event.args[1]
-            if type(first) == "table" and first.ges == "touch" and not first.from_focus_navigation then Core.wake_tail = nil end
+            if type(first) == "table" and not first.from_focus_navigation then Core.wake_tail = nil end
         end
         return false
     end
     if why == "tail" then return true end
     local ges = event.args[1]
     local hold = Core.wake_hold
+    -- Asleep: nothing is counted, said or asked for; the wake starts its own wait.
+    if hold and hold.asleep then return true end
     if hold and WAKE_HOLD_COUNTED[ges.ges] then hold.dropped = hold.dropped + 1 end
     local now = monoMs()
     if ges.ges == "tap" and (not Core.touch_remind_at or (now - Core.touch_remind_at) >= 8000)
@@ -1136,15 +1144,18 @@ end
 -- Touch waits for a page button after a wake
 ----------------------------------------------------------------------------------------------------
 
-Core.wake_hold = nil           -- { since, dropped, reminders, asked, asks } from a wake until a page button, Home or a sleep
-Core.wake_tail = nil           -- true from the page button until the next contact comes down, when a contact was down at the press
+Core.wake_hold = nil           -- { since, dropped, reminders, asked, asks } from a wake until a page button or Home;
+                               -- { asleep = true, ... } from a sleep until the wake (touch stays shut through it)
+Core.wake_tail = nil           -- when the page button was pressed, until the next contact that comes down alone
+Core.WAKE_TAIL_S = 3           -- ... or this long at most
 Core.WAKE_HOLD_MAX_S = 600     -- where there is no idle lock of our own: ask for the lock after this long without a button
 Core.WAKE_HOLD_RETRY_S = 60    -- ... and again at most this often while it has not come
 Core.WAKE_HOLD_REMINDERS = 3   -- reminders per wake at most (each one redraws the screen)
 
 --- Which of the touch stage's reasons would drop this event: "user" (touch turned off with the buttons), "wake"
--- (waiting for a page button after a wake), "tail" (the rest of a touch that began while it waited), or nil when
--- it passes. Keys pass, and so do the gestures the keys synthesise for focus navigation. Changes nothing.
+-- (waiting for a page button after a wake, or asleep), "tail" (the rest of a touch that began before the page
+-- button), or nil when it passes. Keys pass, and so do the gestures the keys synthesise for focus navigation.
+-- Changes nothing.
 function Core.touchBlocked(event, handler)
     if handler ~= "onGesture" or Core.tester_open or Core.bypass then return nil end
     if not (Core.touch_user_off or Core.wake_hold or Core.wake_tail) then return nil end
@@ -1152,7 +1163,16 @@ function Core.touchBlocked(event, handler)
     if type(ges) ~= "table" or ges.from_focus_navigation then return nil end
     if Core.touch_user_off then return "user" end
     if Core.wake_hold then return "wake" end
-    if ges.ges == "touch" then return nil end
+    -- The tail. Every touch begins with the detector's "touch" (a contact came down); a gesture without one of
+    -- its own since the page button belongs to a contact that was down before it: a thumb resting on the screen,
+    -- or a lift that was decoded in the same batch of input as the press. It ends with the first contact that
+    -- comes down alone (not beside one still down), and by the clock, so nothing can keep it on.
+    if time.to_s(time.boottime_or_realtime() - Core.wake_tail) >= Core.WAKE_TAIL_S then return nil end
+    if ges.ges == "touch" then
+        local okd, Device = pcall(require, "device")
+        local detector = okd and Device.input and Device.input.gesture_detector
+        if not (type(detector) == "table" and (tonumber(detector.contact_count) or 0) > 1) then return nil end
+    end
     return "tail"
 end
 
@@ -1164,38 +1184,41 @@ function Core.wakeHoldStart()
         Core.wake_hold = nil
         return false
     end
-    if Core.wake_hold then return true end
+    if Core.wake_hold and not Core.wake_hold.asleep then return true end
     Core.wake_hold = { since = time.boottime_or_realtime(), dropped = 0, reminders = 0 }
     Core.touch_remind_at = nil -- this wake's first tap is told what to press, whatever was said before the sleep
     logger.info("ButtonShortcuts TOUCH wake guard: touch waits for a page button")
     return true
 end
 
---- A sleep: the wait is over, the next wake starts its own.
+--- A sleep: the wait is over, and the next wake starts its own. Touch stays shut through the sleep: a touch that
+-- was decoded before it and is dispatched after it (a lift in the same batch of input as the Suspend) must not
+-- act, whether or not a page button had been pressed since the last wake. Each open view gets the Suspend event.
 function Core.wakeHoldSleep()
     Core.wake_tail = nil
     local hold = Core.wake_hold
-    if not hold then return false end
-    Core.wake_hold = nil
-    logger.info(string.format("ButtonShortcuts TOUCH wake guard: asleep again %.0f s after the wake, no page button pressed (%d touches dropped)",
-        time.to_s(time.boottime_or_realtime() - hold.since), hold.dropped))
-    return true
+    if hold and hold.asleep then return false end
+    if hold then
+        logger.info(string.format("ButtonShortcuts TOUCH wake guard: asleep again %.0f s after the wake, no page button pressed (%d touches dropped)",
+            time.to_s(time.boottime_or_realtime() - hold.since), hold.dropped))
+    elseif not (getConf().wake_touch_hold and Core.touchAvailable()) then
+        return false
+    end
+    Core.wake_hold = { since = time.boottime_or_realtime(), dropped = 0, reminders = 0, asleep = true }
+    return hold ~= nil
 end
 
---- A page button or Home came down: touch is on again. A finger that was already on the screen (a thumb resting
--- on it while the button is pressed) began its touch while touch was waiting: what it still does is dropped, up
--- to the next contact that comes down.
+--- A page button or Home came down: touch is on again, for touches that begin from here. What a finger that was
+-- already on the screen still does is dropped (Core.wake_tail, see Core.touchBlocked).
 function Core.wakeHoldRelease(name)
     local hold = Core.wake_hold
     if not hold then return false end
+    local now = time.boottime_or_realtime()
     Core.wake_hold = nil
-    local okd, Device = pcall(require, "device")
-    local detector = okd and Device.input and Device.input.gesture_detector
-    Core.wake_tail = (type(detector) == "table" and (tonumber(detector.contact_count) or 0) > 0) or nil
-    logger.info(string.format("ButtonShortcuts TOUCH wake guard: %s pressed %.0f s after the wake, %s (%d touches dropped%s)",
-        tostring(name), time.to_s(time.boottime_or_realtime() - hold.since),
-        Core.touch_user_off and "touch stays off (turned off with the buttons)" or "touch on", hold.dropped,
-        Core.wake_tail and "; a finger is on the screen, its touch is dropped too" or ""))
+    Core.wake_tail = now
+    logger.info(string.format("ButtonShortcuts TOUCH wake guard: %s pressed %.0f s after the %s, %s (%d touches dropped)",
+        tostring(name), time.to_s(now - hold.since), hold.asleep and "sleep, with no wake seen" or "wake",
+        Core.touch_user_off and "touch stays off (turned off with the buttons)" or "touch on", hold.dropped))
     return true
 end
 
