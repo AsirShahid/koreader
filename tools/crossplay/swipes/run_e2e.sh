@@ -11,7 +11,9 @@
 # tools/crossplay/swipes/run_test.sh.
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
-SHOTS=$(mkdir -p "${1:-$(mktemp -d)}" && cd "${1:-.}" && pwd)
+SHOTS=${1:-$(mktemp -d)}
+mkdir -p "$SHOTS" && SHOTS=$(cd "$SHOTS" && pwd) || SHOTS=
+[ -n "$SHOTS" ] && [ "$SHOTS" != / ] || { echo "$0: no output directory" >&2; exit 2; }
 CACHE=${CROSSPLAY_CACHE:-$HOME/.cache/crossplay-headless}
 TP="$CACHE/thirdparty"
 "$ROOT/tools/crossplay/thirdparty.sh" "$TP" "$TP/.dl" > "$SHOTS/thirdparty.log" 2>&1 || { cat "$SHOTS/thirdparty.log"; exit 1; }

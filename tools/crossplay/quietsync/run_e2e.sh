@@ -3,7 +3,9 @@
 #   tools/crossplay/quietsync/run_e2e.sh [SHOTS]        QUIET_OLD=1 checks a legacy quiet_sync=false setting.
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
-SHOTS=$(mkdir -p "${1:-$(mktemp -d)}" && cd "${1:-.}" && pwd)
+SHOTS=${1:-$(mktemp -d)}
+mkdir -p "$SHOTS" && SHOTS=$(cd "$SHOTS" && pwd) || SHOTS=
+[ -n "$SHOTS" ] && [ "$SHOTS" != / ] || { echo "$0: no output directory" >&2; exit 2; }
 rm -f "$SHOTS/netagent.calls"
 # A rebuilt fixture has a new MD5; an old sidecar would keep the old one (KOReader caches it there).
 rm -rf "$SHOTS"/*.sdr

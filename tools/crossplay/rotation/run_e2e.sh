@@ -3,7 +3,9 @@
 #   tools/crossplay/rotation/run_e2e.sh [SHOTS]
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
-SHOTS=$(mkdir -p "${1:-$(mktemp -d)}" && cd "${1:-.}" && pwd)
+SHOTS=${1:-$(mktemp -d)}
+mkdir -p "$SHOTS" && SHOTS=$(cd "$SHOTS" && pwd) || SHOTS=
+[ -n "$SHOTS" ] && [ "$SHOTS" != / ] || { echo "$0: no output directory" >&2; exit 2; }
 rm -rf "$SHOTS"/*.sdr
     python3 - "$SHOTS/book.epub" <<'EOF'
 import sys, zipfile
