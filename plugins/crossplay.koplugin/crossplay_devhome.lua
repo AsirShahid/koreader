@@ -324,6 +324,10 @@ function Home.afterFailedStart()
     UIManager:show(ConfirmBox:new{
         text = _("The last start straight into KOReader did not finish, so the reader now starts in PocketBook (with PocketBook's lock picture instead of your wallpapers).\n\nStart straight into KOReader again?"),
         ok_text = _("Start in KOReader"), cancel_text = _("Use PocketBook"),
+        -- One of the two buttons: a tap beside the box or Back would otherwise be "Use PocketBook" for good, and
+        -- the box comes up by itself, possibly under a touch that is already on its way (or in a pocket).
+        dismissable = false,
+        flush_events_on_show = true,
         ok_callback = function()
             local ok, err = prepare()
             if ok then ok, err = move(parked(), Home.file()) end

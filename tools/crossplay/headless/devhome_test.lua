@@ -120,6 +120,22 @@ UIManager:scheduleIn(1.0, function()
     os.remove(base .. "/system/bin/koreader.app.bak") -- startup's backup of the launcher: the "launcher lost" case below is without one
     check("asked", DeviceHome.afterFailedStart() == true and top() ~= before and top().text:find("did not finish", 1, true) ~= nil
         and top().text:find("wallpapers", 1, true) ~= nil, tostring(top().text))
+    -- The box came up by itself: only one of its two buttons is an answer. A tap beside it or Back (a touch
+    -- already on its way, or a pocket) must not be "Use PocketBook" for good.
+    do
+        local box = top()
+        local Event, Geom, Key = require("ui/event"), require("ui/geometry"), require("device/key")
+        check("the question holds input off while it comes up (a touch already on its way does not reach a button)",
+            box.dismissable == false and box.flush_events_on_show == true and Device.input._abs_ev_handler ~= nil)
+        UIManager:forceRePaint() -- on screen, its buttons where they are drawn
+        UIManager:sendEvent(Event:new("Gesture", { ges = "tap", pos = Geom:new{ x = 4, y = 4, w = 0, h = 0 }, time = 0 }))
+        check("a tap beside the question leaves it there and decides nothing",
+            top() == box and G_reader_settings:readSetting("crossplay_boot_mode") == "keep" and DeviceHome.failedStart() == true,
+            tostring(G_reader_settings:readSetting("crossplay_boot_mode")))
+        UIManager:sendEvent(Event:new("KeyPress", Key:new("Back", {})))
+        check("Back leaves it there too", top() == box and G_reader_settings:readSetting("crossplay_boot_mode") == "keep")
+        Device.input:inhibitInputUntil(false) -- the box holds input off for a moment when it comes up; not here
+    end
     shot("failed-start"); press(top(), 1)
     check("Use PocketBook: nothing armed, the preference says off, not asked again",
         not read(f) and G_reader_settings:readSetting("crossplay_boot_mode") == "off" and DeviceHome.failedStart() == false
