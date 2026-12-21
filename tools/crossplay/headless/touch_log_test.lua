@@ -42,7 +42,7 @@ UI:scheduleIn(2, function()
         local W, H = Device.screen:getWidth(), Device.screen:getHeight()
 
         check("the log is sent, as shipped", cp.settings.send_log == true)
-        check("counting began with the start", TouchLog.state ~= nil and TouchLog.installed == true)
+        check("counting began with the start", TouchLog.state ~= nil and TouchLog.installed == true and TouchLog.state.kind == "start")
         check("the start itself wrote no TOUCH line", #touchLines() == 0)
 
         -- What the widgets would do with a tap is not this test's business: the events go through the router's
@@ -73,7 +73,7 @@ UI:scheduleIn(2, function()
 
         -- 1. One tap in the middle of the screen, the way the driver delivers it.
         local st = TouchLog.state
-        st.t0 = os.time() - 40 -- the stretch began 40 s ago
+        st.t0 = cp.touchClock() - 40 -- the stretch began 40 s ago
         fingerDown(0, 1, math.floor(W / 2), math.floor(H / 2))
         report()
         clock = clock + 1
@@ -139,7 +139,10 @@ UI:scheduleIn(2, function()
             and field(line, "most") == 2 and field(line, "pagekeys") == 1 and field(line, "otherkeys") == 1 and field(line, "pages") == 1
             and field(line, "tap") == st.tap, line)
         check("... and how long the reader was awake", (field(line, "awake") or 0) >= 40 and (field(line, "awake") or 0) <= 60, line)
-        check("... in one short line", line ~= nil and #line < 280 and not line:find("\n", 1, true), line and tostring(#line))
+        check("... in one short line", line ~= nil and #line < 360 and not line:find("\n", 1, true), line and tostring(#line))
+        check("... that says it began with the start, as an app, in the library", line ~= nil and line:match(" kind=start app library$") ~= nil, line)
+        check("... when the first input came, and that no finger came without an id or was forgotten",
+            (field(line, "first") or -1) >= 40 and field(line, "noid") == 0 and field(line, "resets") == 0 and field(line, "cut") == 0, line)
         check("... with the highest minute of fingers and of two at once",
             field(line, "rush") == 3 and field(line, "crowd") == 1 and (field(line, "minutes") or 0) >= 1, line)
         check("counting stops at the sleep", TouchLog.state == nil)
@@ -152,7 +155,14 @@ UI:scheduleIn(2, function()
         -- 6. The wake starts a new stretch.
         cp:onResume()
         st = TouchLog.state
-        check("a Resume starts a new stretch at zero", st ~= nil and st.contacts == 0 and st.tap == 0 and st.pagekeys == 0)
+        check("a Resume starts a new stretch at zero", st ~= nil and st.contacts == 0 and st.tap == 0 and st.pagekeys == 0 and st.kind == "wake")
+        UI:sendEvent(Event:new("Gesture", { ges = "tap", pos = { x = 5, y = 5 }, time = 0 }))
+        cp:onResume()
+        check("the other view's Resume of the same wake goes on with the same stretch (the tap between them is kept)",
+            TouchLog.state == st and st.tap == 1)
+        cp:onSuspend()
+        cp:onResume()
+        st = TouchLog.state
         from = #logs + 1
         cp:onSuspend()
         check("a stretch without any input writes no line", #touchLines(from) == 0)
@@ -162,7 +172,7 @@ UI:scheduleIn(2, function()
         st = TouchLog.state
         UI:sendEvent(Event:new("Gesture", { ges = "tap", pos = { x = W - 5, y = H - 5 }, time = 0 }))
         from = #logs + 1
-        st.t0, st.last_line = os.time() - 601, os.time() - 601
+        st.t0, st.last_line = cp.touchClock() - 601, cp.touchClock() - 601
         UI:sendEvent(Event:new("Gesture", { ges = "swipe", pos = { x = W - 5, y = H - 5 }, time = 0 }))
         lines = touchLines(from)
         check("ten minutes into a stretch, the next input writes the line so far", #lines == 1 and lines[1]:find(" end=awake ", 1, true) ~= nil
@@ -170,23 +180,69 @@ UI:scheduleIn(2, function()
         UI:sendEvent(Event:new("Gesture", { ges = "tap", pos = { x = 5, y = 5 }, time = 0 }))
         check("... and the input after it does not write another", #touchLines(from) == 1)
 
-        -- 8. The firmware's Wi-Fi menu closing is not a wake; the log switched off stops the counting.
+        -- 8. A lift that Input never feeds (input inhibited, as while a book opens): the finger is forgotten at
+        -- the reset, not carried into the next touch as two fingers or as two minutes of touching.
+        cp:onSuspend()
+        cp:onResume()
+        st = TouchLog.state
+        clock = clock + 10
+        fingerDown(0, 21, 200, 300)
+        report()
+        Device.input:inhibitInput(true)
+        clock = clock + 1
+        fingerUp(0)
+        report()
+        Device.input:inhibitInput(false)
+        clock = clock + 120
+        fingerDown(0, 22, 220, 320)
+        report()
+        clock = clock + 1
+        fingerUp(0)
+        report()
+        check("a lift lost while input was inhibited: the finger is forgotten at the reset, the next one is a new contact",
+            st.resets == 1 and st.contacts == 2 and st.ndown == 0 and st.two == 0 and st.most == 1,
+            string.format("resets %d contacts %d down %d two %d most %d", st.resets, st.contacts, st.ndown, st.two, st.most))
+        check("... and the two minutes between are not counted as touching", st.touching == 1e6 and st.cut == 0,
+            string.format("touching %s cut %d", tostring(st.touching), st.cut))
+
+        -- 9. The firmware's Wi-Fi menu closing is not a wake.
         local NW = require("crossplay_nativewifi")
         local active = NW.active
         NW.active = function() return true end
         cp:onResume()
         check("the firmware's Wi-Fi menu closing does not start a new stretch", TouchLog.state == st)
         NW.active = active
-        cp.settings.send_log = false
-        cp:onResume()
-        check("with the device log switched off nothing is counted", TouchLog.state == nil)
-        from = #logs + 1
-        UI:sendEvent(Event:new("Gesture", { ges = "tap", pos = { x = 5, y = 5 }, time = 0 }))
-        cp:onSuspend()
-        check("... and no line is written", #touchLines(from) == 0)
-        cp.settings.send_log = true
-        cp:onResume()
-        check("switched on again, the next wake counts again", TouchLog.state ~= nil)
+
+        -- 10. The switch in the menu, as it is tapped: off stops the counting at once, on starts it from there.
+        local function find(items, text, depth)
+            for _, item in ipairs(items or {}) do
+                if item.text == text then return item end
+                local sub = item.sub_item_table
+                if not sub and item.sub_item_table_func and (depth or 0) < 4 then
+                    local oks, made = pcall(item.sub_item_table_func)
+                    sub = oks and made or nil
+                end
+                local hit = sub and find(sub, text, (depth or 0) + 1)
+                if hit then return hit end
+            end
+        end
+        local menu = {}
+        cp:addToMainMenu(menu)
+        local row = find({ menu.crossplay }, "Send device log to server")
+        check("the menu has the switch", row ~= nil and row.checked_func() == true and row.help_text:find("how the screen was touched", 1, true) ~= nil)
+        if row then
+            from = #logs + 1
+            row.callback()
+            check("switched off in the menu: counting stops at once, without a line", cp.settings.send_log == false and TouchLog.state == nil
+                and #touchLines(from) == 0)
+            UI:sendEvent(Event:new("Gesture", { ges = "tap", pos = { x = 5, y = 5 }, time = 0 }))
+            cp:onSuspend()
+            cp:onResume()
+            check("... and nothing is counted or written while it is off, also after a sleep and a wake", TouchLog.state == nil and #touchLines(from) == 0)
+            row.callback()
+            check("switched on again: counting starts from there", cp.settings.send_log == true and TouchLog.state ~= nil
+                and TouchLog.state.kind == "on" and TouchLog.state.tap == 0)
+        end
         Router.orig = orig
     end)
     if not ok then check("the test ran without error", false, tostring(err)) end

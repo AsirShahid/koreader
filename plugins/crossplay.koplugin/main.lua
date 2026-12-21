@@ -268,7 +268,7 @@ function CrossPlay:init()
                 require("version"):getCurrentRevision() or "?", tostring(Device.model), mem, kb, colemak,
                 okv and versions or "unknown", Hooks.summary()))
             self:noteBattery("start")
-            self:touchLogBegin()
+            self:touchLogBegin("start")
         end
     end
     -- The library opening (at start, or after closing a book with Wi-Fi still on) is a quiet moment.
@@ -1205,31 +1205,52 @@ end
 
 -- Touch counts ---------------------------------------------------------------
 
+--- Seconds of the clock the touch counts go by: it runs on through a standby and is not set by a time sync.
+function CrossPlay.touchClock()
+    local time = require("ui/time")
+    return math.floor(time.to_s(time.boottime_or_realtime()))
+end
+
+local function touchSize()
+    local screen = require("device").screen
+    return screen:getWidth(), screen:getHeight()
+end
+
+-- What a TOUCH line ends with: how KOReader was started (direct, or as an app on PocketBook's desktop) and what
+-- is open (a book, or the library).
+local function touchContext()
+    local ok, ReaderUI = pcall(require, "apps/reader/readerui")
+    return (os.getenv("CROSSPLAY_BOOT") == "1" and "direct" or "app") .. " " .. ((ok and ReaderUI.instance) and "book" or "library")
+end
+
 --- Starts counting how the screen is touched in this awake stretch (crossplay_touchlog.lua): one CrossPlay TOUCH
---- line when it ends, for setting a lock against a wake in a pocket. Only while the device log is sent. The
+--- line when it ends, for setting a lock against a wake in a pocket. Only while the device log is sent. A stretch
+--- that is being counted goes on as it is (each open view gets the Resume event, and a sleep ends it). The
 --- counters are put in once a start: the frames on the gesture detector, gestures and keys as an observer of
---- CrossPlay's input router, which never consumes.
-function CrossPlay:touchLogBegin()
+--- CrossPlay's input router, which never consumes. `kind`: "start", "wake", or "on" (the log switched on).
+function CrossPlay:touchLogBegin(kind)
     local ok, err = pcall(function()
         if not CrossPlay.touch_log_wired then
-            CrossPlay.touch_log_wired = true
-            local Device = require("device")
-            TouchLog.install(Device)
+            TouchLog.install(require("device"))
             require("crossplay_input").observe("touchlog", function(event, handler)
                 if not TouchLog.state or (handler ~= "onGesture" and handler ~= "onKeyPress") then return end
-                local screen = Device.screen
-                local line = TouchLog.event(event, handler, os.time(), screen:getWidth(), screen:getHeight())
+                local line = TouchLog.event(event, handler, CrossPlay.touchClock(), touchSize, touchContext)
                 if line then logger.info(line) end
             end)
+            CrossPlay.touch_log_wired = true
         end
-        if self.settings.send_log then TouchLog.begin(os.time()) else TouchLog.stop() end
+        if not self.settings.send_log then
+            TouchLog.stop()
+        elseif not TouchLog.state then
+            TouchLog.begin(CrossPlay.touchClock(), kind)
+        end
     end)
     if not ok then logger.warn("CrossPlay TOUCH counting could not start:", err) end
 end
 
 --- The stretch is over: its line, when there was any input in it.
 function CrossPlay:touchLogEnd(why)
-    local ok, line = pcall(TouchLog.finish, os.time(), why)
+    local ok, line = pcall(function() return TouchLog.finish(CrossPlay.touchClock(), why, touchContext()) end)
     if ok and line then logger.info(line) end
 end
 
@@ -1295,7 +1316,7 @@ end
 function CrossPlay:onResume()
     if NativeWifi.active() then return end -- the firmware's Wi-Fi menu closing, not a wake
     self:noteBattery("wake")
-    self:touchLogBegin()
+    self:touchLogBegin("wake")
 end
 
 --- The X4 import leaves a book waiting until KOReader's statistics know it, which they do once it has been
@@ -2082,11 +2103,12 @@ function CrossPlay:addToMainMenu(menu_items)
                 sub_item_table = {
                     {
                         text = _("Send device log to server"),
-                        help_text = _("Sends KOReader's log to your server after Sync Books and on Wi-Fi connection (at most once every 30 minutes for that trigger, even with a book open). It can include book titles and network names. Battery diagnostics record page update counts, CPU time and occasional battery and light readings. They do not wake the reader or start Wi-Fi."),
+                        help_text = _("Sends KOReader's log to your server after Sync Books and on Wi-Fi connection (at most once every 30 minutes for that trigger, even with a book open). It can include book titles and network names. Battery diagnostics record page update counts, CPU time and occasional battery and light readings, and how the screen was touched each time the reader was awake (how many fingers, which kinds of gesture, button presses; counts only). They do not wake the reader or start Wi-Fi."),
                         checked_func = function() return self.settings.send_log end,
                         callback = function()
                             self.settings.send_log = not self.settings.send_log
                             CrossPlay.battery_trace = nil
+                            self:touchLogBegin("on") -- off: the touch counts stop at once; on: they start from here
                             self:save()
                         end,
                     },
