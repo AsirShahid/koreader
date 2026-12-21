@@ -71,6 +71,26 @@ elseif STEP == 2 then
         ok and tostring(Driver and Driver.model) or (tostring(Driver) .. (ok_h and "" or (" / inkview_h: " .. tostring(err_h)))))
     check("... the fork's, with the network UI fix", ok and type(Driver) == "table" and type(Driver.wasHiddenByNetworkUI) == "function"
         and Driver.network_ui_guard_s == 2)
+    -- The gesture detector fix (a tap beside a second contact that never came down; the Verta, Dec 21): in use,
+    -- it is the module this start's Input feeds, and it does what tools/crossplay/core/gesture_buddy_test.lua asks.
+    local GM = "device/gesturedetector"
+    check("the fixed gesture detector is in use", state and state.active[GM] ~= nil and (state.blocks[GM] or 0) == 1,
+        state and tostring(state.skipped[GM] or state.error))
+    local GD = require(GM)
+    local live = require("device").input.gesture_detector
+    check("this start's Input feeds that module (not one loaded before the fix)", live ~= nil and getmetatable(live) == GD)
+    do
+        local time = require("ui/time")
+        local input = { main_finger_slot = 0, disable_double_tap = true, setTimeout = function() end, clearTimeout = function() end }
+        local gd = GD:new{ screen = live.screen, input = input, active_contacts = {}, contact_count = 0, previous_tap = {} }
+        local s0, s1 = { slot = 0, id = 0, x = 300, y = 700, timev = time.ms(5000) }, { slot = 1, x = 640, y = 900, timev = time.ms(5020) }
+        local ok1 = pcall(gd.feedEvent, gd, { s0 })
+        local ok2 = pcall(gd.feedEvent, gd, { s1 })
+        s0.id, s0.timev = -1, time.ms(5080)
+        local ok3, ges = pcall(gd.feedEvent, gd, { s0 })
+        check("a tap beside a contact with no tracking id is a tap, not a crash", ok1 and ok2 and ok3 and type(ges) == "table"
+            and ges[1] and ges[1].ges == "tap", ok3 and tostring(ges and ges[1] and ges[1].ges) or tostring(ges))
+    end
     UIManager:scheduleIn(6, function()
         check("no restart this time (still running after 6 s, no notice)", not topIsNotice())
         require("device").screen:shot(SHOTS .. "/core-2-running.png")

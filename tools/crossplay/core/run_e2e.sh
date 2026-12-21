@@ -32,6 +32,8 @@ grep -q "CrossPlay CORE patch file installed; one restart to bring in: device/po
 run 2 0
 grep -q "CrossPlay CORE device/pocketbook/device: the fixed file is in use" "$SHOTS/core-2.log" \
   && echo "CHECK start 2 logged the fixed driver in use PASS" || { echo "CHECK start 2 logged the fixed driver in use FAIL"; rc=1; }
+grep -q "CrossPlay CORE device/gesturedetector: the fixed file is in use" "$SHOTS/core-2.log" \
+  && echo "CHECK start 2 logged the fixed gesture detector in use PASS" || { echo "CHECK start 2 logged the fixed gesture detector in use FAIL"; rc=1; }
 grep -q "one restart to bring in" "$SHOTS/core-2.log" && { echo "CHECK start 2 asks for no restart FAIL"; rc=1; } || echo "CHECK start 2 asks for no restart PASS"
 rm -f "$H/patches/1-crossplay-core.lua"
 run 3 0

@@ -9,3 +9,4 @@
 # module                     path                                      sha256 of upstream's file
 device/pocketbook/device     frontend/device/pocketbook/device.lua     da21dbb6e2b0bbf1ee0ff1138c031bb68735d9ac929ff47caafdbf8417fe1d60
 dispatcher                   frontend/dispatcher.lua                   ae5bd2e70a0f4155291df22c83c1381a77a6c66b36aa1b2575ede40ecc812108
+device/gesturedetector       frontend/device/gesturedetector.lua       eda71485de9e19b3487c71833e0d9b62a4cd56caa0d05b34a6256ccd1f5c6e34
