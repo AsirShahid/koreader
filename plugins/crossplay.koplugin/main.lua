@@ -1088,14 +1088,15 @@ function CrossPlay:importX4Stats(auto)
     end
 end
 
---- The device log, in the background: no cancel box, so it can go up with a book open too.
+--- The device log, in the background: no cancel box, so it can go up with a book open too. Returns true when it
+-- was started, or false and why not.
 function CrossPlay:uploadLogBackground()
     if self.settings.send_log then self:noteBattery("log") end
     pcall(ShelfLog.log, "upload") -- (a shelf setting changed since the last lines: it goes up with this log)
-    local args = self:logArgs()
-    if not args then return end
+    local args, why = self:logArgs()
+    if not args then return false, why end
     CrossPlay.last_log_upload = os.time()
-    Bg.start("log", function() return DevLog.upload(args) end, function(res, err)
+    return Bg.start("log", function() return DevLog.upload(args) end, function(res, err)
         res = res or { ok = false, err = err }
         if res.cursor then self.settings.log_cursor = res.cursor end
         self.settings.log_last = os.time()
@@ -1438,7 +1439,9 @@ function CrossPlay:scheduleLogUpload()
     local at = os.time()
     UIManager:scheduleIn(20, function()
         CrossPlay.log_scheduled = false
-        -- In the background, so a book may be open: nothing on screen takes a tap.
+        -- In the background, so a book may be open: nothing on screen takes a tap. (Sent meanwhile: the start
+        -- after an update's restart sends it sooner, SyncAll.logAfterRestart.)
+        if CrossPlay.last_log_upload and CrossPlay.last_log_upload >= at then return end
         if Bg.running("log") or not NetworkMgr:isOnline() or SyncAll.ranSince(at) then return end
         self:uploadLogBackground()
     end)

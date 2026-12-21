@@ -5,7 +5,9 @@
 #   tools/crossplay/syncall/run_update_e2e.sh [SHOTS]
 #   1  the install question comes before any stage; Install; the stages; the release goes in; KOReader restarts
 #      (exit code 85) with the run's summary kept
-#   2  the summary comes up by itself over the home screen, with the version that is running, and stays
+#   2  the summary comes up by itself over the home screen, with the version that is running, and stays; the
+#      device log goes up by itself with this start in it (to log_server.py, a stand-in for the sync server), and
+#      Turn Wi-Fi off waits for it
 #   3  nothing comes up again
 # SYNCUPDATE_MUTANT=last|nocarry runs the same checks on the code with that part taken out; each must fail.
 set -u
@@ -25,6 +27,18 @@ return {
     kinda = { home = false, navbar = false, library_header = false, ui_size = "standard", store_zlibrary = false, store_annas = false, auto_update_check = false },
 }
 EOF
+# The reader is signed in to a stand-in for the sync server that takes PUT /inbox/log, and KOReader's log
+# (crash.log on a reader) is the second start's own output, so what goes up after the restart can be read.
+LS="$SHOTS/log-server"
+rm -rf "$LS"
+python3 "$ROOT/tools/crossplay/syncall/log_server.py" "$LS" &
+LSPID=$!
+trap 'kill "$LSPID" 2>/dev/null' EXIT
+for _try in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do [ -s "$LS/port" ] && break; sleep 0.25; done
+[ -s "$LS/port" ] || { echo "$0: the stand-in log server did not start" >&2; exit 2; }
+mkdir -p "$H/settings"
+printf 'return { settings = { custom_server = "http://127.0.0.1:%s", username = "u", userkey = "k" } }\n' "$(cat "$LS/port")" > "$H/settings/kosync.lua"
+ln -s "$SHOTS/start-2.log" "$H/crash.log"
 DISP=${SYNCUPD_DISPLAY:+:$SYNCUPD_DISPLAY}
 D0=${DISP:-${KO_DISPLAY:-:$(( 500 + $$ % 400 ))}}
 rc=0
@@ -45,5 +59,14 @@ grep -q "CrossPlay SYNCALL update first: .* accepted and downloaded; installed a
 run 2 0
 grep -q "CrossPlay SYNCALL: back after the update's restart" "$SHOTS/start-2.log" \
   && echo "CHECK start 2 logged that it is back after the restart PASS" || { echo "CHECK start 2 logged that it is back after the restart FAIL"; rc=1; }
+# What the stand-in server got from the second start.
+B="$LS/bodies.jsonl"
+if [ -s "$B" ] && grep -q '"fw":"[^"]*CrossPlay ' "$B"; then echo "CHECK start 2 sent the device log by itself after the restart PASS ($(wc -l < "$B") part(s))"
+else echo "CHECK start 2 sent the device log by itself after the restart FAIL (the server got nothing)"; rc=1; fi
+if grep -q "CrossPlay: start plugins=" "$B" 2>/dev/null && grep -q "CrossPlay SYNCALL: back after the update's restart" "$B"; then
+  echo "CHECK ... with this start's own first lines in it PASS"
+else echo "CHECK ... with this start's own first lines in it FAIL"; rc=1; fi
+grep -q "CrossPlay SYNCALL: the device log, with this start in it: going up" "$SHOTS/start-2.log" \
+  && echo "CHECK start 2 logged that the log went up again PASS" || { echo "CHECK start 2 logged that the log went up again FAIL"; rc=1; }
 run 3 0
 if [ "$rc" = 0 ]; then rm -rf "$H"; echo "SYNCUPD E2E PASS"; else echo "SYNCUPD E2E FAIL (home kept at $H)"; exit 1; fi

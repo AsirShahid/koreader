@@ -87,7 +87,7 @@ update, installed only when missing or older than the pinned version (`crossplay
 | OPDS catalog, Calibre | Built into KOReader (OPDS, Calibre wireless). |
 | Screen margin 0, fewer full refreshes | Built in (margins down to 0; Screen > Full refresh rate). |
 | Weather on the sleep screen | Not ported (the Wallpapers app sets the sleep screen image instead). |
-| Device log sent to the server after syncs (firmware 2.1.0-ble.28) | `crossplay` plugin, `crossplay_devlog.lua`: KOReader's own `crash.log` goes to `PUT /inbox/log` with the progress sync login, after Sync Books and from the library when Wi-Fi is on (at most every 30 minutes, never with a book open). Tools > CrossPlay > Send device log to server (on by default) and Send device log now. See "Device log" below. |
+| Device log sent to the server after syncs (firmware 2.1.0-ble.28) | `crossplay` plugin, `crossplay_devlog.lua`: KOReader's own `crash.log` goes to `PUT /inbox/log` with the progress sync login, after Sync Books, as stage 7 of Sync & update, from the library when Wi-Fi is on (at most every 30 minutes, never with a book open), and once more 3 s after the restart that ends an update (see "Device log" below). Tools > CrossPlay > Send device log to server (on by default) and Send device log now. |
 
 ## Games and apps
 
@@ -139,7 +139,8 @@ feed cut at the budget, nothing due, a shelf request behind the box, a stall can
 The PocketBook launcher writes everything KOReader logs to `applications/koreader/crash.log` and keeps only
 its last 500 KB at each start (`tail -c 500000`, cut from the front). The plugin adds one `CrossPlay: start`
 line per start (plugin and KOReader versions, model, available memory) and sends what the server has not
-seen: at most five 32 KB parts per upload, each ending on a newline. The first upload sends the last 128 KB.
+seen: at most sixteen 32 KB parts per upload, each ending on a newline, which is all the launcher keeps over a
+start. The first upload sends the last 128 KB.
 
 The cursor (`log_cursor` in the `crossplay` setting) is the byte offset plus the 64 bytes ending there.
 After a trim those bytes are found again and the generation number bumps, so the server's duplicate check
@@ -147,12 +148,29 @@ After a trim those bytes are found again and the generation number bumps, so the
 away, the next part starts with a `[CROSSPLAY] the log was cut` note. The cursor only moves on an `ok`
 answer, so a failed or cancelled upload loses nothing.
 
-Server side: `reader-inbox` stores `state/device-logs/koreader-<model>.log` (`GET /inbox/log?dev=...&tail=N`).
+Around an update (queued after 0.5.10; Asir, Dec 21: "Why not have log upload both times"). It did go up both
+times on Dec 21: stage 7 of Sync & update at 12:02:21 from 0.5.7, and again at 12:03:06 from 0.5.9, 15 s after
+the update's restart, by the library's own timer (20 s after a start, when the network is still there). Neither
+brought the new version's start: the reader had not synced for two and a half days, each upload stopped at five
+parts (160 KB), and the two together ended at 09:39 of a log that ran to 12:03. Two things changed. One upload
+now brings the server up to date (sixteen parts; a part took about half a second on the Verta). And the start
+after the update's restart sends the log itself, in the background, when the run's summary comes up 3 s in
+(`SyncAll.logAfterRestart`), no longer only when the 20 s timer finds Wi-Fi still on: the summary's Turn Wi-Fi
+off, tapped sooner, used to take that away, and now waits until the log is through (`SyncAll.wifiOff`, 20 s at
+most). A start with a book open sends it too. The first-log job then has the new version's start within the hour
+of the sync that installed it.
+
+Server side: `reader-inbox` stores `state/device-logs/koreader-<model>.log` (`GET /inbox/log?dev=...&tail=N`);
+each part is headed `### <time> boot= fw= gen= from= up_ms=`, which says which version sent it and how long
+after its start.
 KOReader's Developer options > Enable debug logging adds detail to the same file.
 
-Tests: `tools/crossplay/devlog/run_test.sh` (pure logic, mutation-checked) and
-`tools/crossplay/devlog/devlog_e2e_test.lua` (headless, against a live reader-inbox: needs `DEVLOG_SERVER`,
-`DEVLOG_USER`, `DEVLOG_KEY`, `DEVLOG_FILE`).
+Tests: `tools/crossplay/devlog/run_test.sh` (pure logic, mutation-checked; 63 checks, nine of them the upload
+loop over a real file with a stand-in for the network: 0.5.10's file fails six, "5 parts, 336250 left"),
+`tools/crossplay/syncall/run_update_e2e.sh` (three real starts; the second sends the log by itself to
+`log_server.py`, a stand-in for the sync server, with its own start line in it, and Turn Wi-Fi off waits; 0.5.10's
+code fails six of these checks) and `tools/crossplay/devlog/devlog_e2e_test.lua` (headless, against a live
+reader-inbox: needs `DEVLOG_SERVER`, `DEVLOG_USER`, `DEVLOG_KEY`, `DEVLOG_FILE`).
 
 ## Core fixes
 

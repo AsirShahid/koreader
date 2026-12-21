@@ -5,7 +5,8 @@
 --      has run; Install; the stages run with nothing more to answer; the release goes in after them and KOReader
 --      really restarts (exit code 85), with the run's summary kept in the settings
 --   2  the start after it: the summary comes up over the home screen by itself, says what the stages did and which
---      version is running, and stays until it is tapped away
+--      version is running, and stays until it is tapped away; the device log has gone up again by itself (the run
+--      sent it before the release was in place), and Turn Wi-Fi off waits for a log that is still going up
 --   3  the start after that: nothing comes up
 -- GitHub, the download and the stages are stand-ins (the stages themselves: sync_all_test); the plugins folder the
 -- "release" goes into is a folder of this test, so the tree is not touched.
@@ -184,11 +185,43 @@ local function stepTwo()
             and text:find("problem", 1, true) == nil, (text:gsub("\n", " | ")))
         local carry = (G_reader_settings:readSetting("crossplay") or {}).sync_all_carry
         check("[2] shown once: it is no longer kept", carry == nil)
+        -- Turn Wi-Fi off, tapped while the log is still going up: Wi-Fi stays on until it is through.
+        local SyncAll = require("crossplay_syncall")
+        local Bg, WifiSaver = require("crossplay_bg"), require("crossplay_wifisaver")
+        local real_running, real_off, real_wait = Bg.running, WifiSaver.off, SyncAll.LOG_WAIT_S
+        local going, offs = true, 0
+        Bg.running = function(name) if name == "log" then return going end return real_running(name) end
+        WifiSaver.off = function() offs = offs + 1 return true end
+        check("[2] the summary offers to turn Wi-Fi off", box.ok_text == "Turn Wi-Fi off" and type(box.ok_callback) == "function", tostring(box.ok_text))
+        if type(box.ok_callback) == "function" then
+            box.ok_callback()
+            check("[2] Turn Wi-Fi off, tapped while the log is going up, leaves Wi-Fi on", offs == 0, tostring(offs))
+            UIManager:scheduleIn(1.6, function()
+                check("[2] ... for as long as the log takes", offs == 0, tostring(offs))
+                going = false
+                UIManager:scheduleIn(1.2, function()
+                    check("[2] ... and turns it off once the log is through", offs == 1, tostring(offs))
+                    box.ok_callback()
+                    check("[2] with no log going up Wi-Fi goes off at once", offs == 2, tostring(offs))
+                    going = true
+                    SyncAll.LOG_WAIT_S = 1
+                    box.ok_callback()
+                    UIManager:scheduleIn(3.2, function()
+                        check("[2] a log that does not end holds Wi-Fi on no longer than the longest wait", offs == 3, tostring(offs))
+                        Bg.running, WifiSaver.off, SyncAll.LOG_WAIT_S = real_running, real_off, real_wait
+                    end)
+                end)
+            end)
+        end
         -- The home screen needs a moment more than the box: wait for it, then look at what is on top.
         UIManager:scheduleIn(9, function()
             local at2, still = summary()
             local home_at, home = homeScreen()
             check("[2] it stays until it is tapped away (9 s later it is still there)", still == box)
+            local cp = FM.instance and FM.instance.crossplay
+            local result = cp and tostring(cp.settings.log_result) or "no CrossPlay"
+            check("[2] the device log went up by itself after the restart", result:find("^sent %d+ KB in %d+ part") ~= nil
+                and not result:find("^sent 0 KB") and type(cp.settings.log_cursor) == "table", result)
             check("[2] the home screen is up underneath it, the summary on top", home_at ~= nil and at2 ~= nil and at2 > home_at
                 and at2 == #UIManager._window_stack, tostring(home) .. " at " .. tostring(home_at) .. ", summary at " .. tostring(at2)
                 .. " of " .. #UIManager._window_stack)

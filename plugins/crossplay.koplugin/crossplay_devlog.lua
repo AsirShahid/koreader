@@ -21,7 +21,11 @@ local DevLog = {}
 
 DevLog.FINGERPRINT_BYTES = 64
 DevLog.CHUNK_BYTES = 32 * 1024
-DevLog.MAX_CHUNKS = 5
+-- One upload brings the server up to date with all the launcher keeps of crash.log over a start (500 KB). It was
+-- 5 parts (160 KB) until 0.5.10: on Dec 21 2026 the Verta had not synced for two and a half days, and its two
+-- uploads a minute apart (the sync's, and the one after the update's restart) ended at 09:39 of a log that ran
+-- to 12:03, with the new version's start in the part that stayed on the reader. A part took half a second there.
+DevLog.MAX_CHUNKS = 16
 -- The server refuses bodies over 96 KiB; JSON escaping can grow text, so stay well under.
 DevLog.MAX_BODY_BYTES = 90 * 1024
 -- The first upload ever, or one after the place was lost, starts this far from the end.

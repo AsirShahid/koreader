@@ -91,6 +91,72 @@ do
     check(#c == 8192, "a long line is cut at the limit")
 end
 
+-- upload: the file and the loop are real, the network is a stand-in that keeps what it was sent.
+do
+    local sent, fail_at = {}, nil
+    package.loaded["rapidjson"] = { encode = function(t) sent.pending = t; return t.log end }
+    package.loaded["crossplay_net"] = { putJSON = function()
+        if fail_at and #sent + 1 == fail_at then return nil, "connection refused" end
+        sent[#sent + 1] = { from = sent.pending.from, gen = sent.pending.gen, log = sent.pending.log }
+        return { ok = true }
+    end }
+    local path = os.tmpname()
+    local function put(text) local fh = assert(io.open(path, "wb")); fh:write(text); fh:close() end
+    local function upload(cursor)
+        return DevLog.upload({ path = path, cursor = cursor, creds = { server = "http://x", username = "u", userkey = "k" },
+            dev = "koreader-test", fw = "test", boot = 1 })
+    end
+    local function joined(from_part)
+        local t, at, gapless = {}, sent[from_part or 1] and sent[from_part or 1].from, true
+        for i = from_part or 1, #sent do
+            if sent[i].from ~= at then gapless = false end
+            at = at + #sent[i].log
+            t[#t + 1] = sent[i].log
+        end
+        return table.concat(t), gapless
+    end
+    local never = { gen = 3, offset = 0, fp = "" }
+
+    -- All the launcher keeps of crash.log over a start (tail -c 500000) in one upload.
+    local kept = lines(12000):sub(1, 500000)
+    put(kept)
+    local r = upload(never)
+    local text, gapless = joined()
+    check(r.ok and r.remaining == 0 and r.cursor.offset == #kept, "upload: a reader 500 KB behind is up to date after one upload"
+        .. string.format("  [%d parts, %d left]", r.chunks or -1, r.remaining or -1))
+    check(text == kept and gapless and r.sent_bytes == #kept, "upload: ... every byte once, in order, each part starting where the last ended")
+    check(r.chunks <= DevLog.MAX_CHUNKS and DevLog.MAX_CHUNKS * (DevLog.CHUNK_BYTES - 256) >= 500000,
+        "upload: the parts of one upload cover the 500,000 bytes the launcher keeps, lines kept whole")
+    check(r.cursor.gen == 3 and r.cursor.fp == kept:sub(-DevLog.FINGERPRINT_BYTES), "upload: the place it left off is the end of the file")
+
+    -- Nothing new: nothing is sent.
+    local before = #sent
+    r = upload(r.cursor)
+    check(r.ok and r.chunks == 0 and r.sent_bytes == 0 and #sent == before, "upload: nothing new sends nothing")
+
+    -- More than one upload's worth (a long run without a restart): the rest goes with the next, no gap, no repeat.
+    sent = {}
+    local long = lines(16000)
+    put(long)
+    r = upload(never)
+    check(r.ok and r.chunks == DevLog.MAX_CHUNKS and r.remaining == #long - r.cursor.offset and r.remaining > 0,
+        "upload: a longer log stops at the most parts of one upload and says what is left")
+    local r2 = upload(r.cursor)
+    text, gapless = joined()
+    check(r2.ok and r2.remaining == 0 and text == long and gapless, "upload: ... and the next one goes on from there to the end")
+
+    -- A part that does not get through: the place stays at the last part the server took.
+    sent, fail_at = {}, 3
+    r = upload(never)
+    check(r.ok == false and r.chunks == 2 and r.cursor.offset == #sent[1].log + #sent[2].log, "upload: a part that fails leaves the place after the last one taken")
+    fail_at = nil
+    r2 = upload(r.cursor)
+    text, gapless = joined()
+    check(r2.ok and text == long:sub(1, r2.cursor.offset) and gapless, "upload: ... and the next upload repeats nothing")
+    os.remove(path)
+    package.loaded["rapidjson"], package.loaded["crossplay_net"] = nil, nil
+end
+
 check(DevLog.deviceName("PB635") == "koreader-pb635", "device name from model")
 check(DevLog.deviceName("PocketBook Verta (PB635)") == "koreader-pocketbook-verta-pb635", "device name sanitised")
 check(DevLog.deviceName(nil) == "koreader-reader", "device name fallback")

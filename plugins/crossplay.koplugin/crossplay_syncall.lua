@@ -32,7 +32,8 @@ Dispatcher action crossplay_sync_all), with ONE Wi-Fi question (NativeWifi.runMa
                ready yet) is made again. No update: the summary says the version is the newest; an update the
                reader declines is named in the summary. The restart leaves no time for the summary, so it is
                kept in the settings and shown when KOReader is back (SyncAll.afterRestart), with a line that
-               says which version is running now.
+               says which version is running now. The log goes up a second time then, in the background: stage 7
+               sent it before the release was in place, so the new version's first start was not in it.
 
 A stage that fails or is stopped does not stop the ones after it. The stages report into one closing summary instead
 of a box each. When this action is what turned Wi-Fi on, the summary offers to turn it off right away
@@ -59,6 +60,7 @@ local SyncAll = {
     ASK_S = 60,                -- the install question at the start waits this long, then the sync goes on without it
     CARRY_S = 600,             -- a summary kept over the update's restart is shown when KOReader is back this soon
     CARRY_SHOW_S = 3,          -- ... this long after the start, once the home screen is up
+    LOG_WAIT_S = 20,           -- Turn Wi-Fi off waits this long at most for a log that is going up
     running = false,
     pending_until = nil,
     last = nil,                -- { lines = { {id, label, state, text} }, wifi_by_us, seconds }
@@ -569,13 +571,41 @@ function SyncAll.showSummary(last)
             text = text .. "\n\n" .. _("Wi-Fi was turned on for this sync."),
             ok_text = _("Turn Wi-Fi off"),
             cancel_text = _("Keep Wi-Fi on"),
-            ok_callback = function() require("crossplay_wifisaver").off("sync complete") end,
+            ok_callback = function() SyncAll.wifiOff("sync complete") end,
         })
     else
         -- (after the update's restart nobody may be looking: it stays until it is tapped away)
         UIManager:show(require("ui/widget/infomessage"):new{ text = text,
             timeout = (problems == 0 and not last.keep) and 8 or nil })
     end
+end
+
+--- The summary's Turn Wi-Fi off: at once, or as soon as a log that is going up in the background is through
+-- (after the update's restart, SyncAll.logAfterRestart), at most LOG_WAIT_S later.
+function SyncAll.wifiOff(why)
+    local Bg = require("crossplay_bg")
+    local WifiSaver = require("crossplay_wifisaver")
+    if not Bg.running("log") then return WifiSaver.off(why) end
+    local t0 = os.time()
+    logger.info("CrossPlay SYNCALL: Wi-Fi goes off when the device log is through")
+    local function wait()
+        if Bg.running("log") and os.time() - t0 < SyncAll.LOG_WAIT_S then return UIManager:scheduleIn(0.5, wait) end
+        WifiSaver.off(why)
+    end
+    UIManager:scheduleIn(0.5, wait)
+    return false
+end
+
+--- Back after the update's restart: the log goes up again, in the background, while Wi-Fi is still on from the
+-- run. Stage 7 sent it before the release was put in place, so this start, the first of the new version, was not
+-- in it; until now that only went up when the library's own timer (20 s after a start) still found the network,
+-- which the summary's Turn Wi-Fi off, tapped sooner, took away. Returns what it did, for the log.
+function SyncAll.logAfterRestart(cp)
+    if not cp.settings.send_log or not SyncAll.profile(cp.settings).log then return "off" end
+    if require("crossplay_bg").running("log") then return "already going up" end
+    if not require("ui/network/manager"):isOnline() then return "no network; it goes up with the next sync" end
+    local started, why = cp:uploadLogBackground()
+    return started and "going up" or ("not sent: " .. tostring(why))
 end
 
 --- A run that ended in the update's restart: its summary, kept in the settings for the start that follows.
@@ -621,6 +651,8 @@ function SyncAll.afterRestart(cp, opts)
     logger.info(string.format("CrossPlay SYNCALL: back after the update's restart (%d s); CrossPlay %s; showing the run's summary",
         age, VERSION))
     UIManager:scheduleIn(SyncAll.CARRY_SHOW_S, function()
+        local okl, what = pcall(SyncAll.logAfterRestart, cp)
+        logger.info("CrossPlay SYNCALL: the device log, with this start in it: " .. tostring(okl and what or ("failed: " .. tostring(what))))
         local wifi = carry.wifi_by_us and require("ui/network/manager"):isWifiOn() and true or false
         SyncAll.last = { lines = carry.lines, wifi_by_us = wifi, seconds = tonumber(carry.seconds) or 0, keep = true }
         SyncAll.showSummary(SyncAll.last)
