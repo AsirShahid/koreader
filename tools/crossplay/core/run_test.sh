@@ -135,18 +135,23 @@ if ges "$KO/$GES" stock; then say "ok   upstream's gesture detector crashes as t
 else grep -E '^(CHECK FAIL|GESTURE BUDDY)|luajit:' "$T/ges.log"; say "FAIL upstream's gesture detector no longer shows the bug (is the fix upstream?)"; fail=1; fi
 if ges "$KO/$GES" fixed; then say "FAIL the fixed checks pass on upstream's gesture detector: they test nothing"; fail=1
 else say "ok   upstream's gesture detector fails the fixed checks ($(grep -c '^CHECK FAIL' "$T/ges.log") of them)"; fi
-python3 - "$ROOT/$GES" "$T/ges_mutant.lua" <<'PY'
+python3 - "$ROOT/$GES" "$T/ges_mutant.lua" "$T/ges_mutant2.lua" <<'PY'
 import sys
 s = open(sys.argv[1]).read()
-old = "    if not buddy_contact.initial_tev then\n        return false\n    end\n\n    local time_diff0"
+old = "    if buddy_contact.id == -1 or not buddy_contact.initial_tev then\n        return false\n    end\n\n    local time_diff0"
 assert s.count(old) == 1, "the fix is not where the mutant expects it"
 open(sys.argv[2], "w").write(s.replace(old, "    if not buddy_contact.initial_tev then\n        buddy_contact.initial_tev = deepCopyEv(buddy_contact.current_tev)\n    end\n\n    local time_diff0"))
+open(sys.argv[3], "w").write(s.replace(old, "    if not buddy_contact.initial_tev then\n        return false\n    end\n\n    local time_diff0"))
 PY
 if [ $? != 0 ]; then say "FAIL the gesture detector mutant could not be made"; fail=1
 elif ges "$T/ges_mutant.lua" fixed; then say "FAIL mutant 'records an initial_tev for the buddy instead of saying no' passes"; fail=1
 elif grep -q "^CHECK FAIL B and it is the tap it was" "$T/ges.log"; then
   say "ok   mutant 'records an initial_tev for the buddy instead of saying no' fails ($(grep -c '^CHECK FAIL' "$T/ges.log") checks: a two-finger tap nobody made)"
 else say "FAIL that mutant fails, but not on the tap: $(grep -E '^CHECK FAIL|luajit:' "$T/ges.log" | head -3)"; fail=1; fi
+if ges "$T/ges_mutant2.lua" fixed; then say "FAIL mutant 'says no only while the initial_tev is missing' passes"; fail=1
+elif grep -q "^CHECK FAIL I a second quick tap beside it" "$T/ges.log" && grep -q "^CHECK FAIL J the finger's quick tap" "$T/ges.log"; then
+  say "ok   mutant 'says no only while the initial_tev is missing' fails ($(grep -c '^CHECK FAIL' "$T/ges.log") checks: quick taps beside a contact that never came down)"
+else say "FAIL that mutant fails, but not on the quick taps: $(grep -E '^CHECK FAIL|luajit:' "$T/ges.log" | head -3)"; fail=1; fi
 
 [ "$fail" = 0 ] && echo "CORE TESTS PASS" || echo "CORE TESTS FAIL"
 exit "$fail"

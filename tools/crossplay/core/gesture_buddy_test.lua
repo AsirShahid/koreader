@@ -16,13 +16,21 @@ How a contact gets there without an initial_tev (read from the files, played her
     down and no initial_tev.
   * The finger in slot 0 lifts. Contact:tapState asks isTwoFingerTap about the buddy, which reads its initial_tev.
 
-Every other place that reads a buddy's initial_tev calls buddy_contact:setState first, whose safety net records one.
+The crashes of Dec 21 each followed "Restoring user input handling" (Input:inhibitInput, which also calls
+resetState: a book opening inhibits input), so the desync is not only a matter of sleep.
+
+The pan paths record an initial_tev for the buddy before they read it (setState's safety net). That safety net,
+and newContact's for a buddy that arrived first ("recorded an initial_tev out of order for buddy slot", 7 times in
+3 minutes of his own use on Dec 12), give such a buddy a start it never had: copied from a later frame, so it
+looks like a quick, immobile contact, and every quick tap beside it was a two-finger tap. The fix therefore asks
+for the tracking id of a real contact down, not only for an initial_tev.
 
     GESTURES=/abs/gesturedetector.lua EXPECT=fixed|stock luajit gesture_buddy_test.lua
 
 EXPECT=stock states what upstream's file does (the crash, with the device log's own words); EXPECT=fixed what the
-fork's file must do. run_test.sh runs both, the fixed expectations against upstream's file, and against a variant
-that records an initial_tev for the buddy instead of saying no (a two-finger tap nobody made); those must fail.
+fork's file must do. run_test.sh runs both, the fixed expectations against upstream's file, and against two
+variants: one that records an initial_tev for the buddy instead of saying no, and one that only says no while the
+initial_tev is missing (both: a two-finger tap nobody made); those must fail.
 ]]
 
 require("setupkoenv")
@@ -156,6 +164,53 @@ do
         check("upstream: the same crash however long the finger was down", a and b and not c
             and tostring(gc):find("attempt to index field 'initial_tev' (a nil value)", 1, true) ~= nil, tostring(gc))
     end
+end
+
+-- 3b. The id-less contact stays where it is (no frame of its own after the first tap): the first tap's fallback
+-- recorded a start for it (setState's safety net), the same instant as its last frame, so it looks like a quick,
+-- immobile second finger to the next quick tap.
+if FIXED then
+    local t = rig()
+    t:resetState()
+    local a = t:frame(0, { [0] = { id = 0, x = 300, y = 700 } })
+    local b = t:frame(20, { [1] = { x = 640, y = 900 } })
+    local c, gc = t:frame(60, { [0] = { id = -1 } })
+    local d, gd = t:frame(200, { [0] = { id = 0, x = 320, y = 710 } })
+    local e, ge = t:frame(60, { [0] = { id = -1 } })
+    check("I a second quick tap beside it, while it has not moved, is a tap too (it never came down: no two-finger tap)",
+        a and b and c and d and e and names(gc) == "tap" and names(gd) == "touch" and names(ge) == "tap" and ge[1].pos.x == 320,
+        e and (names(gc) .. " | " .. names(gd) .. " | " .. names(ge)) or tostring(ge))
+end
+
+-- 4. The other order, the one behind "recorded an initial_tev out of order for buddy slot" in his own use: the
+-- id-less contact is there first, then a finger taps. Upstream makes a two-finger tap of it; no crash either way.
+do
+    local t = rig()
+    t:resetState()
+    local a, ga = t:frame(0, { [1] = { x = 640, y = 900 } })
+    local b, gb = t:frame(20, { [0] = { id = 0, x = 300, y = 700 } })
+    local stray = t.gd:getContact(1)
+    check("setup: the id-less contact came first, the finger second; newContact recorded a start for the first out of order",
+        a and b and names(ga) == "" and names(gb) == "touch" and stray ~= nil and stray.id == -1 and stray.initial_tev ~= nil,
+        a and b and (names(ga) .. " | " .. names(gb)) or tostring(a and gb or ga))
+    local c, gc = t:frame(60, { [0] = { id = -1 } })
+    if FIXED then
+        check("J the finger's quick tap beside it is a tap where the finger was", c and names(gc) == "tap" and gc[1].pos.x == 300,
+            c and names(gc) or tostring(gc))
+    else
+        check("upstream: that tap is sent as a two-finger tap nobody made", c and names(gc) == "two_finger_tap", c and names(gc) or tostring(gc))
+    end
+end
+
+-- 5. Two real fingers, the second down first: still a two-finger tap (the id is what tells them apart).
+do
+    local t = rig()
+    local a = t:frame(0, { [1] = { id = 1, x = 640, y = 900 } })
+    local b = t:frame(10, { [0] = { id = 0, x = 300, y = 700 } })
+    local c, gc = t:frame(80, { [0] = { id = -1 } })
+    local d, gd = t:frame(10, { [1] = { id = -1 } })
+    check("K two real fingers, the second slot down first: a two-finger tap", a and b and c and d and names(gc) == "two_finger_tap"
+        and t:count() == 0, c and d and (names(gc) .. " | " .. names(gd) .. " left=" .. t:count()) or tostring(c and gd or gc))
 end
 
 print(string.format("GESTURE BUDDY %s: %d checks, %d failed (%s expectations)", failed == 0 and "PASS" or "FAIL", checks, failed, EXPECT))

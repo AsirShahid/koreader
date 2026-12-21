@@ -288,10 +288,13 @@ end
 function Contact:isTwoFingerTap(buddy_contact)
     local gesture_detector = self.ges_dec
 
-    -- NOTE: A buddy that never saw a contact down has no initial_tev (c.f., Contact:setState), and cannot be
-    --       the other half of a two-finger tap. E.g., on PB after a resume: InkView still tracks a second contact,
-    --       so its slot comes back with a position but no tracking id, and it stays in initialState.
-    if not buddy_contact.initial_tev then
+    -- NOTE: A buddy that never saw a contact down cannot be the other half of a two-finger tap: it has no tracking id
+    --       (c.f., Contact:initialState), and its initial_tev is either missing, or was recorded out of order from
+    --       a later frame (c.f., Contact:setState & GestureDetector:newContact), which makes it look like a quick,
+    --       immobile contact to the checks below. E.g., on PB after Input:resetState (a resume, or input inhibited
+    --       while a document opens): InkView still tracks a second contact, so its slot comes back with a position
+    --       but no tracking id, and it stays in initialState.
+    if buddy_contact.id == -1 or not buddy_contact.initial_tev then
         return false
     end
 
