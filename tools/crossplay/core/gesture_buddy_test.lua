@@ -22,7 +22,7 @@ resetState: a book opening inhibits input), so the desync is not only a matter o
 The pan paths record an initial_tev for the buddy before they read it (setState's safety net). That safety net,
 and newContact's for a buddy that arrived first ("recorded an initial_tev out of order for buddy slot", 7 times in
 3 minutes of his own use on Dec 12), give such a buddy a start it never had: copied from a later frame, so it
-looks like a quick, immobile contact, and every quick tap beside it was a two-finger tap. The fix therefore asks
+looks like a quick, immobile contact, and a quick tap beside it was a two-finger tap. The fix therefore asks
 for the tracking id of a real contact down, not only for an initial_tev.
 
     GESTURES=/abs/gesturedetector.lua EXPECT=fixed|stock luajit gesture_buddy_test.lua
