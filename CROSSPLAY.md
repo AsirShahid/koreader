@@ -148,7 +148,7 @@ After a trim those bytes are found again and the generation number bumps, so the
 away, the next part starts with a `[CROSSPLAY] the log was cut` note. The cursor only moves on an `ok`
 answer, so a failed or cancelled upload loses nothing.
 
-Around an update (queued after 0.5.10; Asir, Dec 21: "Why not have log upload both times"). It did go up both
+Around an update (0.5.11; Asir, Dec 21: "Why not have log upload both times"). It did go up both
 times on Dec 21: stage 7 of Sync & update at 12:02:21 from 0.5.7, and again at 12:03:06 from 0.5.9, 15 s after
 the update's restart, by the library's own timer (20 s after a start, when the network is still there). Neither
 brought the new version's start: the reader had not synced for two and a half days, each upload stopped at five
