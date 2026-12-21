@@ -19,8 +19,14 @@ in his own use. This counts what such a rule can be set from, and changes nothin
   pagekeys otherkeys         button presses
   pages      page updates
   busiest    the most gestures and button presses in one clock minute
+  rush       the most fingers that came down in one clock minute
+  crowd      the most frames with two or more fingers down in one clock minute
+  minutes    clock minutes with a gesture or a button press in them
   pauses     gaps of PAUSE_S seconds or more between one input and the next (a page being read)
   grid       where the gestures were: a 3 x 3 grid of the screen as it is turned, row by row
+
+The three "in one clock minute" numbers are there because a rule will look at the last minutes, not at a whole
+stretch: the highest a minute of his own use ever reaches is the line a rule has to stay above.
 
 No timer, no setting written, no battery or sensor read. A frame costs a few integer operations; a line is
 written at a sleep and at most every EVERY_S seconds. Stretches without any input write nothing.
@@ -57,7 +63,8 @@ function TouchLog.begin(now)
         down = {}, ndown = 0, touch_from = nil,
         tap = 0, swipe = 0, hold = 0, pan = 0, multi = 0,
         pagekeys = 0, otherkeys = 0, pages = 0,
-        minute = nil, in_minute = 0, busiest = 0, pauses = 0,
+        minute = nil, in_minute = 0, busiest = 0, minutes = 0, pauses = 0,
+        frame_minute = nil, contacts_in_minute = 0, crowd_in_minute = 0, rush = 0, crowd = 0,
         grid = { 0, 0, 0, 0, 0, 0, 0, 0, 0 },
     }
     return TouchLog.state
@@ -71,7 +78,10 @@ local function input(st, now)
     if now - st.last_input >= TouchLog.PAUSE_S then st.pauses = st.pauses + 1 end
     st.last_input = now
     local minute = math.floor(now / 60)
-    if minute ~= st.minute then st.minute, st.in_minute = minute, 0 end
+    if minute ~= st.minute then
+        st.minute, st.in_minute = minute, 0
+        st.minutes = st.minutes + 1
+    end
     st.in_minute = st.in_minute + 1
     if st.in_minute > st.busiest then st.busiest = st.in_minute end
 end
@@ -81,7 +91,10 @@ end
 function TouchLog.frame(tevs)
     local st = TouchLog.state
     if not st or type(tevs) ~= "table" then return end
-    local stamp
+    -- Every slot of a frame carries the frame's time (Input sets it on all of them before feeding the detector).
+    local stamp = tevs[1] and tevs[1].timev
+    local minute = type(stamp) == "number" and math.floor(stamp / 6e7) or nil
+    if minute ~= st.frame_minute then st.frame_minute, st.contacts_in_minute, st.crowd_in_minute = minute, 0, 0 end
     for i = 1, #tevs do
         local tev = tevs[i]
         local slot = tev.slot
@@ -95,13 +108,18 @@ function TouchLog.frame(tevs)
                 st.down[slot] = true
                 st.ndown = st.ndown + 1
                 st.contacts = st.contacts + 1
+                st.contacts_in_minute = st.contacts_in_minute + 1
+                if st.contacts_in_minute > st.rush then st.rush = st.contacts_in_minute end
             end
         end
-        stamp = stamp or tev.timev
     end
     st.frames = st.frames + 1
     local n = st.ndown
     if n >= 3 then st.three = st.three + 1 elseif n == 2 then st.two = st.two + 1 end
+    if n >= 2 then
+        st.crowd_in_minute = st.crowd_in_minute + 1
+        if st.crowd_in_minute > st.crowd then st.crowd = st.crowd_in_minute end
+    end
     if n > st.most then st.most = n end
     if n > 0 then
         if not st.touch_from then st.touch_from = stamp end
@@ -153,10 +171,11 @@ end
 --- The line for the stretch so far, ended by `why` ("sleep", "awake").
 function TouchLog.line(st, now, why)
     return string.format("CrossPlay TOUCH awake=%d end=%s contacts=%d touching=%.1f two=%d three=%d most=%d frames=%d "
-        .. "tap=%d swipe=%d hold=%d pan=%d multi=%d pagekeys=%d otherkeys=%d pages=%d busiest=%d pauses=%d grid=%s",
+        .. "tap=%d swipe=%d hold=%d pan=%d multi=%d pagekeys=%d otherkeys=%d pages=%d "
+        .. "busiest=%d rush=%d crowd=%d minutes=%d pauses=%d grid=%s",
         math.max(0, now - st.t0), why, st.contacts, st.touching / 1e6, st.two, st.three, st.most, st.frames,
-        st.tap, st.swipe, st.hold, st.pan, st.multi, st.pagekeys, st.otherkeys, st.pages, st.busiest, st.pauses,
-        table.concat(st.grid, ","))
+        st.tap, st.swipe, st.hold, st.pan, st.multi, st.pagekeys, st.otherkeys, st.pages,
+        st.busiest, st.rush, st.crowd, st.minutes, st.pauses, table.concat(st.grid, ","))
 end
 
 --- A stretch that goes on: its line so far, once every EVERY_S seconds, or nil. Called with each input.

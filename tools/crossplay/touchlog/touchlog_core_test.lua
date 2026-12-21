@@ -68,10 +68,25 @@ eq(st.ndown, 0, "frames: all lifted in one frame")
 eq(st.touching, (500 + 100 + 100) * 1000, "frames: touching time adds up")
 TouchLog.frame({ set(s0, { id = -1 }, 5200) })
 eq(st.ndown, 0, "frames: a second lift of the same slot does not go below zero")
+eq(st.rush, 5, "rush: all five fingers so far came down in the same clock minute of the frames' own time")
+eq(st.crowd, 3, "crowd: three frames with two or more down in that minute")
+-- The next clock minute of the frames' time: counted afresh, the highest minute is kept.
+TouchLog.frame({ set(s0, { id = 0, x = 300, y = 700 }, 61000), set(s1, { id = 1, x = 640, y = 900 }, 61000) })
+TouchLog.frame({ set(s0, { id = -1 }, 61100), set(s1, { id = -1 }, 61100) })
+eq(st.contacts, 7, "frames: two more fingers a minute later")
+eq(st.rush, 5, "rush: the busier minute is kept")
+eq(st.crowd, 3, "crowd: the busier minute is kept")
+eq(st.two, 3, "frames: one more frame with two down")
 -- A broken frame cannot raise.
 TouchLog.frame(nil)
 TouchLog.frame({ {} })
-eq(st.frames, 13, "frames: a frame with a slot table without a slot is still a frame, a nil frame is not")
+eq(st.frames, 15, "frames: a frame with a slot table without a slot is still a frame, a nil frame is not")
+local quiet = TouchLog.begin(T0)
+TouchLog.frame({ set(s0, { id = 0, x = 1, y = 1 }, 0), set(s1, { id = 1, x = 2, y = 2 }, 0) })
+s0.timev, s1.timev = nil, nil
+TouchLog.frame({ s0, s1 })
+eq(quiet.rush == 2 and quiet.crowd == 1, true, "frames without a time are counted, only not by the minute")
+TouchLog.state = st
 
 -- Gestures.
 local W, H = 1072, 1448
@@ -117,6 +132,7 @@ eq(st.otherkeys, 2, "keys: the others")
 TouchLog.page(); TouchLog.page(); TouchLog.page()
 eq(st.pages, 3, "pages")
 eq(st.busiest, 22, "busiest: everything so far was in the first clock minute (18 gestures, 4 keys)")
+eq(st.minutes, 1, "minutes: one clock minute with input so far")
 eq(st.pauses, 0, "pauses: none yet, every input came within 10 s of the one before")
 TouchLog.key("RPgFwd", T0 + 19)
 eq(st.pauses, 1, "pauses: 10 s without input, then an input")
@@ -126,19 +142,20 @@ TouchLog.key("RPgFwd", T0 + 61)
 TouchLog.key("RPgFwd", T0 + 62)
 eq(st.busiest, 24, "busiest: the first minute had two more (at 19 s and 28 s); the second has two")
 eq(st.pauses, 2, "pauses: the gap over the minute boundary")
+eq(st.minutes, 2, "minutes: two clock minutes with input")
 
 -- The line.
 eq(TouchLog.due(T0 + 599), nil, "due: nothing before EVERY_S")
 local line = TouchLog.due(T0 + 600)
-eq(line, "CrossPlay TOUCH awake=600 end=awake contacts=5 touching=0.7 two=2 three=1 most=3 frames=13 tap=5 swipe=2 hold=1 pan=1 multi=9 "
-    .. "pagekeys=6 otherkeys=2 pages=3 busiest=24 pauses=2 grid=14,0,1,0,1,0,0,0,1", "due: the line of a stretch that goes on")
-eq(#line < 260, true, "the line is short enough for the log (under 260 characters)")
+eq(line, "CrossPlay TOUCH awake=600 end=awake contacts=7 touching=0.8 two=3 three=1 most=3 frames=15 tap=5 swipe=2 hold=1 pan=1 multi=9 "
+    .. "pagekeys=6 otherkeys=2 pages=3 busiest=24 rush=5 crowd=3 minutes=2 pauses=2 grid=14,0,1,0,1,0,0,0,1", "due: the line of a stretch that goes on")
+eq(#line < 280, true, "the line is short enough for the log (under 280 characters)")
 eq(TouchLog.due(T0 + 601), nil, "due: once, then not again for EVERY_S")
 eq(TouchLog.due(T0 + 1199), nil, "due: counted from the last line")
 eq(TouchLog.due(T0 + 1200) ~= nil, true, "due: again after EVERY_S")
 eq(st.lines, 2, "lines written so far")
 local last = TouchLog.finish(T0 + 1250)
-eq(last:match("^CrossPlay TOUCH awake=1250 end=sleep contacts=5 ") ~= nil, true, "finish: the whole stretch, ended by the sleep")
+eq(last:match("^CrossPlay TOUCH awake=1250 end=sleep contacts=7 ") ~= nil, true, "finish: the whole stretch, ended by the sleep")
 eq(TouchLog.state, nil, "finish: counting stops")
 eq(TouchLog.finish(T0 + 1260), nil, "finish: the second view's Suspend adds nothing")
 

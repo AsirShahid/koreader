@@ -139,7 +139,9 @@ UI:scheduleIn(2, function()
             and field(line, "most") == 2 and field(line, "pagekeys") == 1 and field(line, "otherkeys") == 1 and field(line, "pages") == 1
             and field(line, "tap") == st.tap, line)
         check("... and how long the reader was awake", (field(line, "awake") or 0) >= 40 and (field(line, "awake") or 0) <= 60, line)
-        check("... in one short line", line ~= nil and #line < 260 and not line:find("\n", 1, true), line and tostring(#line))
+        check("... in one short line", line ~= nil and #line < 280 and not line:find("\n", 1, true), line and tostring(#line))
+        check("... with the highest minute of fingers and of two at once",
+            field(line, "rush") == 3 and field(line, "crowd") == 1 and (field(line, "minutes") or 0) >= 1, line)
         check("counting stops at the sleep", TouchLog.state == nil)
         fingerDown(0, 4, 100, 100)
         report()
