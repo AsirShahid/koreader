@@ -135,6 +135,15 @@ UIManager:scheduleIn(1.0, function()
         UIManager:sendEvent(Event:new("KeyPress", Key:new("Back", {})))
         check("Back leaves it there too", top() == box and G_reader_settings:readSetting("crossplay_boot_mode") == "keep")
         Device.input:inhibitInputUntil(false) -- the box holds input off for a moment when it comes up; not here
+        -- Home (Button shortcuts closes the window in front with it) and the Close the firmware's shutdown sends
+        -- to every window put the question away without an answer: nothing written, asked again next time.
+        UIManager:broadcastEvent(Event:new("Close"))
+        check("a Close from outside puts the question away without choosing Use PocketBook",
+            top() ~= box and G_reader_settings:readSetting("crossplay_boot_mode") == "keep" and DeviceHome.failedStart() == true,
+            tostring(G_reader_settings:readSetting("crossplay_boot_mode")))
+        check("... and the next start asks again", DeviceHome.afterFailedStart() == true and top() ~= box
+            and tostring(top().text):find("did not finish", 1, true) ~= nil)
+        UIManager:forceRePaint()
     end
     shot("failed-start"); press(top(), 1)
     check("Use PocketBook: nothing armed, the preference says off, not asked again",

@@ -321,7 +321,7 @@ end
 -- a start out of PocketBook's desktop still does not put the shortcut back by itself.
 function Home.afterFailedStart()
     if not Home.failedStart() then return false end
-    UIManager:show(ConfirmBox:new{
+    local box = ConfirmBox:new{
         text = _("The last start straight into KOReader did not finish, so the reader now starts in PocketBook (with PocketBook's lock picture instead of your wallpapers).\n\nStart straight into KOReader again?"),
         ok_text = _("Start in KOReader"), cancel_text = _("Use PocketBook"),
         -- One of the two buttons: a tap beside the box or Back would otherwise be "Use PocketBook" for good, and
@@ -339,7 +339,16 @@ function Home.afterFailedStart()
             remember("off")
             logger.info("CrossPlay DEVHOME: direct startup left off after a start that did not finish (Use PocketBook)")
         end,
-    })
+    }
+    -- Whatever else closes the box (the Home button, a Close sent to every window when the firmware shuts down)
+    -- is not an answer: ConfirmBox's own onClose would call cancel_callback, which is "Use PocketBook" for good.
+    -- The box goes away, nothing is written, and the next start asks again.
+    function box:onClose()
+        logger.info("CrossPlay DEVHOME: the question was put away without an answer; the next start asks again")
+        UIManager:close(self)
+        return true
+    end
+    UIManager:show(box)
     return true
 end
 
