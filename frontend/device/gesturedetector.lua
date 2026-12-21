@@ -288,6 +288,13 @@ end
 function Contact:isTwoFingerTap(buddy_contact)
     local gesture_detector = self.ges_dec
 
+    -- NOTE: A buddy that never saw a contact down has no initial_tev (c.f., Contact:setState), and cannot be
+    --       the other half of a two-finger tap. E.g., on PB after a resume: InkView still tracks a second contact,
+    --       so its slot comes back with a position but no tracking id, and it stays in initialState.
+    if not buddy_contact.initial_tev then
+        return false
+    end
+
     local time_diff0 = self.current_tev.timev - self.initial_tev.timev
     if time_diff0 < 0 then
         time_diff0 = time.huge
