@@ -4,7 +4,7 @@
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 SHOTS=${1:-$(mktemp -d)}
-mkdir -p "$SHOTS" && SHOTS=$(cd "$SHOTS" && pwd) || SHOTS=
+mkdir -p "$SHOTS" && SHOTS=$(cd "$SHOTS" && pwd -P) || SHOTS=
 [ -n "$SHOTS" ] && [ "$SHOTS" != / ] || { echo "$0: no output directory" >&2; exit 2; }
 rm -rf "$SHOTS"/*.sdr
     python3 - "$SHOTS/book.epub" <<'EOF'

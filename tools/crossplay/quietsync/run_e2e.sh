@@ -4,7 +4,7 @@
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 SHOTS=${1:-$(mktemp -d)}
-mkdir -p "$SHOTS" && SHOTS=$(cd "$SHOTS" && pwd) || SHOTS=
+mkdir -p "$SHOTS" && SHOTS=$(cd "$SHOTS" && pwd -P) || SHOTS=
 [ -n "$SHOTS" ] && [ "$SHOTS" != / ] || { echo "$0: no output directory" >&2; exit 2; }
 rm -f "$SHOTS/netagent.calls"
 # A rebuilt fixture has a new MD5; an old sidecar would keep the old one (KOReader caches it there).
