@@ -11,7 +11,9 @@ in his own use. This counts what such a rule can be set from, and changes nothin
              pocket never sleeps, and a crash loses what was only in memory)
   contacts   fingers that came down
   touching   seconds with at least one finger down
-  two three  input frames with two, and with three or more, fingers down at once; most = the most at once
+  two three  input frames with two, and with three or more, fingers down at once; most = the most at once.
+             (PocketBook reports a finger other than the first as lifted only when all are, so these count
+             frames until the last finger is up: what KOReader's gesture detector sees, not more.)
   frames     input frames in all
   tap swipe hold pan multi   gestures KOReader made of them (multi: any two-finger gesture)
   pagekeys otherkeys         button presses
