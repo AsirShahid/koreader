@@ -1230,8 +1230,9 @@ end
 --- CrossPlay's input router, which never consumes. `kind`: "start", "wake", or "on" (the log switched on).
 function CrossPlay:touchLogBegin(kind)
     local ok, err = pcall(function()
+        -- Tried again at the next wake while there is no gesture detector to count on.
+        if not TouchLog.installed then TouchLog.install(require("device"), CrossPlay.touchClock) end
         if not CrossPlay.touch_log_wired then
-            TouchLog.install(require("device"))
             require("crossplay_input").observe("touchlog", function(event, handler)
                 if not TouchLog.state or (handler ~= "onGesture" and handler ~= "onKeyPress") then return end
                 local line = TouchLog.event(event, handler, CrossPlay.touchClock(), touchSize, touchContext)

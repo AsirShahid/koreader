@@ -2,7 +2,7 @@
 How the screen was touched while the reader was awake: one `CrossPlay TOUCH` line per awake stretch (0.5.10).
 
 Why. On Dec 21 2026 the Verta woke in a pocket 36 s after it was locked. The log has the next 19 minutes (touches,
-menus, three crashes, 98% to 94%); at 12:02 it was at 42%. A lock that fires when "the touches are not a person
+menus, three crashes, 98% to 94%); his photo of 12:02 shows 42%, and what happened between is not in the log. A lock that fires when "the touches are not a person
 reading" needs to know what reading looks like, and nothing in the log said: the lines that were there (rotation
 menus closed by a tap outside, gesture warnings) reached the same counts in his own use. This counts what such a
 rule can be set from, and changes nothing the reader does:
@@ -33,10 +33,11 @@ rule can be set from, and changes nothing the reader does:
              one and the next (a page being read); the quiet after the last one is not one
   first      seconds from the wake to the first gesture or button press (-1: none)
   key        seconds from the wake to the first page button or Home press (-1: none)
-  before     fingers that came down before that press (all of them when there was none)
+  before     fingers that came down before that press was handled (all of them when there was none; a finger
+             in the same batch of input as the press counts as before it)
   early      the first EARLY_S seconds, as contacts,frames with two or more fingers,gestures,page buttons (taken
-             at the first gesture or button press after them, or at the line): what a rule that decides soon
-             after a wake has to go by
+             before the first frame, gesture or button press after them is counted, or at the line): what a
+             rule that decides soon after a wake has to go by
   grid       where the gestures were: a 3 x 3 grid of the screen as it is turned, row by row
   kind       start (KOReader started), wake, or on (the log was switched on); then what the caller adds
              (direct or app start, book or library)
@@ -79,7 +80,7 @@ function TouchLog.begin(now, kind)
     TouchLog.state = {
         t0 = now, last_line = now, last_input = now, lines = 0, kind = kind or "wake",
         contacts = 0, noid = 0, touching = 0, cut = 0, resets = 0, two = 0, three = 0, most = 0, frames = 0,
-        down = {}, ndown = 0, last_stamp = nil, gen = nil,
+        down = {}, ndown = 0, last_stamp = nil, gen = nil, frame_origin = nil,
         tap = 0, swipe = 0, hold = 0, pan = 0, multi = 0,
         pagekeys = 0, otherkeys = 0, pages = 0,
         minute = nil, in_minute = 0, busiest = 0, minutes = 0, pauses = 0,
@@ -119,7 +120,9 @@ end
 --- One input frame as Input feeds it to the gesture detector: the slot tables that changed in this frame
 -- ({ slot =, id =, x =, y =, timev = }; id -1 is a lift, timev in microseconds). `gen` is Input's table of
 -- slots: Input:resetState makes a new one, and whatever was down then is not known to be down any more.
-function TouchLog.frame(tevs, gen)
+-- `clock` (a function, the caller's seconds) is asked once a stretch, at its first frame: from there the frames'
+-- own times say how far into the stretch a frame is, so `early` is kept before a later frame is counted.
+function TouchLog.frame(tevs, gen, clock)
     local st = TouchLog.state
     if not st or type(tevs) ~= "table" then return end
     if gen ~= st.gen then
@@ -129,6 +132,13 @@ function TouchLog.frame(tevs, gen)
     -- Every slot of a frame carries the frame's time (Input sets it on all of them before feeding the detector).
     local stamp = tevs[1] and tevs[1].timev
     if type(stamp) ~= "number" then stamp = nil end
+    if stamp and not st.early then
+        if not st.frame_origin and type(clock) == "function" then
+            local now = clock()
+            if type(now) == "number" then st.frame_origin = stamp - (now - st.t0) * 1e6 end
+        end
+        if st.frame_origin and stamp - st.frame_origin >= TouchLog.EARLY_S * 1e6 then st.early = early(st) end
+    end
     local minute = stamp and math.floor(stamp / 6e7) or nil
     if minute ~= st.frame_minute then st.frame_minute, st.contacts_in_minute, st.crowd_in_minute = minute, 0, 0 end
     -- The time since the frame before, when a finger was down through it.
@@ -243,7 +253,7 @@ function TouchLog.event(event, handler, now, size, context)
         local ges = event and event.args and event.args[1]
         if type(ges) ~= "table" then return nil end
         -- A motion that goes on (a pan, the contact-down touch) is not counted, but a line can come due with it.
-        if KIND[ges.ges] then
+        if KIND[ges.ges] and not ges.from_focus_navigation then
             local w, h
             if type(size) == "function" then w, h = size() end
             TouchLog.gesture(ges, now, w, h)
@@ -260,16 +270,16 @@ function TouchLog.event(event, handler, now, size, context)
 end
 
 --- Counts the frames: the gesture detector's feedEvent is called with every input frame. Ours runs first, in a
--- pcall, so it sees the frame as the driver delivered it and can neither fail nor change what follows. Returns
--- true when installed (once).
-function TouchLog.install(Device)
+-- pcall, so it sees the frame as the driver delivered it and can neither fail nor change what follows. `clock`:
+-- see TouchLog.frame. Returns true when installed (once).
+function TouchLog.install(Device, clock)
     if TouchLog.installed then return false end
     local input = Device and Device.input
     local gd = input and input.gesture_detector
     if type(gd) ~= "table" or type(gd.feedEvent) ~= "function" then return false end
     local feed = gd.feedEvent
     gd.feedEvent = function(self, tevs, ...)
-        if TouchLog.state then pcall(TouchLog.frame, tevs, input.ev_slots) end
+        if TouchLog.state then pcall(TouchLog.frame, tevs, input.ev_slots, clock) end
         return feed(self, tevs, ...)
     end
     TouchLog.installed = true

@@ -40,6 +40,7 @@ mutant "a line with every input" "s.replace('now - st.last_line < TouchLog.EVERY
 mutant "a reset of Input's slots is not noticed" "s.replace('    if gen ~= st.gen then', '    if false then')" "reset: a finger after a reset is a new contact"
 mutant "a long gap with a finger down is added to the time" "s.replace('if gap < TouchLog.GAP_S * 1e6 then st.touching = st.touching + gap else st.cut = st.cut + 1 end', 'st.touching = st.touching + gap')" "gap: a gap of more than GAP_S"
 mutant "a two-finger motion is counted with every move" "s.replace('pinch = \"multi\", spread = \"multi\", rotate = \"multi\",', 'pinch = \"multi\", spread = \"multi\", rotate = \"multi\", inward_pan = \"multi\",')" "gestures: a two-finger motion that goes on"
+mutant "the first two minutes are only closed by a gesture or a key" "s.replace('        if st.frame_origin and stamp - st.frame_origin >= TouchLog.EARLY_S * 1e6 then st.early = early(st) end\n', '')" "early: a finger that first comes down after EARLY_S is not in it"
 mutant "the first two minutes are not kept apart" "s.replace('    if not st.early and now - st.t0 >= TouchLog.EARLY_S then st.early = early(st) end\n', '')" "early: kept at the first input after EARLY_S"
 [ "$fail" = 0 ] && echo "TOUCHLOG TESTS PASS" || echo "TOUCHLOG TESTS FAIL"
 exit "$fail"

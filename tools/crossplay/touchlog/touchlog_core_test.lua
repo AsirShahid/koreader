@@ -200,6 +200,31 @@ do
     eq(l:match(" first=%-1 key=%-1 before=1 early=1,0,0,0 ") ~= nil, true, "a stretch of frames only: no first input, no key, everything before it  [" .. l .. "]")
 end
 
+-- The first two minutes by the frames' own clock: the caller's clock is asked once, at the stretch's first frame.
+do
+    local e = TouchLog.begin(T0)
+    local now, asked = T0 + 300, 0
+    local function clock() asked = asked + 1; return now end
+    TouchLog.frame({ set(s0, { id = 1, x = 1, y = 1 }, 900000) }, nil, clock)
+    eq(e.early, "0,0,0,0", "early: a finger that first comes down after EARLY_S is not in it")
+    TouchLog.frame({ set(s0, { id = -1 }, 900100) }, nil, clock)
+    TouchLog.gesture({ ges = "tap", pos = { x = 1, y = 1 } }, T0 + 300, W, H)
+    local l = TouchLog.finish(T0 + 310)
+    eq(l:match(" contacts=1 .* tap=1 .* first=300 key=%-1 before=1 early=0,0,0,0 ") ~= nil, true, "early: ... nor is its tap  [" .. l .. "]")
+    e = TouchLog.begin(T0)
+    now = T0 + 100
+    TouchLog.frame({ set(s0, { id = 1, x = 1, y = 1 }, 500000) }, nil, clock)
+    TouchLog.frame({ set(s0, { id = -1 }, 500100) }, nil, clock)
+    now = T0 + 999 -- not asked again: the frames' own times say how far in they are
+    TouchLog.frame({ set(s0, { id = 2, x = 1, y = 1 }, 519000) }, nil, clock)
+    eq(e.early, nil, "early: 119 s in, still open")
+    TouchLog.frame({ set(s0, { x = 2, y = 2 }, 521000), set(s1, { id = 3, x = 9, y = 9 }, 521000) }, nil, clock)
+    eq(e.early, "2,0,0,0", "early: kept before the first frame after EARLY_S is counted")
+    eq(e.contacts == 3 and e.two == 1, true, "early: ... which is counted in the totals")
+    eq(asked, 2, "early: the caller's clock was asked once in each stretch")
+    TouchLog.stop()
+end
+
 -- Input resets its slots (KOReader inhibits input while a book opens, at a lock and a wake): a lift in between is
 -- never fed. What was down is forgotten, not carried into the next touch.
 do
@@ -244,7 +269,8 @@ TouchLog.event({ args = { { ges = "pan", pos = { x = 1, y = 1 } } } }, "onGestur
 eq(st.tap, 1, "event: one tap")
 eq(st.grid[1], 1, "event: placed on the grid")
 eq(st.pagekeys + st.otherkeys, 1, "event: a press is a press, its repeat and release are not")
-eq(sized, 1, "event: the screen is asked for its size for a gesture that is counted, not for keys or moves")
+TouchLog.event({ args = { { ges = "tap", from_focus_navigation = true, pos = { x = 1, y = 1 } } } }, "onGesture", T0 + 2, counted_size)
+eq(sized, 1, "event: the screen is asked for its size for a gesture that is counted, not for keys, moves or taps the keys synthesise")
 eq(TouchLog.event({ args = { {} } }, "onPageUpdate", T0 + 700, size), nil, "event: something that is not an input never writes a line")
 local asked = 0
 local due = TouchLog.event({ args = { { ges = "pan", pos = { x = 1, y = 1 } } } }, "onGesture", T0 + 700, size,

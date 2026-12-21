@@ -204,6 +204,7 @@ UI:scheduleIn(2, function()
             string.format("resets %d contacts %d down %d two %d most %d", st.resets, st.contacts, st.ndown, st.two, st.most))
         check("... and the two minutes between are not counted as touching", st.touching == 1e6 and st.cut == 0,
             string.format("touching %s cut %d", tostring(st.touching), st.cut))
+        check("... and the finger that came down after the first two minutes is not in them", st.early == "1,0,0,0", tostring(st.early))
 
         -- 9. The firmware's Wi-Fi menu closing is not a wake.
         local NW = require("crossplay_nativewifi")
