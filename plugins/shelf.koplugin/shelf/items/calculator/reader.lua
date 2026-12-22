@@ -91,7 +91,7 @@ function Reader.lines(hl)
     local text = st and st.text
     if type(text) ~= "string" or #text > Reader.MAX_CHARS then return nil end
     -- (crengine's word under the finger can come with the space after it)
-    local trimmed = text:match("^%s*(.-)%s*$")
+    local trimmed = Units.trim(text)
     if trimmed == "" then return nil end
     if hasSpace(trimmed) then
         local lines, found = Units.selectionLines(trimmed)
