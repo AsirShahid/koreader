@@ -10,21 +10,23 @@ Pure Lua, no KOReader modules. Two users:
 What is read: a number and a unit after it, attached ("8km", "84F"), after a space of any kind ("8 km") or after
 a hyphen ("a ten-mile walk").
 
-  * Numbers: digits with thousands commas (or the no-break and thin spaces of typeset books; a plain space is
-    not read as one), a decimal point, comma or raised dot, fractions ("3 1/2", "3/16", "1-1/4", the fraction
+  * Numbers: digits with thousands commas (or the no-break and thin spaces of typeset books and the Swiss
+    1'200; a plain space is not read as one), a decimal point, comma or raised dot, fractions ("3 1/2", "3/16", "1-1/4", the fraction
     signs, raised over lowered digits), powers of ten ("2.0 x 10^-3"), a sign ("-5", the real minus with or
     without a space after it, "minus five", "5+ miles"), and English number words ("twenty-five", "a hundred",
     "three score", "half a", "two and a half", "a mile and a half", "three quarters of a", "five-eighths of a",
-    "ninety-nine point five", "point six", "a couple of", "a single"). A symbol of two letters or more may
+    "ninety-nine point five", "point six", "nought point nought five", "a mile and three quarters", "a couple of",
+    "a single"). A symbol of two letters or more may
     follow a number in words ("thirty-five mph").
   * Read together: feet with inches, pounds with ounces, stone with pounds, metres with centimetres ("5 ft 10 in",
-    5'10", 6' 10 1/2", 6'-8", "five foot ten", "12 st 7 lb", "8st7lb", "one metre eighty tall"); a length per second, minute or hour as a speed ("5 meters per
+    5'10", 6' 10 1/2", 6'-8", "five foot ten", "12 st 7 lb", "8st7lb", "a stone and two pounds", "one metre eighty tall"); a length per second, minute or hour as a speed ("5 meters per
     second", "km/h", "km h-1", "miles an hour", "a 70-mile-an-hour gale", "500 fpm"); two numbers before one unit,
     or two measurements joined by "to", as a range ("5-10 km", "from 2 m to 3 m", "a two- to three-mile walk").
-  * Several measurements that share a unit, each on its own: the sides of a size ("8 by 10 inches",
-    "10-by-14-foot"), the two pressures of a blood pressure ("120/80 mmHg"), a list ("9, 12 and 15 cm").
+  * Several numbers that share a unit, each converted, on one line: the sides of a size ("8 by 10 inches",
+    "10-by-14-foot"), the two pressures of a blood pressure ("120/80 mmHg = 16/10.7 kPa"), a list ("9, 12 and
+    15 cm").
   * A temperature that is a difference ("rose by 2 C", "10 C warmer", "up 2 F", a plus-or-minus, a Greek delta,
-    "within 0.3 C of", "above preindustrial levels") is a change: 2 C is then 3.6 F. "ten below zero Fahrenheit" is -10.
+    "within 0.3 C of", "above preindustrial levels", "deviation: -0.6 C", "6 C apart", "2 C of warming") is a change: 2 C is then 3.6 F. "ten below zero Fahrenheit" is -10.
   * The British unit where the text names it ("long tons", "imperial pints", "9 imp. gal.", "4 pints (British)");
     otherwise the American one, with the British figure in brackets ("2 pints = 946 mL (UK: 1.14 L)").
   * A quantity shared out over things is still the quantity ("5 kg per person", "1,680 kJ per serving").
@@ -45,24 +47,27 @@ What is left alone on purpose:
     12E", "flat 23C", "Figure 2F", "[18F]", "F-16C", "112-108 F", "A 72F presented with", "a 6F sheath",
     "BI-RADS 4C", "a charge of 3 C"). The cost: "we hiked in 95F for six hours" is not read.
   * A unit that is also a word, after a bare "a" or a small number in words, without a sign that it measures:
-    "two feet were numb", "a foot in the door", "a yard sale", "a ton of bricks", "thanks a ton", "three Cups",
+    "two feet were numb", "a foot in the door", "a yard sale", "a ton of bricks", "a ton of excuses" (a ton after
+    a bare "a" only before a material: "a ton of coal"), "thanks a ton", "three Cups",
     "tied two knots", "on all four feet", "3 yards had pools". "two feet deep", "a mile away", "a pint of milk"
     and "a two-foot drop" are read.
   * A unit's name inside a name or a title: "one Miles Davis record", "Three Mile Island", "Six Feet Under".
   * A symbol that means something else where it stands: "2h 15m", "10m readers", "9 g turns", "18 kt gold",
     "a 12-bar blues", "1 bar of soap", "12 pt type", "pt. 2", "a 3-pt shot", "5 pounds in cash", "a 5 K run",
     "2 K+ ions", "8 FT attempts" (free throws), "5 mM" (millimolar), "aged 3y 8m", "pain 7/10 in bed", "four stone
-    pillars", a lap time or arcseconds written with primes.
+    pillars", "one pound fifty", "two pounds in loose change", "a figure-eight knot", "the 5 m's of marketing", a lap
+    time or arcseconds written with primes, the 5' and 3' ends of a nucleic acid, "the 89' of play".
   * A unit that goes on into one this file does not know ("5 g/dL", "6 L/100 km", "2 L per minute", "80 mL h-1",
-    "60 kW h", "m/s squared", "N·m"), money ("$5m"), a number after a slash, minutes and seconds of arc, a temperature colder than absolute
+    "1.5 g kg-1 day-1", "160 lb-ft", "60 kW h", "m/s squared", "N·m"), money ("$5m"), a number after a slash, minutes and seconds of arc, a temperature colder than absolute
     zero, and a number in the paragraph above.
   * Milligrams and other units that only move a decimal point are for the Calculator. Lab values (mg/dL, mmol/L)
     need the analyte and are not converted.
 
-These rules came out of three rounds of blind test cases written by a second model that had not seen this file
-(tools/crossplay/shelf/tests/units_blind_cases_*.lua, each with its honest first score: on the third round's 511
-sure cases the first version of this file passed 62 %, the version after two rounds 93 %). The word lists below
-are short on purpose: they cover the common cases, not every one, and a new round would still find some.
+These rules came out of four rounds of blind test cases written by a second model that had not seen this file
+(tools/crossplay/shelf/tests/units_blind_cases_*.lua, each with its honest first score). The fourth round was
+held out: on its 497 sure cases the first version of this file passed 66 %, the versions after one, two and
+three rounds 88 %, 93 % and 95 %. So expect about one unusual phrasing in twenty to be missed or misread; the
+word lists below are short on purpose, and a new round would still find some.
 ]]
 
 local Units = {}
@@ -475,6 +480,40 @@ function Units.describe(m)
     return line
 end
 
+local JOIN = { x = " \195\151 ", ["/"] = "/", [","] = ", " }
+
+--- One line for numbers that share a unit (Units.find gives them the same `list`): "120/80 mmHg = 16/10.7 kPa",
+-- "8 x 10 in = 20.3 x 25.4 cm" (with the multiplication sign), "9, 12, 15 cm = 3.54, 4.72, 5.91 in". All of
+-- them in the first unit that fits the largest. Nil where there is no such unit.
+function Units.describeList(members)
+    local u = members[1].unit
+    local list = TARGETS[u.id]
+    if not list and u.cat == "speed" then list = u.metric and { "mph" } or { "km/h" } end
+    if not list then return nil end
+    local size = 0
+    for _i, m in ipairs(members) do size = math.max(size, math.abs(toBase(u, m.lo))) end
+    local target
+    for _i, spec in ipairs(list) do
+        local id, min, max = spec, nil, nil
+        if type(spec) == "table" then id, min, max = spec[1], spec.min, spec.max end
+        if id ~= "ft_in" and U[id] and (not min or size >= min) and (not max or size < max) then
+            target = U[id]
+            break
+        end
+    end
+    if not target then return nil end
+    local f = u.cat == "temperature" and fmtTemp or Units.fmt
+    local ins, outs = {}, {}
+    for i, m in ipairs(members) do
+        ins[i] = fmtIn(m.lo)
+        outs[i] = f(fromBase(target, toBase(u, m.lo)))
+    end
+    local sep = JOIN[members[1].list.sep] or ", "
+    if sep == ", " and #members == 2 then sep = " and " end -- "the 5 and 10 km races"
+    return table.concat(ins, sep) .. " " .. labelOf(u, ins[#ins], true) .. " = "
+        .. table.concat(outs, sep) .. " " .. labelOf(target, outs[#outs])
+end
+
 -- ---------------------------------------------------------------------------
 -- Reading text: characters
 -- ---------------------------------------------------------------------------
@@ -518,7 +557,9 @@ local function clean(text)
         local ch = text:match("^[%z\1-\127\194-\244][\128-\191]*", p) or text:sub(p, p)
         map[p] = n + 1
         local put = ch
-        if REMOVED[ch] then
+        if (ch == "'" or ch == "\226\128\153") and text:sub(p - 1, p - 1):match("%d") and text:match("^%d%d%d%f[%D]", p + #ch) then
+            put = "" -- the Swiss thousands mark: 1'200 m (inches after feet are never three digits)
+        elseif REMOVED[ch] then
             put = ""
         elseif REWRITTEN[ch] then
             put = REWRITTEN[ch]
@@ -690,7 +731,7 @@ end
 
 local ONES = { zero = 0, one = 1, two = 2, three = 3, four = 4, five = 5, six = 6, seven = 7, eight = 8, nine = 9, ten = 10,
     eleven = 11, twelve = 12, thirteen = 13, fourteen = 14, fifteen = 15, sixteen = 16, seventeen = 17, eighteen = 18,
-    nineteen = 19 }
+    nineteen = 19, nought = 0, naught = 0 }
 local TENS = { twenty = 20, thirty = 30, forty = 40, fifty = 50, sixty = 60, seventy = 70, eighty = 80, ninety = 90 }
 local BIG = { thousand = 1e3, million = 1e6, billion = 1e9 }
 local PART = { half = 1 / 2, halves = 1 / 2, quarter = 1 / 4, quarters = 1 / 4, third = 1 / 3, thirds = 1 / 3,
@@ -727,6 +768,14 @@ local function andAPart(s, p)
     if not (q and w == "and") then return nil end
     q = skipJoin(s, j)
     w, j = wordAt(s, q or j)
+    if q and w and ONES[w] and ONES[w] >= 2 and ONES[w] <= 9 then -- "and three quarters", "and two thirds"
+        local q2 = skipJoin(s, j)
+        local w2, j2 = wordAt(s, q2 or j)
+        if q2 and w2 and PART[w2] and w2:sub(-1) == "s" and ONES[w] * PART[w2] < 1 and not letterAt(s, j2) then
+            return ONES[w] * PART[w2], j2
+        end
+        return nil
+    end
     if not (q and (w == "a" or w == "an" or w == "one")) then return nil end
     q = skipJoin(s, j)
     w, j = wordAt(s, q or j)
@@ -1114,6 +1163,7 @@ names("kPa", "kilopascal", "kilopascals")
 names("atm", "atmosphere", "atmospheres")
 names("psi", "pounds per square inch", "pound per square inch")
 names("mmHg", "millimeters of mercury", "millimetres of mercury")
+names("hPa", "hectopascal", "hectopascals", "millibar", "millibars")
 names("inHg", "inches of mercury", "inch of mercury", "inches hg")
 names("cmH2O", "centimeters of water", "centimetres of water")
 names("mmH2O", "millimeters of water", "millimetres of water")
@@ -1182,7 +1232,7 @@ symbols("hPa", "hpa", "mbar")
 symbols("bar", "=bar")
 symbols("atm", "=atm")
 symbols("psi", "psi", "p.s.i", "lb/in\194\178", "lb/in2", "lbs/in\194\178", "lbs/in2", "lbf/in\194\178", "lbf/in2", "lb/sq in", "lb/sq. in")
-symbols("mmHg", "mmhg", "mm hg")
+symbols("mmHg", "mmhg", "mm hg", "mm of mercury", "mm mercury")
 symbols("inHg", "inhg", "in. hg", "in hg", "in.hg", "in of mercury", "in. of mercury")
 symbols("cmH2O", "cmh2o", "cm h2o", "cmh\226\130\130o", "cm h\226\130\130o", "cm of water", "cm water")
 symbols("mmH2O", "mmh2o", "mm h2o", "mmh\226\130\130o", "mm h\226\130\130o", "mm of water", "mm water")
@@ -1197,6 +1247,11 @@ table.sort(SYMBOLS, function(a, b)
 end)
 
 local NOT_AFTER_A = { st = true, kn = true } -- "a stone wall", "a knot in the rope"
+local TONS = { ton = true, t = true, long_ton = true, ton_us = true }
+local TON_OF = set("coal coke steel iron ore grain wheat corn rice sugar salt flour hay straw sand gravel cement concrete timber "
+    .. "wood copper lead tin zinc gold silver rock stone earth soil dirt clay ice snow water fuel oil cargo freight ballast "
+    .. "explosives tnt dynamite ammunition supplies food fish meat potatoes rubble scrap metal aluminium aluminum uranium "
+    .. "carbon waste garbage rubbish manure fertilizer fertiliser cotton wool paper ash asphalt bitumen cocaine ivory")
 local AREA_OF = { cm = "cm2", m = "m2", km = "km2", ["in"] = "in2", ft = "ft2", yd = "yd2", mi = "mi2" }
 local VOLUME_OF = { cm = "cm3", m = "m3", ["in"] = "in3", ft = "ft3", yd = "yd3" }
 local METRIC_LENGTH = { mm = true, cm = true, m = true, km = true }
@@ -1221,6 +1276,9 @@ local STONE_THINGS = set("wall walls pillar pillars step steps house houses cott
     .. "barn barns fence fences path paths stair stairs gate gates post posts marker markers tablet tablets circle circles lions")
 local MUSIC_AFTER = set("blues chorus intro solo phrase riff melody rest progression verse bridge section pattern loop vamp break")
 local POWER_OF_TWO = { [2] = true, [4] = true, [8] = true, [16] = true, [32] = true, [64] = true }
+local COMPOUND_AFTER = set("ft lb lbs lbf in m h hr")
+local NUCLEIC = set("utr end ends terminus termini untranslated cap splice flanking overhang phosphate hydroxyl exonuclease "
+    .. "primer strand region")
 local HAVE = set("had have has")
 local COUNTED_BEFORE = set("all both his her its their my your our hind front bare")
 local TIMED = set("time times lap laps split splits pace clocked timed record finished")
@@ -1260,7 +1318,7 @@ local MONEY_IN = set("cash change notes coins silver gold banknotes")
 local MONEY_EACH = set("year week month day head annum night hour")
 local MONEY_BEFORE = set("paid pay pays paying cost costs costing owe owes owed worth spent spend spends earn earns earned charge "
     .. "charged charges fined price priced salary wage wages rent fee lent lend borrowed borrow")
-local KNOT_BEFORE = set("tie tied ties tying untie untied unties untying knotted")
+local KNOT_BEFORE = set("tie tied ties tying untie untied unties untying knotted figure")
 local KNOT_AFTER = set("rope cord string lace shoelace hair thread yarn tie")
 local CUP_BEFORE = set("washed wash washing rinsed dried drying broke broken smashed dropped bought buy stacked carried won win wins winning")
 local CUP_AFTER = set("saucers saucer plates mugs glasses bowls")
@@ -1288,7 +1346,9 @@ local CHANGE = set("rise rose risen rises rising increase increases increased in
     .. "raised raising lowered lowering gain gained vary varies varied jump jumped climbed plunged dipped")
 local CHANGE_NOUN = set("rise increase drop fall decrease change difference swing variation gain loss jump")
 local FILLER = set("about around nearly roughly some almost another extra further approximately only just a")
-local CHANGE_AFTER = set("warmer cooler colder hotter higher lower rise increase drop fall change difference swing")
+local CHANGE_AFTER = set("warmer cooler colder hotter higher lower rise increase drop fall change difference swing apart")
+local CHANGE_LABEL = set("deviation deviations anomaly anomalies offset drift bias error uncertainty tolerance")
+local CHANGE_OF = set("warming cooling heating change difference")
 local BASELINE = set("normal average usual baseline ambient expected preindustrial pre seasonal")
 local GAP_NOUN = set("gap difference spread margin swing")
 
@@ -1383,7 +1443,7 @@ local function temperatureAt(s, p, num)
             or anyIn(wordsBefore(s, num.s, 6), TEMPERATURE_CUES) or anyIn(nxt4, TEMPERATURE_CUES)
             or anyIn(wordsBefore(s, num.s, 4), CHANGE) or CHANGE_AFTER[nxt[1] or ""] -- "rose by 2 C", "5 C warmer"
             or s:find("\194\176", 1, true) ~= nil or select(2, s:gsub("%d%s?[CF]%f[%W]", "")) >= 2
-            or select(2, s:gsub("%a+", "")) <= 2
+            or select(2, s:gsub("%a+", "")) <= 1
         if not said then return nil end
     end
     return id, after, bare
@@ -1406,6 +1466,7 @@ local function perTimeAt(s, p)
             if s:sub(j, j + 2) == Units.MINUS and s:sub(j + 3, j + 4) == "\194\185" then return TIME[t], j + 5 end
         end
     end
+    if s:sub(p, p + 1) == ". " and wordAt(s, p + 2) == "per" then p = p + 1 end -- "ft. per sec."
     local q = skipSpaces(s, p)
     if s:sub(p, p) == "." and s:sub(p + 1, p + 1) == "/" then q = p + 1 end -- "in./hr."
     local slash = s:sub(q, q) == "/"
@@ -1430,8 +1491,23 @@ end
 -- True when the text at p makes what was read so far part of a unit this file does not know:
 -- "/dL", "/100 km", " per minute", " squared", a dot and another unit.
 local measureAfter -- (defined below; goesOn looks one measurement ahead)
+local RECIPROCAL = { kg = true, g = true, mg = true, m = true, cm = true, mm = true, km = true, s = true, h = true, d = true,
+    day = true, min = true, mol = true, l = true, L = true, ml = true, mL = true, dl = true, dL = true, K = true, W = true, yr = true, ha = true }
 local function goesOn(s, p, cat)
     if perTimeAt(s, p) then return true end -- "80 mL h-1", "5 kg an hour": a rate
+    do -- "1.5 g kg-1 day-1": divided by another unit, written as a power
+        local q = p
+        if s:sub(q, q + 1) == MIDDLE_DOT then q = q + 2 else q = skipSpaces(s, q) end
+        local t = s:match("^%a+", q)
+        if t and RECIPROCAL[t] then
+            local j = q + #t
+            local exp = superscriptInt(s, j)
+            if (exp and exp < 0) or s:match("^%^?%-%d", j)
+                or (s:sub(j, j + 2) == Units.MINUS and (s:match("^%d", j + 3) or s:sub(j + 3, j + 4) == "\194\185")) then
+                return true
+            end
+        end
+    end
     local q = skipSpaces(s, p)
     if s:sub(q, q) == "/" and s:match("^/%s*[%a%d]", q) then
         if cat then -- "840 kJ / 200 kcal": a second figure for the same thing, not "per"
@@ -1456,6 +1532,15 @@ local function somethingElse(s, p, after, id, sym, num, gap)
     local first = nxt[1] or ""
     if sym and ((id == "ft" and s:sub(p, p + 1) == "FT") or (id == "mm" and s:sub(p, p + 1) == "mM")) then
         return true -- free throws; millimolar
+    end
+    if sym then
+        local join = hyphenAt(s, after) or (s:sub(after, after + 1) == MIDDLE_DOT and 2) or nil
+        local t = join and s:match("^%a+", after + join)
+        if t and COMPOUND_AFTER[t:lower()] and not letterAt(s, after + join + #t) and not perTimeAt(s, after) then
+            return true -- 160 lb-ft, ft-lbs (but "km·h-1" is a speed)
+        end
+        local a = s:sub(after, after) == "'" and 1 or (s:sub(after, after + 2) == "\226\128\153" and 3) or nil
+        if a and s:sub(after + a, after + a) == "s" and not wordByteAt(s, after + a + 1) then return true end -- the 5 m's of marketing
     end
     if not sym and (id == "ft" or id == "yd" or id == "cup") then
         if HAVE[first] then return true end                                                   -- just 3 yards had pools
@@ -1497,6 +1582,11 @@ local function somethingElse(s, p, after, id, sym, num, gap)
         local word = wordsAfter(s, q, 1)[1] or ""
         if not (num.v ~= math.floor(num.v) or word == "of" or LIQUIDS[word]) then return true end
     elseif id == "lb" and not sym then
+        local pence = nxt[2] == nil or nxt[2] == "pence" or nxt[2] == "p" or MONEY_IN[nxt[2]]
+        if (TENS[first] and pence) -- "one pound fifty": never ounces
+            or (first == "in" and (nxt[2] == "loose" or nxt[2] == "small") and MONEY_IN[nxt[3] or ""]) then
+            return true
+        end
         if MONEY_AFTER[first] or (first == "in" and MONEY_IN[nxt[2] or ""])
             or ((first == "a" or first == "per") and MONEY_EACH[nxt[2] or ""])
             or anyIn(wordsBefore(s, num.s, 3), MONEY_BEFORE) then
@@ -1637,6 +1727,9 @@ local function unitAt(s, p, num, gap)
                     return { unit = U.ft, e = q, kind = "ft_in", value = num.v + second.v / 12,
                              echo = fmtIn(num.v) .. " ft " .. fmtIn(second.v) .. " in" }
                 elseif len == 3 and mark == "\226\128\178" and not dash and not wordByteAt(s, p + len) then
+                    local nx = wordsAfter(s, p + len, 2)
+                    if (num.v == 3 or num.v == 5) and NUCLEIC[nx[1] or ""] then return nil end -- the 5' UTR, the 3' end
+                    if nx[1] == "of" and nx[2] == "play" then return nil end                   -- the 89' of play
                     return { unit = U.ft, e = p + len }
                 end
             end
@@ -1727,12 +1820,14 @@ local function isChange(s, start, after)
     local w = before[i] or ""
     if w == "by" or CHANGE[w] or (w == "of" and CHANGE_NOUN[before[i + 1] or ""]) then return true end
     if (w == "was" or w == "is" or w == "of") and GAP_NOUN[before[i + 1] or ""] then return true end -- the gap was 9 kelvins
+    if CHANGE_LABEL[w] or (w == "of" and CHANGE_LABEL[before[i + 1] or ""]) then return true end -- deviation: -0.6 C
     local lead = s:sub(math.max(1, start - 14), start - 1)
     if lead:match("\194\177%s?$") or lead:find("\206\148", 1, true) then return true end -- plus or minus; a Greek delta
     local q = skipSpaces(s, after)
     local a, j = wordAt(s, q)
     if w == "within" and a == "of" then return true end -- within 0.3 C of baseline
     if a and CHANGE_AFTER[a] then return true end
+    if a == "of" and CHANGE_OF[wordAt(s, skipSpaces(s, j)) or ""] then return true end -- 2 C of warming
     if (a == "above" or a == "below") and BASELINE[wordAt(s, skipSpaces(s, j)) or ""] then return true end
     return false
 end
@@ -1783,9 +1878,12 @@ measureAfter = function(s, num)
         end
     end
     if not found then return nil end
-    if num.article and NOT_AFTER_A[found.unit.id] then return nil end
-    -- "thanks a ton", "weighs a ton": a ton after a bare "a" is a real one only as "a ton of coal"
-    if num.article and found.unit.id == "ton" and wordAt(s, skipSpaces(s, found.e)) ~= "of" then return nil end
+    local barred = num.article and NOT_AFTER_A[found.unit.id] -- (unless a second part follows: "a stone and two pounds")
+    -- "thanks a ton", "a ton of excuses": a ton after a bare "a" is a real one only as "a ton of coal"
+    if num.article and TONS[found.unit.id] then
+        local w, j = wordAt(s, skipSpaces(s, found.e))
+        if not (w == "of" and TON_OF[wordAt(s, skipSpaces(s, j)) or ""]) then return nil end
+    end
     local m = { unit = found.unit, lo = found.value or num.v, e = found.e - 1, kind = found.kind, echo = found.echo,
                 article = num.article, words = num.words, bare_letter = found.bare_letter }
     if found.kind then return m end
@@ -1840,6 +1938,7 @@ measureAfter = function(s, num)
         m.article = nil
         return m
     end
+    if barred then return nil end
 
     -- "a mile and a half", "two miles and a quarter"
     local part, part_end = andAPart(s, found.e)
@@ -1962,11 +2061,11 @@ local function listAfter(s, num)
         end
         if low > 0 and high / low > 20 then return nil end
     end
-    local list = {}
+    local list, tag = {}, { sep = kind } -- (the same `list` on each: they are written on one line)
     for i, n in ipairs(nums) do
         local a = fmtIn(n.v)
         list[i] = { unit = last.unit, lo = n.v, s = n.s, e = (i == #nums) and last.e or n.e, words = n.words,
-                    echo = a .. " " .. labelOf(last.unit, a, true) }
+                    echo = a .. " " .. labelOf(last.unit, a, true), list = tag }
     end
     local first = table.remove(list, 1)
     first.more = list
@@ -2082,22 +2181,32 @@ local function strayWords(text, found)
     return count
 end
 
---- Lines for selected text: one per measurement (two at most), or nil when the selection holds none or is
--- mostly something else.
+--- Lines for selected text: one per measurement, numbers that share a unit together on one (two lines at
+-- most), or nil when the selection holds none or is mostly something else.
 function Units.selectionLines(text)
     if type(text) ~= "string" then return nil end
     text = clean(text)
     local found = Units.find(text)
     if #found == 0 then return nil end
     if strayWords(text, found) > Units.MAX_STRAY_WORDS then return nil end
-    local lines = {}
-    for _i, m in ipairs(found) do
-        local line = Units.describe(m)
-        if line then lines[#lines + 1] = line end
-        if #lines >= Units.MAX_LINES then break end
+    local lines, covered, i = {}, {}, 1
+    while i <= #found and #lines < Units.MAX_LINES do
+        local m, line = found[i], nil
+        local members = { m }
+        if m.list then -- numbers that share a unit go on one line, so that none is left out
+            while found[i + #members] and found[i + #members].list == m.list do members[#members + 1] = found[i + #members] end
+            line = #members > 1 and Units.describeList(members) or nil
+            if line then i = i + #members - 1 else members = { m } end
+        end
+        line = line or Units.describe(m)
+        if line then
+            lines[#lines + 1] = line
+            for _j, member in ipairs(members) do covered[#covered + 1] = member end
+        end
+        i = i + 1
     end
     if #lines == 0 then return nil end
-    return lines, found
+    return lines, found, covered -- (covered: the measurements the lines stand for)
 end
 
 --- Lines for a held word with the text before and after it: the measurement the word is part of, or nil.

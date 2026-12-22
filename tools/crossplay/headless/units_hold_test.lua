@@ -68,7 +68,7 @@ UIManager:scheduleIn(2, function()
     -- read that number as its own.
     F.epub(book, { title = "Units Novel", subjects = { "Fiction" },
         text = "Miles ran 8 km at 84" .. DEG .. "F and then 5 meters per second for twenty miles to a lantern 9km off, "
-            .. "put a foot down at 7 in the morning" })
+            .. "past a lesion 12 x 10 x 6 mm wide, put a foot down at 7 in the morning" })
     ReaderUI:showReader(book)
     waitFor(function() return ReaderUI.instance and ReaderUI.instance.document and ReaderUI.instance.highlight
         and ReaderUI.instance.shelf end, 30, function(opened)
@@ -113,7 +113,7 @@ UIManager:scheduleIn(2, function()
             for _i, w in ipairs(pieces) do
                 if w:find("84", 1, true) or w == DEG or w == "F" or w == DEG .. "F" then temp[#temp + 1] = w end
             end
-            local need = { "Miles", "ran", "8", "km", "5", "meters", "per", "second", "twenty", "miles", "lantern", "9km", "foot", "7" }
+            local need = { "Miles", "ran", "8", "km", "5", "meters", "per", "second", "twenty", "miles", "lantern", "9km", "foot", "7", "12", "mm" }
             local missing = {}
             for _i, w in ipairs(need) do if not at[w] then missing[#missing + 1] = w end end
             check("the words are on the page", #missing == 0 and #temp > 0, "missing: " .. table.concat(missing, " ") .. " temperature pieces: " .. #temp)
@@ -315,6 +315,16 @@ UIManager:scheduleIn(2, function()
                     check("... logged as a selection", r.logged == 1 and r.line:find("speed; a selection", 1, true) ~= nil, tostring(r.line))
                     nextStep()
                 end, "units-selected-speed")
+            end)
+            add(function()
+                -- numbers that share a unit: all of them on one line (the third used to be left out)
+                hold(at["12"], at.mm, 0.4, function(r)
+                    check("'12 x 10 x 6 mm' dragged over: the three sides converted on one line",
+                        r.menu and r.title == "12 \195\151 10 \195\151 6 mm = 0.472 \195\151 0.394 \195\151 0.236 in" and r.nlooked == 0,
+                        tostring(r.selected) .. " / " .. tostring(r.title))
+                    check("... the buttons are KOReader's", r.buttons == plain_buttons, r.buttons)
+                    nextStep()
+                end, "units-selected-list")
             end)
             add(function()
                 hold(at.ran, at.meters, 0.4, function(r)

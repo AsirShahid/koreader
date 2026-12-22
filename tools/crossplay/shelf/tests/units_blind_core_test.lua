@@ -3,7 +3,7 @@
 --   tools/crossplay/shelf/run_core_test.sh tools/crossplay/shelf/tests/units_blind_core_test.lua
 -- A case marked `known` is a failure that is left as it is: it is counted and listed, and does not fail the test.
 -- A case passes when what is shown is what the tester expected (or `ours`, where the reader differs on purpose):
--- nothing for nothing; else the same number of measurements, each of the same kind, the same size within 0.2 %
+-- nothing for nothing; else the same number of measurements (those the lines on the screen stand for), each of the same kind, the same size within 0.2 %
 -- (compared in the kind's base unit, so "6 feet 2" and "74 inches" agree), a range where a range was expected
 -- and a change where a temperature difference was.
 local Units = require("shelf/items/calculator/units")
@@ -40,25 +40,33 @@ end
 
 -- What reader.lua shows for a case: the lines and the measurements they are for.
 local function shown(c)
-    local lines, found
+    local lines, found, covered
     local text = Units.trim(c.text or c.word or "")
     if text == "" then return {}, nil end
     if hasSpace(text) then
-        lines, found = Units.selectionLines(text)
+        lines, found, covered = Units.selectionLines(text)
     else
         lines, found = Units.heldLines(c.before, c.text or c.word, c.after)
+        covered = found
     end
-    local out = {}
-    for _i, m in ipairs(lines and found or {}) do
-        if #out < #lines and Units.describe(m) then out[#out + 1] = m end
-    end
-    return out, lines
+    return lines and covered or {}, lines
 end
 
 -- nil when `got` is what `want` asks for, else what is wrong.
 local function differs(want, got)
     if #want == 0 then return #got > 0 and "something is shown" or nil end
     if #got == 0 then return "nothing is shown" end
+    -- The testers were told that two measurements at most are shown, and listed the first two of a longer list
+    -- ("12 x 8 x 6 mm"). Numbers that share a unit are now on one line, all of them: the rest of that list is no fault.
+    if #got > #want and got[#want].list then
+        local same = true
+        for j = #want + 1, #got do same = same and got[j].list == got[#want].list end
+        if same then
+            local first = {}
+            for j = 1, #want do first[j] = got[j] end
+            got = first
+        end
+    end
     if #got ~= #want then return #got .. " shown, " .. #want .. " expected" end
     for j, e in ipairs(want) do
         local m = got[j]
@@ -97,7 +105,7 @@ for round = 1, 9 do
         end
     end
 end
-T.ok(total >= 1690, total .. " blind cases were run (" .. own .. " held to the reader's own answer, each with its reason in the file; "
+T.ok(total >= 2216, total .. " blind cases were run (" .. own .. " held to the reader's own answer, each with its reason in the file; "
     .. known .. " known failures left as they are)")
 T.eq(Units.last_error, nil, "no fault was caught while reading any of them")
 T.done()
