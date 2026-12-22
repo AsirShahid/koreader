@@ -12,6 +12,9 @@ operator, equals repeats, errors are a wall that only AC and CE get through.
     e:display()   --> "12"
 
 Key names: "0".."9", "dot", "add", "sub", "mul", "div", "eq", "pct", "neg", "ac", "ce", "del".
+
+For the units line (units.lua, screen.lua): Engine:number() is the display as a Lua number, Engine:load(decimal)
+puts a converted value on the display, Calc.formatNumber(x) writes a Lua number the way the display does.
 ]]
 
 local Calc = {}
@@ -276,6 +279,30 @@ function Dec.div(a, b, prec)
     return finish({ neg = neg, d = stripLead(q), e = a.e - b.e - shift }, prec)
 end
 
+--- The decimal nearest a Lua number, to fifteen digits (which drops the noise in the last place of a double:
+-- 1609.344 / 1000 is 1.609344). Nil for a number that is not finite or is out of the calculator's range.
+function Dec.fromNumber(x)
+    if type(x) ~= "number" or x ~= x or x == math.huge or x == -math.huge then return nil end
+    if x == 0 then return Dec.zero() end
+    local lead, rest, exp = string.format("%.14e", math.abs(x)):match("^(%d)%.(%d+)e([%+%-]%d+)$")
+    if not lead then return nil end
+    local d = { tonumber(lead) }
+    for ch in rest:gmatch("%d") do d[#d + 1] = tonumber(ch) end
+    local e = tonumber(exp) - 14
+    while #d > 1 and d[#d] == 0 do
+        d[#d] = nil
+        e = e + 1
+    end
+    return (finish({ neg = x < 0, d = d, e = e }, Calc.WORKING_DIGITS))
+end
+
+--- A decimal as a Lua number.
+function Dec.toNumber(x)
+    local digits = {}
+    for i = 1, #x.d do digits[i] = string.char(48 + x.d[i]) end
+    return tonumber((x.neg and "-" or "") .. table.concat(digits) .. "e" .. tostring(x.e))
+end
+
 -- ---------------------------------------------------------------------------
 -- Display formatting (CalcFormat.h formatDecimal): fixed whenever it fits, trailing fraction zeros
 -- go, scientific only when fixed cannot fit, never longer than the budget.
@@ -444,6 +471,23 @@ function Engine.restore(s)
     for _i, k in ipairs(STATE_FIELDS) do self[k] = s[k] end
     self.acc, self.operand, self.repeatOperand = acc, operand, rep
     return self
+end
+
+--- The number on the display as a Lua number (all its digits, not only the ten shown), or nil while it shows an error.
+function Engine:number()
+    if self.error_ then return nil end
+    return Dec.toNumber(self:currentValue())
+end
+
+--- Puts a decimal on the display as a result: the next operator or = takes it, a digit starts a new number.
+-- (The units line does this when its two units are swapped.) Refused while the display shows an error.
+function Engine:load(value)
+    if self.error_ or type(value) ~= "table" or type(value.d) ~= "table" then return false end
+    self.operand = value
+    self.operandLive = true
+    self:resetEntry()
+    self:refresh()
+    return true
 end
 
 function Engine:display() return self.display_ end
@@ -670,6 +714,15 @@ function Engine:writeNumber(value)
     local rounded = roundDigits(value, Calc.SIGNIFICANT_DIGITS)
     local shape = { coeff = rounded.d, digits = #rounded.d, exponent = rounded.e, negative = rounded.neg }
     return Calc.formatDecimal(shape, Calc.MAX_DISPLAY_CHARS) or "OVERFLOW"
+end
+
+--- A Lua number as the display writes one (ten digits), or nil when it cannot be shown.
+function Calc.formatNumber(x)
+    local dec = Dec.fromNumber(x)
+    if not dec then return nil end
+    local rounded = roundDigits(dec, Calc.SIGNIFICANT_DIGITS)
+    return Calc.formatDecimal({ coeff = rounded.d, digits = #rounded.d, exponent = rounded.e, negative = rounded.neg },
+        Calc.MAX_DISPLAY_CHARS)
 end
 
 function Engine:writePending()

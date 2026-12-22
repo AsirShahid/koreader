@@ -59,6 +59,12 @@ function Shelf:init()
     pcall(function() require("shelf/lib/wallpaperupdate").refresh() end)
     self:onDispatcherRegisterActions()
     self.ui.menu:registerToMainMenu(self)
+    -- In a book: a held or selected measurement is shown converted in the highlight menu (the Calculator's
+    -- units; shelf/items/calculator/reader.lua).
+    if self.ui.highlight then
+        local ok, err = pcall(function() return require("shelf/items/calculator/reader").install(self.ui) end)
+        if not (ok and err) then logger.warn("Shelf UNITS: conversions in books are not hooked in: " .. tostring(err)) end
+    end
     -- A post opened from HOOPS or RSS was just closed: back to the list it came from.
     local NewsApp = package.loaded["shelf/lib/newsapp"]
     local ret = NewsApp and NewsApp.pending_return

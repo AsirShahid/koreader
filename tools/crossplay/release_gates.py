@@ -50,13 +50,13 @@ def jobs():
               "verta_lock_test", "verta_lock_screen_test", "verta_lock_touch_test", "verta_lock_seethrough_test",
               "verta_lock_longsleep_test", "verta_lock_status_test", "dispatcher_quickmenu_test",
               "devhome_desktop_test", "nativeapp_test", "input_router_test", "hooks_health_test",
-              "wallpapers_ship_test", "dict_scope_test", "dict_fetch_test", "hold_page_keys_test", "hold_rotate_test", "saves_test", "touch_switch_test", "amboss_pending_test", "amboss_withdrawn_test", "syncall_update_test", "word_hold_test", "swipe_back_test", "shelf_log_test", "smoke"]:
+              "wallpapers_ship_test", "dict_scope_test", "dict_fetch_test", "units_hold_test", "hold_page_keys_test", "hold_rotate_test", "saves_test", "touch_switch_test", "amboss_pending_test", "amboss_withdrawn_test", "syncall_update_test", "word_hold_test", "swipe_back_test", "shelf_log_test", "smoke"]:
         # hooks_health_test, swipe_back_test and shelf_log_test load the pinned Kinda and Bookshelf (thirdparty.sh unpacked them into TP above).
         extra = {"KO_EXTRA_PLUGINS": "%s %s" % (TP / "kinda.koplugin", TP / "bookshelf.koplugin")} if s in ("hooks_health_test", "swipe_back_test", "shelf_log_test") else {}
         out.append(("headless " + s, [str(RUN), str(T / "headless" / (s + ".lua")), str(W / s), "150"], extra))
     # Shelf UI: the folders (pinning, hiding) and the items that talk to the sleep screen or the lock.
     for s in ["shelf_layout_ui_test", "sign_ui_test", "pomodoro_ui_test", "traintracks_ui_test", "wallpapers_fill_ui_test",
-              "wallpapers_ui_test", "readingstats_ui_test"]:
+              "wallpapers_ui_test", "readingstats_ui_test", "calculator_ui_test"]:
         out.append(("shelf " + s, [str(RUN), str(T / "shelf/tests" / (s + ".lua")), str(W / s), "240"], {}))
     out.append(("headless shelf_tweaks_test", [str(RUN), str(T / "headless/shelf_tweaks_test.lua"), str(W / "shelf_tweaks"), "90"],
                 {"KO_EXTRA_PLUGINS": str(TP / "bookshelf.koplugin")}))

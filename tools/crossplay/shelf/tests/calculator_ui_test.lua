@@ -23,6 +23,13 @@ local function tap(keys)
     return S.engine:display()
 end
 
+-- Tap the units line (the wide key between the display and the pad).
+local function tapLine()
+    local w, h = S:bodySize()
+    local st = S:layout(w, h).strip
+    H.tapBody(st.x + st.w / 2, st.y + st.h / 2)
+end
+
 H.run({
     { 0.5, function()
         local shelf = H.shelf()
@@ -78,6 +85,100 @@ H.run({
         tap("C")
         H.check("AC clears the error", S.engine:display() == "0" and not S.engine:hasError())
     end },
+    -- The units line ---------------------------------------------------------------------------------------
+    { 0.4, function()
+        H.check("units: the line invites (Convert units), no units chosen", S:unitsLine() == "Convert units" and S.units == nil, S:unitsLine())
+        tap("C8")
+        H.shot("calc-11-units-invite")
+        tapLine()
+    end },
+    { 0.5, function()
+        H.check("units: a tap on the line asks what kind of measurement", H.top() ~= S)
+        H.shot("calc-12-units-kinds")
+        H.press("Length")
+    end },
+    { 0.5, function()
+        H.shot("calc-13-units-length")
+        H.press("kilometers (km)")
+    end },
+    { 0.5, function()
+        H.check("units: kilometers are first shown in miles", S.units ~= nil and S.units.from == "km" and S.units.to == "mi")
+        H.check("units: the line reads 8 km = 4.970969538 mi", S:unitsLine() == "8 km = 4.970969538 mi", S:unitsLine())
+        H.check("units: the number in every other unit is listed", H.top() ~= S)
+        H.shot("calc-14-units-all")
+        H.press("8000 m")
+    end },
+    { 0.4, function()
+        H.check("units: a tap on one keeps it on the line, and the list closes", H.top() == S and S.units.to == "m"
+            and S:unitsLine() == "8 km = 8000 m", S:unitsLine())
+        tap("x2=")
+        H.check("units: the line follows the sum (16 km = 16000 m)", S:unitsLine() == "16 km = 16000 m", S:unitsLine())
+        H.shot("calc-15-units-line")
+        tapLine()
+    end },
+    { 0.5, function() H.press("9.941939076 mi") end },
+    { 0.4, function()
+        H.check("units: back to miles", S:unitsLine() == "16 km = 9.941939076 mi", S:unitsLine())
+        tapLine()
+    end },
+    { 0.5, function() H.press("Swap") end },
+    { 0.4, function()
+        H.check("units: Swap puts the result on the display and turns the line around",
+            S.engine:display() == "9.941939076" and S:unitsLine() == "9.941939076 mi = 16 km", S.engine:display() .. " / " .. S:unitsLine())
+        H.shot("calc-16-units-swapped")
+        tap("+1=")
+        H.check("units: the swapped value is a result to go on with (+ 1 = 10.94193908)", S.engine:display() == "10.94193908", S.engine:display())
+        tap("C5/0=")
+        H.check("units: with an error on the display the line names its units only", S:unitsLine() == "mi to km", S:unitsLine())
+        H.shot("calc-17-units-error")
+        tap("C")
+        tapLine()
+    end },
+    { 0.5, function() H.press("Other unit") end },
+    { 0.5, function() H.press("Temperature") end },
+    { 0.5, function()
+        H.shot("calc-18-units-temperature")
+        H.press("Fahrenheit (\194\176F)")
+    end },
+    { 0.5, function()
+        H.closeDialogs()
+        tap("84")
+        H.check("units: 84 F is 28.88888889 C", S:unitsLine() == "84 \194\176F = 28.88888889 \194\176C", S:unitsLine())
+        tap("C32")
+        H.check("units: 32 F is 0 C exactly", S:unitsLine() == "32 \194\176F = 0 \194\176C", S:unitsLine())
+        H.shot("calc-19-units-fahrenheit")
+        tapLine()
+    end },
+    { 0.5, function() H.press("Off") end },
+    { 0.4, function()
+        H.check("units: Off puts the line away", S.units == nil and S:unitsLine() == "Convert units", S:unitsLine())
+        -- the switch for conversions in a book is in this app's menu
+        local item = S:getMenuItems()[1]
+        H.check("units: the menu has the switch for books, on", item.text == "Conversions in books: on"
+            and G_reader_settings:nilOrTrue("shelf_units_in_books"), item.text)
+        item.callback()
+    end },
+    { 0.5, function()
+        H.closeDialogs()
+        H.dismissInfo()
+        local item = S:getMenuItems()[1]
+        H.check("units: tapped, it is off (and says so)", item.text == "Conversions in books: off"
+            and G_reader_settings:readSetting("shelf_units_in_books") == false, item.text)
+        item.callback()
+    end },
+    { 0.5, function()
+        H.closeDialogs()
+        H.dismissInfo()
+        H.check("units: tapped again, it is on", G_reader_settings:nilOrTrue("shelf_units_in_books"))
+        -- pounds to kilograms stay on the line for the close below
+        tapLine()
+    end },
+    { 0.5, function() H.press("Weight") end },
+    { 0.5, function() H.press("pounds (lb)") end },
+    { 0.5, function()
+        H.closeDialogs()
+        H.check("units: pounds are first shown in kilograms", S.units ~= nil and S.units.from == "lb" and S.units.to == "kg")
+    end },
     { 0.4, function()
         -- a tap in the gap between keys or on the display does nothing
         local w, h = S:bodySize()
@@ -108,6 +209,8 @@ H.run({
         S = H.open("calculator")
         H.check("reopened calculator restores the display and pending sum",
             S.engine:display() == "6" and S.engine:pending() == "8 " .. Calc.MUL, S.engine:display() .. " / " .. S.engine:pending())
+        H.check("... and the units on the line (6 lb = 2.72155422 kg)", S.units ~= nil and S.units.from == "lb" and S.units.to == "kg"
+            and S:unitsLine() == "6 lb = 2.72155422 kg", S:unitsLine())
         H.shot("calc-09-reopened")
         tap("=")
         H.check("and carries on: 8 x 6 = 48", S.engine:display() == "48", S.engine:display())
