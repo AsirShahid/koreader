@@ -175,7 +175,7 @@ UIManager:scheduleIn(1.5, function()
     ----------------------------------------------------------------------------------------------------
     local cls = getmetatable(fm.crossplay).__index
     local flag_keys = { "start_with", "crossplay_shelf_tweaks_rev", "crossplay_bookshelf_shortcuts",
-        "crossplay_bookshelf_shortcuts_rev", "amboss_bookshelf_setup_v1" }
+        "crossplay_bookshelf_shortcuts_rev", "amboss_bookshelf_setup_v1", "amboss_bookshelf_setup_v2" }
     local saved = {}
     for _i, k in ipairs(flag_keys) do saved[k] = G_reader_settings:readSetting(k) end
     -- The Verta's rules for the Bookshelf hooks, through the device table (crossplay_device.lua) the plugins ask:
@@ -195,6 +195,7 @@ UIManager:scheduleIn(1.5, function()
         G_reader_settings:saveSetting("crossplay_bookshelf_shortcuts", nil)
         G_reader_settings:saveSetting("crossplay_bookshelf_shortcuts_rev", nil)
         G_reader_settings:saveSetting("amboss_bookshelf_setup_v1", nil)
+        G_reader_settings:saveSetting("amboss_bookshelf_setup_v2", nil)
     end
     local function restoreFlags()
         for _i, k in ipairs(flag_keys) do G_reader_settings:saveSetting(k, saved[k]) end
@@ -383,6 +384,10 @@ UIManager:scheduleIn(1.5, function()
             run = function() BS.applyOneTimeSetup() end, want = "bookshelf_start_menu_model.load missing" },
         { id = "amboss.module_kit", mods = { ["lib/bookshelf_module_kit"] = without("lib/bookshelf_module_kit", { "valueCard" }) },
             run = function() due.render({ width = 400, scale_pct = 100 }) end, want = "bookshelf_module_kit.valueCard missing" },
+        -- Bookshelf renames the key a shelf's style is stored under: the AMBOSS tab's list default is not written.
+        { id = "amboss.view_mode", mods = { ["lib/bookshelf_view_mode"] = without("lib/bookshelf_view_mode", { "CHIP_KEY" }) },
+            pre = function() G_reader_settings:saveSetting("amboss_bookshelf_setup_v2", nil) end,
+            run = function() BS.applyViewDefault() end, want = "bookshelf_view_mode.CHIP_KEY missing" },
         { id = "amboss.source_api", mods = {}, run = function()
                 BS.register({ bookshelf = { SOURCE_API = 1 } })
             end, want = "bookshelf.registerSource missing" },

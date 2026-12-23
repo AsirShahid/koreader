@@ -6,6 +6,8 @@ Bookshelf v6.9+ integration for AMBOSS:
      * Adds one AMBOSS tab to the chip bar (source = { kind = "amboss" }).
      * Adds one AMBOSS entry near the top of Bookshelf's start menu.
      * Running setup twice is a no-op; anything Asir later edits or removes stays as he set it.
+     * A second step, once (amboss_bookshelf_setup_v2): the tab's style is set to Bookshelf's Auto, tiles for
+       its own folders and a list for everything opened from them, unless a style is stored already.
   2. Registered SOURCE_API v1 shelf source ("amboss", fetch mode, remote_prefix = "amboss-remote://"):
      * Top-level folders: Continue, This week ("read before lecture?" with finished/total badges),
        Courses & Blocks, Review, and All.
@@ -184,6 +186,46 @@ function BS.applyOneTimeSetup()
     G_reader_settings:flush()
     logger.info("AMBOSS: applied one-time Bookshelf tab, folder-exclude, and start-menu setup")
     return true
+end
+
+--- Once (amboss_bookshelf_setup_v2): what is opened from the AMBOSS tab is shown as a list.
+-- Bookshelf draws a folder of this source as a text tile in the cover grid, six across on the Verta, which leaves
+-- a name about nine characters a line: "BMD · Unit 1" and "BMD · Unit 1 class cut" read the same, and a
+-- lecture reads "12-16 · Cellular..." (Asir, Dec 23, two photos: "I can't read the names properly"). The tab is
+-- set to Bookshelf's Auto style, whose levels are tiles for the top (the tab's five folders, short names, all in
+-- sight at once) and a list for everything opened from them, where a folder is a row with its whole name.
+-- Only a tab with no style stored is touched: one he picked himself (a long press on the page counter, or Shelf
+-- style) stays, and so does a tab he removed. The key and the value are Bookshelf's own (lib/bookshelf_view_mode).
+-- Returns true when the tab was changed.
+function BS.applyViewDefault()
+    local KEY = "amboss_bookshelf_setup_v2"
+    if G_reader_settings:readSetting(KEY) then
+        local okh, Hooks = pcall(require, "crossplay_hooks")
+        if okh and type(Hooks) == "table" then
+            pcall(Hooks.probe, "amboss.view_mode", { noload = true, idle = { "n/a", "already applied" } })
+        end
+        return false
+    end
+    local ViewMode, viewOk = hookModule("amboss.view_mode", "lib/bookshelf_view_mode", { "CHIP_KEY", "AUTO", "chipOverride" })
+    if not ViewMode then return false end
+    local TabModel = hookModule("amboss.tab_model", "lib/bookshelf_tab_model", { "load", "save" })
+    if not TabModel then return false end
+    viewOk()
+    local tabs = TabModel.load()
+    local changed = false
+    for _i, tab in ipairs(tabs) do
+        local sk = type(tab.source) == "table" and tab.source.kind or ""
+        if (tab.id == "amboss" or sk == BS.SOURCE_ID) and tab[ViewMode.CHIP_KEY] == nil then
+            tab[ViewMode.CHIP_KEY] = ViewMode.AUTO
+            changed = true
+        end
+    end
+    if changed then TabModel.save(tabs) end
+    G_reader_settings:saveSetting(KEY, true)
+    G_reader_settings:flush()
+    logger.info("AMBOSS: Bookshelf tab style: " .. (changed and "set to Auto (tiles on top, a list inside)"
+        or "left as it is (a style is stored, or there is no AMBOSS tab)"))
+    return changed
 end
 
 local function makeBookRecord(meta, lecture_ctx)
@@ -794,6 +836,7 @@ function BS.register(ui)
     end
     report("ok")
     BS.applyOneTimeSetup()
+    BS.applyViewDefault()
     return true
 end
 
