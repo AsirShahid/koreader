@@ -13,6 +13,7 @@ Pure logic plus network calls; no UI, so the network and hashing work runs insid
 ]]
 
 local lfs = require("libs/libkoreader-lfs")
+local logger = require("logger")
 local sha2 = require("ffi/sha2")
 local util = require("util")
 local Net = require("crossplay_net")
@@ -92,7 +93,16 @@ function BookSync.fetchManifest(creds, opts)
     if opts.scope == "all" then table.insert(query, "all=1") end
     if opts.originals then table.insert(query, "originals=1") end
     local target = creds.server .. "/inbox/manifest" .. (#query > 0 and ("?" .. table.concat(query, "&")) or "")
-    local body, err = Net.getJSON(target, BookSync.authHeaders(creds), "MANIFEST")
+    local headers = BookSync.authHeaders(creds)
+    local body, err, why = Net.getJSON(target, headers, "MANIFEST", Net.SLOW_LIST)
+    -- One more try when the connection was up and the answer did not come in time: the server hashes files
+    -- it has not seen inside this request, and goes on to the end of that after the reader has given up, so
+    -- the second request finds them done. Not when no connection came up: that network is down, and a
+    -- second wait would only double it.
+    if not body and type(why) == "table" and why.timeout and why.connected then
+        logger.info("CrossPlay SYNC book list: no answer in time (" .. tostring(err) .. "); asking once more")
+        body, err = Net.getJSON(target, headers, "MANIFEST", Net.SLOW_LIST)
+    end
     if not body then
         return { ok = false, err = err }
     end

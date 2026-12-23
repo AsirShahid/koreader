@@ -7,6 +7,8 @@
 --   * reading time up: this reader's own page rows only, the X4's imported rows left out, nothing sent twice;
 --   * one summary at the end; when this action turned Wi-Fi on, it offers to turn it off;
 --   * a failing stage does not stop the others; a second run with Wi-Fi already on asks nothing;
+--   * a lecture plan that does not come is asked for once more, and the AMBOSS line is then not finished and
+--     names the day of the plan the shelf still shows, whatever went up (item 148);
 --   * the menu row, the Dispatcher action and the Bookshelf start-menu row.
 -- Run: tools/crossplay/headless/run.sh tools/crossplay/headless/sync_all_test.lua SHOTS 240
 local UIManager = require("ui/uimanager")
@@ -75,6 +77,9 @@ os.remove(posted_path)
 -- The stub server: the shared crossplay_net table, so modules that captured it at load see it too, and a forked
 -- subprocess inherits it.
 local Net = require("crossplay_net")
+-- The lecture plan: made on Dec 21 (the reader's own time zone), and not reached in run 2.
+local PLAN_AT = os.time({ year = 2026, month = 12, day = 21, hour = 12 })
+local plan_fails = false
 -- The English dictionary the stage fetches: a small archive shaped like the real one, under the real bookname.
 local Dict = require("crossplay_dict")
 local dict_tar = shots .. "/syncall-dict.tar.gz"
@@ -87,7 +92,11 @@ Net.getJSON = function(target, _headers, tag)
         return { books = { { id = 1, path = "Sync All Book.epub", url = "/inbox/file/1", bytes = #book_bytes,
             title = "Sync All Book" } } }
     end
-    if target:find("/inbox/amboss/plan", 1, true) then return { lectures = {} } end
+    if target:find("/inbox/amboss/plan", 1, true) then
+        -- Run 2: the plan does not come, the way the reader's own crossplay_net reports a timeout.
+        if plan_fails then return nil, "no answer in 10 s", { timeout = true, connected = false } end
+        return { lectures = {}, generated_at = PLAN_AT }
+    end
     if target:find("/api/v1/stats/activity/books", 1, true) then
         return { books = { { document = MD5_A, requested = { MD5_A }, days = {} } } }
     end
@@ -453,9 +462,11 @@ UIManager:scheduleIn(2, function()
         check("... and a tap turns it off", net.disabled == 1 and not net.wifi, tostring(net.disabled))
         check("not busy any more", not SyncAll.busy())
 
-        -- Run 2: Wi-Fi already on; the book list fails; nothing new to send up.
+        -- Run 2: Wi-Fi already on; the book list fails; the lecture plan does not come, with one request to send.
         net.online, net.wifi = true, true
         manifest_fails = true
+        plan_fails = true
+        Store.queueAction("request_article", { query = "Takayasu arteritis" })
         shown = {}
         holds = {}
         os.remove(calls_path)
@@ -473,6 +484,22 @@ UIManager:scheduleIn(2, function()
             for _i, l in ipairs(SyncAll.last and SyncAll.last.lines or {}) do by2[l.id] = l end
             check("a failing book list is reported", by2.books and by2.books.state == "failed", by2.books and by2.books.text)
             check("... and the stages after it still run", firstIndex(c2, "AMBOSS-PLAN") ~= nil and firstIndex(c2, "/sessions/export") ~= nil)
+            -- The plan did not come (item 148): asked for twice, the stage is not finished although a request
+            -- went up, and the line says which day's plan the shelf goes on showing.
+            local at = by2.amboss and tostring(by2.amboss.text) or ""
+            check("the plan did not come: asked for once more, twice in all", countOf(c2, "AMBOSS-PLAN") == 2,
+                tostring(countOf(c2, "AMBOSS-PLAN")))
+            check("... the AMBOSS stage is not finished, although a request went up", by2.amboss and by2.amboss.state == "failed"
+                and countOf(c2, "AMBOSS-ACT") == 1 and #(Store.loadActionQueue().actions or {}) == 0,
+                (by2.amboss and by2.amboss.state or "?") .. " " .. countOf(c2, "AMBOSS-ACT"))
+            check("... its line says what was sent, that the plan did not come and why, tried twice",
+                at:find("Sent 1 request(s).", 1, true) ~= nil
+                and at:find("The lecture plan did not come (no answer in 10 s; tried twice).", 1, true) ~= nil, at)
+            check("... and names the day of the plan the shelf still shows",
+                at:find("The AMBOSS shelf still shows the plan of Dec 21.", 1, true) ~= nil, at)
+            check("... no line reads 'Plan unchanged' any more", at:find("Plan unchanged", 1, true) == nil, at)
+            check("... the plan on the reader is still the one of run 1",
+                tonumber(Store.loadPlan().generated_at) == PLAN_AT, tostring(Store.loadPlan().generated_at))
             check("the dictionary is on the reader now: its stage says so and fetches nothing again",
                 by2.dictionary and by2.dictionary.state == "ok" and by2.dictionary.text == "Already on this reader."
                 and countOf(c2, "DOWNLOAD DICT") == 0, by2.dictionary and by2.dictionary.text)
@@ -489,6 +516,7 @@ UIManager:scheduleIn(2, function()
                 and SyncAll.last.wifi_by_us == false)
 
             -- Run 3: news turned on in the profile reaches the news stage (News.runWrapped in report mode).
+            plan_fails = false
             cp.settings.sync_all = { news = true }
             local News = require("crossplay_news")
             local orig_news = News.runWrapped

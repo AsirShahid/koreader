@@ -555,9 +555,19 @@ function Amboss:runInteractiveSync(after)
                 if kept > 0 then
                     msg = msg .. "\n" .. T(_.ngettext("Kept %1 withdrawn copy (opened here, or not the same file).", "Kept %1 withdrawn copies (opened here, or not the same file).", kept), kept)
                 end
+                -- Something went up but the plan did not come: say so and stay on screen (it used to read as a
+                -- finished sync, and the shelf of the day before was taken for the server's).
+                local plan_missing = not res.plan_updated
+                if plan_missing then
+                    local at = tonumber(res.plan_shown_at)
+                    msg = msg .. "\n\n" .. T(_("The lecture plan did not come (%1)."), tostring(res.err or _("no answer")))
+                        .. " " .. ((at and at > 0)
+                            and T(_("The shelf still shows the plan of %1."), os.date("%b ", at) .. tostring(tonumber(os.date("%d", at))))
+                            or _("The shelf has no plan yet."))
+                end
                 UIManager:show(InfoMessage:new{
                     text = msg,
-                    timeout = 3,
+                    timeout = (not plan_missing) and 3 or nil,
                 })
             else
                 UIManager:show(InfoMessage:new{

@@ -246,18 +246,39 @@ function SyncAll.stageAmboss(cp)
     })
     if not completed then return "skipped", _("Stopped.") end
     pcall(function() require("amboss_bookshelf").notifyChanged(cp.ui) end)
-    if not (res and res.ok) then return "failed", tostring(res and res.err or _("no answer")) end
+    if not res then return "failed", _("no answer") end
     local returns, actions = tonumber(res.sent_returns) or 0, tonumber(res.sent_actions) or 0
     local sent = {}
     if returns > 0 then sent[#sent + 1] = T(_("highlights and answers from %1 book(s)"), returns) end
     if actions > 0 then sent[#sent + 1] = T(_("%1 request(s)"), actions) end
     local text = #sent > 0 and T(_("Sent %1."), table.concat(sent, _(" and "))) or _("Nothing to send.")
-    text = text .. " " .. (res.plan_updated and _("Plan updated.") or _("Plan unchanged (not reached)."))
+    if not res.plan_updated then
+        -- The plan was not reached: the stage is not finished, whatever went up (which stays sent). Until 0.5.11
+        -- one return sent made this line read as done, with "Plan unchanged (not reached)." at its end, and on
+        -- Dec 22 the shelf of the day before was taken for the server's (item 148).
+        local why = tostring(res.err or _("no answer"))
+        local tries = tonumber(res.plan_tries) or 1
+        local plan_text = tries > 1 and T(_("The lecture plan did not come (%1; tried twice)."), why)
+            or T(_("The lecture plan did not come (%1)."), why)
+        local at = tonumber(res.plan_shown_at)
+        local at_text = (at and at > 0) and SyncAll.planDay(at) or nil
+        plan_text = plan_text .. " " .. (at_text and T(_("The AMBOSS shelf still shows the plan of %1."), at_text)
+            or _("The AMBOSS shelf has no plan yet."))
+        return "failed", (#sent > 0 and (text .. " ") or "") .. plan_text,
+            string.format("%d return(s), %d action(s) sent; plan not reached in %d tr%s (%s); shelf shows the plan of %s",
+                returns, actions, tries, tries == 1 and "y" or "ies", why, at_text or "none")
+    end
+    text = text .. " " .. _("Plan updated.")
     local removed, kept = tonumber(res.removed_withdrawn) or 0, tonumber(res.kept_withdrawn) or 0
     if removed > 0 then text = text .. " " .. T(_.ngettext("Removed %1 withdrawn copy.", "Removed %1 withdrawn copies.", removed), removed) end
     if kept > 0 then text = text .. " " .. T(_.ngettext("Kept %1 withdrawn copy (opened here, or not the same file).", "Kept %1 withdrawn copies (opened here, or not the same file).", kept), kept) end
-    return "ok", text, string.format("%d return(s), %d action(s) sent; plan %s; withdrawn removed %d, kept %d",
-        returns, actions, res.plan_updated and "updated" or "kept", removed, kept)
+    return "ok", text, string.format("%d return(s), %d action(s) sent; plan updated; withdrawn removed %d, kept %d",
+        returns, actions, removed, kept)
+end
+
+--- The day a plan was made, as the summary names it: "Dec 21".
+function SyncAll.planDay(at)
+    return os.date("%b ", at) .. tostring(tonumber(os.date("%d", at)))
 end
 
 -- 4. Reading time ------------------------------------------------------------------------------------------

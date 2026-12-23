@@ -699,9 +699,19 @@ function Store.syncWithServer(creds, net_override)
     rq.books = rem_books
     Store.saveReturnQueue(rq)
 
-    -- 3. Pull latest lecture plan
-    local plan, err = Net.getJSON(creds.server .. "/inbox/amboss/plan", headers, "AMBOSS-PLAN")
+    -- 3. Pull latest lecture plan. It has the long limits of a list a sync cannot do without (Net.SLOW_LIST), and
+    -- one more try after a timeout, also after one that never got a connection: on Dec 22 the plan's request got
+    -- none where the requests before it had, and the shelf went on showing the plan of the day before.
+    local plan_url = creds.server .. "/inbox/amboss/plan"
+    local plan, err, why = Net.getJSON(plan_url, headers, "AMBOSS-PLAN", Net.SLOW_LIST)
+    local plan_tries = 1
+    if not plan and type(why) == "table" and why.timeout then
+        plan_tries = 2
+        logger.info("AMBOSS: the plan did not come in time (" .. tostring(err) .. "); asking once more")
+        plan, err = Net.getJSON(plan_url, headers, "AMBOSS-PLAN", Net.SLOW_LIST)
+    end
     local removed_n, kept_n = 0, 0
+    local shown_at -- when the plan the shelf goes on showing was made, when no new one came
     if plan and type(plan) == "table" then
         Store.savePlan(plan)
         -- 4. Remove copies the server withdrew (never one with reading state; see removeWithdrawnCopies).
@@ -711,6 +721,9 @@ function Store.syncWithServer(creds, net_override)
         else
             logger.warn("AMBOSS: withdrawn-copy cleanup failed: " .. tostring(cleanup))
         end
+    else
+        local okp, old = pcall(Store.loadPlan)
+        shown_at = okp and type(old) == "table" and tonumber(old.generated_at) or nil
     end
 
     return {
@@ -718,6 +731,8 @@ function Store.syncWithServer(creds, net_override)
         sent_returns = sent_returns,
         sent_actions = sent_actions,
         plan_updated = plan ~= nil,
+        plan_tries = plan_tries,
+        plan_shown_at = shown_at,
         removed_withdrawn = removed_n,
         kept_withdrawn = kept_n,
         err = err,

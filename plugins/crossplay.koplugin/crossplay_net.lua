@@ -64,31 +64,89 @@ local function request(req, max_redirects)
 end
 
 --- GET a URL and decode its JSON body. Tracked by the download meter (crossplay_meter) as `tag`.
--- @treturn table|nil decoded body, or nil plus an error string
-function Net.getJSON(target, headers, tag)
-    return Meter.track(tag or "JSON", target, function() return Net.getJSONUntracked(target, headers) end)
+-- `limits` (optional): { block = s, total = s, connect = s } in place of KOReader's 10 s per wait and 30 s in
+-- all; see Net.SLOW_LIST. On a failure the third value says how it failed: { timeout = bool, connected = bool }
+-- (`connected` only with `limits`: whether a connection came up before the request failed).
+-- @treturn table|nil decoded body, or nil plus an error string and that table
+function Net.getJSON(target, headers, tag, limits)
+    return Meter.track(tag or "JSON", target, function() return Net.getJSONUntracked(target, headers, limits) end)
 end
 
-function Net.getJSONUntracked(target, headers)
+--- Limits for the two lists a sync cannot do without, whose answer the server may need a while for (the book
+-- list: it hashes new files inside the request; the lecture plan: 300 KB over a weak link). 30 s for each wait
+-- once the connection is up and 90 s in all, where every other JSON request has 10 s and 30 s. Getting the
+-- connection keeps its 10 s, so a network that is down is reported as fast as before (Asir, Dec 23, about the
+-- 10 s: "Maybe increase it then?").
+Net.SLOW_LIST = { block = 30, total = 90, connect = 10 }
+
+local function timedOut(code)
+    return code == socketutil.TIMEOUT_CODE or code == socketutil.SSL_WANTREAD_CODE
+        or code == socketutil.SSL_WANTWRITE_CODE or code == socketutil.SINK_TIMEOUT_CODE
+end
+
+local function pack(...) return { n = select("#", ...), ... } end
+
+--- For the length of one request: socket.http's open gets `connect` seconds for the connection (TCP, and TLS
+-- for https), and the connection it returns goes on with `block` for every later wait. LuaSocket reads one
+-- constant for both (http.TIMEOUT, in open; LuaSec's https.TIMEOUT for the handshake), so the constant is
+-- changed while open runs and put back before open returns. `state.connected` becomes true once a connection
+-- is up. Wraps whatever open is in place (the download meter's), and returns the function that puts it back.
+local function limitConnect(connect, block, state)
+    local prev_open = http.open
+    local okh, https = pcall(require, "ssl.https")
+    if not okh or type(https) ~= "table" then https = nil end
+    http.open = function(host, port, create)
+        local keep_http, keep_https = http.TIMEOUT, https and https.TIMEOUT
+        http.TIMEOUT = connect
+        if https then https.TIMEOUT = connect end
+        local res = pack(pcall(prev_open, host, port, create))
+        http.TIMEOUT = keep_http
+        if https then https.TIMEOUT = keep_https end
+        -- LuaSocket's own error value, passed on untouched: its protect() around the request reads it.
+        if not res[1] then error(res[2], 0) end
+        state.connected = true
+        local handle = res[2]
+        if type(handle) == "table" and handle.c then
+            pcall(function() handle.c:settimeout(block) end)
+        end
+        return unpack(res, 2, res.n)
+    end
+    return function() http.open = prev_open end
+end
+
+function Net.getJSONUntracked(target, headers, limits)
     local sink = {}
     local h = { ["User-Agent"] = Net.user_agent, ["Accept"] = "application/json" }
     for k, v in pairs(headers or {}) do h[k] = v end
-    local block_timeout, total_timeout = socketutil:set_timeout(socketutil.LARGE_BLOCK_TIMEOUT, socketutil.LARGE_TOTAL_TIMEOUT)
-    local code, _, status = request({
+    limits = type(limits) == "table" and limits or nil
+    local block_timeout, total_timeout = socketutil:set_timeout(
+        limits and tonumber(limits.block) or socketutil.LARGE_BLOCK_TIMEOUT,
+        limits and tonumber(limits.total) or socketutil.LARGE_TOTAL_TIMEOUT)
+    local connect_timeout = limits and tonumber(limits.connect) or nil
+    local state = {}
+    local restore = connect_timeout and limitConnect(connect_timeout, block_timeout, state) or nil
+    local ok, code, _, status = pcall(request, {
         url = target,
         method = "GET",
         headers = h,
         sink = socketutil.table_sink(sink),
         sink_factory = function() sink = {} return socketutil.table_sink(sink) end,
     })
+    if restore then restore() end
     socketutil:reset_timeout()
+    if not ok then error(code, 0) end
+    -- Whether a connection came up; only known when the connection had a limit of its own.
+    local connected = nil
+    if restore then connected = state.connected and true or false end
     if code ~= 200 then
-        return nil, Net.describe(code, status, block_timeout, total_timeout)
+        -- The limit named in the text is the one that ran out: the connection's, when none came up.
+        local waited = (connected == false) and connect_timeout or block_timeout
+        return nil, Net.describe(code, status, waited, total_timeout), { timeout = timedOut(code), connected = connected }
     end
     local body = table.concat(sink)
-    local ok, decoded = pcall(rapidjson.decode, body)
-    if not ok or type(decoded) ~= "table" then
-        return nil, "the server sent something that is not JSON"
+    local ok_json, decoded = pcall(rapidjson.decode, body)
+    if not ok_json or type(decoded) ~= "table" then
+        return nil, "the server sent something that is not JSON", { timeout = false, connected = connected }
     end
     return decoded
 end
