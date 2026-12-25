@@ -477,6 +477,21 @@ end
 local REINDEX_EXT = { epub = true, pdf = true, fb2 = true, mobi = true, azw3 = true, azw = true, djvu = true,
     cbz = true, txt = true, docx = true, rtf = true, html = true, htm = true, md = true }
 
+--- Queues the open book for a background read when KOReader has no finished book info row for it
+--- (crossplay_reindex.lua: read only while nothing else is extracting). True when it was queued.
+function CrossPlay:reindexOpened()
+    local fp = self.ui and self.ui.document and self.ui.document.file
+    if type(fp) ~= "string" then return false end
+    local env = self:reindexEnv()
+    if not env or not env.isBook(fp) then return false end
+    local ok, row = pcall(env.bim.getBookInfo, env.bim, fp, false)
+    local state = Reindex.rowState(ok and row or nil, true)
+    if state ~= "missing" and state ~= "cut" then return false end
+    logger.info("CrossPlay REINDEX: the open book has no book info yet; queued")
+    Reindex.add(env, { fp })
+    return true
+end
+
 --- What crossplay_reindex.lua needs from KOReader, Bookshelf and this plugin.
 function CrossPlay:reindexEnv()
     local ok_bim, BIM = pcall(require, "bookinfomanager")
@@ -1264,6 +1279,11 @@ end
 -- Automatic Progress sync without "Connecting to Wi-Fi…" (crossplay_quietsync.lua). Installed when the book is
 -- ready: Progress sync loads after CrossPlay, and its own ReaderReady pull waits for the next tick.
 function CrossPlay:onReaderReady()
+    -- A book KOReader has never read into its library (an AMBOSS article fetched on a tap, a file put on the card by
+    -- hand) is read in the background now, so the home screen's book card has its title and author the first time
+    -- it is drawn. Without this the card drew the file's name and no author, and the real ones came in a second
+    -- redraw once Bookshelf's own read was through (item 149).
+    pcall(self.reindexOpened, self)
     if self.ui.kosync and (NativeWifi.applies(require("device")) or self.settings.quiet_sync ~= false) then
         pcall(QuietSync.install, self.ui.kosync, require("device"))
     end
