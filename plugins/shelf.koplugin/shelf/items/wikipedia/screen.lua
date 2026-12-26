@@ -41,7 +41,7 @@ Reading: tap the right two thirds of the page (or press the page button, or tap 
 
 An article that is not on the device yet says so: a pack arrives in parts, and the essentials come first.
 
-Get Wikipedia (menu, or the empty screen): pick a language and a size: the essentials (the most-read articles, a few hundred megabytes), up to 1, 2 or 4 GB (the essentials and the next most-read articles), or everything (many gigabytes). Each size includes the smaller ones, so a bigger one later only adds parts. The device downloads over Wi-Fi, checks every part against the published checksum and keeps what it has if you stop; start again to continue. Anything bigger than the essentials leaves at least 1 GB free for your books. Search lists only the articles on the device.
+Get Wikipedia (menu, or the empty screen): pick a language and a size: the essentials (a few hundred megabytes; in English, Wikipedia's own list of its 50,000 vital articles), up to 1, 2 or 4 GB (the essentials, then the rest by how often they are read), or everything (many gigabytes). Each size includes the smaller ones, so a bigger one later only adds parts. The device downloads over Wi-Fi, checks every part against the published checksum and keeps what it has if you stop; start again to continue. Anything bigger than the essentials leaves at least 1 GB free for your books. Search lists only the articles on the device.
 
 A second language is another pack. With more than one pack, the app opens on the list of languages.]]),
 }
@@ -756,11 +756,16 @@ function Wikipedia:installStart(tier_name)
     local bytes = Installer.tierBytes(m, tier_name)
     local what = tier_name == "essentials" and _("the essentials") or _("everything")
     if Installer.partsOf(tier_name) then
+        -- The pack's parts are its essentials (in English Wikipedia's vital articles, not a readership list), then
+        -- the rest by a month of page views (docs/apps/wikipedia-plan.md: "Vital levels 1 to 5, then monthly
+        -- readership, then everything else"), so a middle size is the essentials plus the most-read after them.
         local size = self:installSize(tier_name)
-        if size and size.articles then
-            what = string.format(_("the %s most-read articles"), Pack.withCommas(size.articles))
+        local ess = Installer.tierByName(m, "essentials")
+        local more = size and size.articles and ess and size.articles - ess.articles
+        if more and more > 0 then
+            what = string.format(_("the essentials and the %s most-read articles after them"), Pack.withCommas(more))
         else
-            what = _("the most-read articles")
+            what = _("the essentials and the most-read articles after them")
         end
     end
     self:ask(string.format(_("Download %s of %s (%s)? Keep Wi-Fi on. If you stop, what arrived is kept and the next start continues."),
@@ -932,7 +937,7 @@ function Wikipedia:paintInstall(bb, x, y, w, h)
             local head = r.tier == "essentials" and _("THE ESSENTIALS") or r.tier == "all" and _("EVERYTHING")
                 or string.format(_("UP TO %d GB"), math.floor((r.info.target or bytes) / 1e9 + 0.5))
             local sub = r.info.articles and string.format(_("%s articles, %s"), Pack.withCommas(r.info.articles), Installer.formatBytes(bytes))
-                or string.format(_("The most-read articles, %s"), Installer.formatBytes(bytes))
+                or string.format(_("The essentials and the most-read after them, %s"), Installer.formatBytes(bytes))
             if not fits then sub = sub .. _(", does not fit") end
             if r.h >= Draw.S(66) then
                 Draw.text(bb, head, x + r.x + Draw.S(16), y + r.y + Draw.S(10),
@@ -946,7 +951,7 @@ function Wikipedia:paintInstall(bb, x, y, w, h)
                     { size = Draw.px2size(34), align = "right", valign = "middle", color = Draw.DARK, maxw = r.w * 0.6 })
             end
         end
-        local note = _("The essentials are the most-read articles and come first. Each size includes the smaller ones. Parts already on the device are checked, not downloaded again.")
+        local note = _("The essentials come first, then the rest by how often they are read. Each size includes the smaller ones. Parts already on the device are checked, not downloaded again.")
         local last = rows[#rows]
         local ny = y + (last and (last.y + last.h) or Draw.S(104)) + Draw.S(22)
         local bottom = y + h - Draw.S(10)
