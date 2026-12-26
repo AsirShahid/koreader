@@ -58,6 +58,11 @@ local books_dir = G_reader_settings:readSetting("home_dir") or (DataStorage:getD
 cp.settings.books_dir = books_dir
 cp.settings.on_wifi = "off"
 cp.settings.send_log = false
+-- Sync Books also fetches the one-time English dictionary: 22 MB from GitHub, inside step 1's 30 s. Under the
+-- release gates on Dec 26 that download took 31 s and two checks went red. It has its own test with the network
+-- stubbed (dict_fetch_test.lua); here it counts as done.
+local DICT_DONE = { id = "booksync-test", at = os.time() }
+cp.settings.dict_general = DICT_DONE
 local login = { custom_server = server, username = "tester", userkey = "x" }
 if fm.kosync then
     fm.kosync.settings = fm.kosync.settings or {}
@@ -208,6 +213,7 @@ table.insert(steps, function()
                 cp.settings.books_dir = books_dir
                 cp.settings.on_wifi = "off"
                 cp.settings.send_log = false
+                cp.settings.dict_general = cp.settings.dict_general or DICT_DONE
                 if fm.kosync then
                     fm.kosync.settings = fm.kosync.settings or {}
                     for k, v in pairs(login) do fm.kosync.settings[k] = v end
