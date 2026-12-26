@@ -700,9 +700,12 @@ end
 -- out again after a turn. Held page buttons turn the screen there too (Asir, Dec 26: "holding the side buttons
 -- doesn't let me change wikipedia orientation. Does that apply to other apps? Let's fix that."). Menus, dialogs and
 -- other windows are not: a hold over them stays the key it was.
+-- The full-screen windows of the shelf's apps that lay themselves out again for a turned screen: the screen every
+-- app and game is (GameScreen), and the two windows that are not one, the Wallpapers preview and the Sign's page.
+local TURNABLE = { shelf_screen = true, shelf_wallpaper_preview = true, sign_page = true }
 function Core.turnableApp(w)
     w = w or topWidget()
-    if w and w.name == "shelf_screen" and type(w.onSetRotationMode) == "function" then return w end
+    if w and TURNABLE[w.name] and type(w.onSetRotationMode) == "function" then return w end
     return nil
 end
 
@@ -736,11 +739,23 @@ function Core.rotate(step)
     local before = currentRota()
     local w = topWidget()
     local app = Core.turnableApp(w)
-    if app then w = mainBelow(app) end
+    -- Every app window over what is turned, lowest first: a wallpaper's preview and the Sign's page lie over
+    -- their app's own screen, and each is laid out again.
+    local layers = {}
+    if app then
+        w = mainBelow(app)
+        local above = w == nil
+        for _i, entry in ipairs(UIManager._window_stack) do
+            if above and Core.turnableApp(entry.widget) then layers[#layers + 1] = entry.widget end
+            if entry.widget == w then above = true end
+        end
+    end
     local function relayApp()
         if not app then return "" end
-        if currentRota() ~= before then pcall(app.onSetRotationMode, app, currentRota()) end
-        return ", under the app " .. tostring(app.item_id)
+        if currentRota() ~= before then
+            for _i, layer in ipairs(layers) do pcall(layer.onSetRotationMode, layer, currentRota()) end
+        end
+        return ", under the app " .. tostring(app.item_id or app.name)
     end
     local FileManager = package.loaded["apps/filemanager/filemanager"]
     local fm = FileManager and FileManager.instance

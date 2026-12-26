@@ -452,4 +452,84 @@ step(0.8, function()
     check("... and the book is laid out for that screen", d ~= nil and d.w == Screen:getWidth(), tostring(d and d.w) .. " vs " .. Screen:getWidth())
     shot("hc-04-book-after-app")
 end)
+
+-- 7. The two app windows that are not an app's own screen: a wallpaper's preview and the Sign's page ---------------
+-- (Asir, Dec 26, after the apps and games: "Also fix the turning for other apps".) Each lies over its app's screen,
+-- which lies over the book: a hold turns all three, and each is laid out for the turned screen.
+local layer
+local function fits(w)
+    return w ~= nil and w.dimen ~= nil and w.dimen.w == Screen:getWidth() and w.dimen.h == Screen:getHeight(),
+        string.format("%sx%s, screen %dx%d", tostring(w and w.dimen and w.dimen.w), tostring(w and w.dimen and w.dimen.h),
+            Screen:getWidth(), Screen:getHeight())
+end
+local function bookFits()
+    local d = ReaderUI.instance.dimen or (ReaderUI.instance.view and ReaderUI.instance.view.dimen)
+    return d ~= nil and d.w == Screen:getWidth()
+end
+step(0.3, function()
+    openApp(ReaderUI.instance, "wallpapers")
+    local name = app.names and app.names[1]
+    if not name then -- no picture in this KO_HOME: one of KOReader's own
+        name = "hold-cases.png"
+        util.makePath(app.paths.library)
+        os.execute(string.format("cp 'resources/koreader.png' '%s/%s'", app.paths.library, name))
+        app.names = { name }
+    end
+    app.sheet = { file = name }
+    app:showPreview()
+    layer = top()
+    check("preview: a wallpaper's preview is on top, over the Wallpapers screen", layer ~= app and layer.name == "shelf_wallpaper_preview",
+        tostring(layer and layer.name))
+    check("preview: it is a window a held page button may turn", Core.turnableApp() == layer)
+    layer.onNext = function() keys.next = keys.next + 1 return true end
+    layer.onPrev = function() keys.prev = keys.prev + 1 return true end
+    mark, from, keys.next, keys.prev = #ran + 1, rota(), 0, 0
+end)
+hold("fwd", function()
+    check("preview, the right-hand button held: turned right", rota() == RIGHT[from], from .. " -> " .. rota())
+    check("... the preview is still on top, laid out for the turned screen", top() == layer and select(1, fits(layer)), select(2, fits(layer)))
+    check("... the Wallpapers screen under it too", select(1, appFits()), select(2, appFits()))
+    check("... and the book under both", bookFits())
+    check("... the hold ran once, no page key reached the preview, nothing left held", #ran == mark and keys.next + keys.prev == 0
+        and downCount() == 0, ranSince(mark) .. " " .. keys.next .. "/" .. keys.prev)
+    check("... the log names the window", logged("under the app shelf_wallpaper_preview") ~= nil)
+    shot("hc-05-preview-turned")
+end)
+step(0.1, function() mark, keys.next, keys.prev = #ran + 1, 0, 0 end)
+tap("fwd", function(names)
+    check("preview, a short press: one step to another picture, no turn", keys.next + keys.prev == 1 and #ran == mark - 1,
+        tostring(names[1]) .. " " .. keys.next .. "/" .. keys.prev .. " " .. ranSince(mark))
+end)
+step(0.3, function()
+    UIManager:close(layer)
+    UIManager:close(app)
+end)
+step(0.8, function()
+    openApp(ReaderUI.instance, "sign")
+    local SignPage = require("shelf/items/sign/page")
+    layer = SignPage:new{ sign = { text = "BACK SOON", dark = false, set_at = os.time(), turn = 0 }, twelve_hour = false }
+    UIManager:show(layer, "full")
+    UIManager:forceRePaint()
+    check("sign: the Sign's page is on top, over the Sign screen", top() == layer and layer.name == "sign_page" and app.name == "shelf_screen",
+        tostring(top() and top().name))
+    check("sign: it is a window a held page button may turn", Core.turnableApp() == layer)
+    mark, from = #ran + 1, rota()
+end)
+hold("back", function()
+    UIManager:forceRePaint()
+    check("sign, the left-hand button held: turned left", rota() == LEFT[from], from .. " -> " .. rota())
+    check("... the page is still on top, laid out for the turned screen", top() == layer and select(1, fits(layer)), select(2, fits(layer)))
+    check("... its picture was drawn again for that size", layer.picture_size ~= nil and layer.picture_size.w == Screen:getWidth()
+        and layer.picture_size.h == Screen:getHeight(), tostring(layer.picture_size and layer.picture_size.w))
+    check("... the Sign screen under it and the book under both too", select(1, appFits()) and bookFits(), select(2, appFits()))
+    check("... the hold ran once, nothing left held", #ran == mark and downCount() == 0, ranSince(mark))
+    shot("hc-06-sign-turned")
+end)
+step(0.3, function()
+    UIManager:close(layer)
+    UIManager:close(app)
+end)
+step(0.8, function()
+    check("both closed: the book on top, turned with them and laid out", top() == ReaderUI.instance and bookFits(), tostring(rota()))
+end)
 run()

@@ -101,15 +101,25 @@ end
 
 function Preview:init()
     self:build()
+    -- The ranges ask for the size when a touch comes: build() makes a new one when the screen is turned.
+    local function whole() return self.dimen end
     self.ges_events = {
-        Tap = { GestureRange:new{ ges = "tap", range = self.dimen } },
-        Hold = { GestureRange:new{ ges = "hold", range = self.dimen } },
+        Tap = { GestureRange:new{ ges = "tap", range = whole } },
+        Hold = { GestureRange:new{ ges = "hold", range = whole } },
     }
     if Device:hasKeys() then
         local group = Device.input.group
         self.key_events = { Close = { { group.Back } }, Next = { { group.PgFwd } }, Prev = { { group.PgBack } } }
     end
 end
+
+--- The screen was turned (a held page button, Button shortcuts' Core.rotate): the picture as the sleep screen
+-- draws it that way round.
+function Preview:onScreenResize()
+    self:build()
+    UIManager:setDirty(self, "full")
+end
+Preview.onSetRotationMode = Preview.onScreenResize
 
 function Preview:onTap()
     UIManager:close(self, "full")
