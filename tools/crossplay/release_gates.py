@@ -27,7 +27,7 @@ def jobs():
     out.append(("logic news feed parse", [str(T / "news/run_feed_parse.sh")], {}))
     out.append(("logic shelf core", ["sh", "-c", "for t in tools/crossplay/shelf/tests/*_core_test.lua; do "
                                      "tools/crossplay/shelf/run_core_test.sh \"$t\" || exit 1; done"], {}))
-    for n in ["ambosslist", "authorline", "bg", "bookmarks", "bookmenu", "books", "booksync", "controlcentre", "corner", "hybrid", "layout", "menus", "meter", "nativewifi",
+    for n in ["ambosslist", "ambossprogress", "authorline", "bg", "bookmarks", "bookmenu", "books", "booksync", "controlcentre", "corner", "hybrid", "layout", "menus", "meter", "nativewifi",
               "kosyncplace", "listtap", "nav", "news", "quietsync", "reach", "rotation", "search", "shelfpark", "startmenupage", "statsmerge", "statsone", "statsopen", "swipes", "syncall", "touchtoggle", "wakeguard", "wifisaver",
               "x4stats"]:
         out.append(("e2e " + n, [str(T / n / "run_e2e.sh"), str(W / ("e2e-" + n))], {}))
@@ -79,7 +79,7 @@ def run(job):
     env = dict(os.environ, KO_DISPLAY=":" + str(300 + i), HYBRID_DISPLAY=str(400 + i), SHELFPARK_DISPLAY=str(450 + 2 * i),
                NAV_DISPLAY=str(520 + i), CC_DISPLAY=str(560 + i), REACH_DISPLAY=str(600 + i), BOOKS_DISPLAY=str(640 + i),
                SM_PAGE_DISPLAY=str(740 + i), LISTTAP_DISPLAY=str(860 + 2 * i), STATSONE_DISPLAY=str(1100 + 2 * i), STATSMERGE_DISPLAY=str(1400 + i), STATSOPEN_DISPLAY=str(1500 + 3 * i),
-               BGEXIT_DISPLAY=":" + str(680 + i), AMBOSSLIST_DISPLAY=str(1900 + 2 * i), **extra)
+               BGEXIT_DISPLAY=":" + str(680 + i), AMBOSSLIST_DISPLAY=str(1900 + 2 * i), AMBOSSPROGRESS_DISPLAY=str(2200 + 2 * i), **extra)
     t0 = time.time()
     try:
         p = sp.run(cmd, capture_output=True, env=env, timeout=900, cwd=ROOT)

@@ -411,11 +411,24 @@ function Amboss:onCloseDocument()
     local file = self.ui and self.ui.document and self.ui.document.file
     if not Store.isAmbossPath(file) then return end
 
-    -- Flush current doc_settings first so latest annotations & percent_finished are on disk before reading
-    if self.ui.doc_settings and self.ui.doc_settings.flush then
+    -- The reader's own save comes after this event (ReaderUI:onClose leaves it to the window's close when the
+    -- reader is its own dialog, which it is), so the book's settings still hold the place and the highlights of
+    -- the last save: 0% for an article read in one sitting. Have it save now, then read. The fallback is the
+    -- plain flush this had until Dec 26, which wrote only what was already there.
+    local saved = type(self.ui.saveSettings) == "function" and pcall(self.ui.saveSettings, self.ui)
+    if not saved and self.ui.doc_settings and self.ui.doc_settings.flush then
         pcall(self.ui.doc_settings.flush, self.ui.doc_settings)
     end
     Store.queueClosedBook(file)
+
+    -- The AMBOSS list the article was opened from made its rows before the book was opened, and Bookshelf does
+    -- not fetch a source's list again when a book closes: an article finished from Before you go stayed at the
+    -- figure the list last had ("it showed at 70% for a bit", Asir, Dec 26). Say the source has news, a tick
+    -- later, when the book's settings are on the card. Not when this book closes because another one opens: the
+    -- shelf is under that book then, and drawing it again would refresh the page being read.
+    if not self.ui.tearing_down then
+        UIManager:nextTick(function() BS.notifyChanged() end)
+    end
 
     -- Respect optional "show_as_current_book = false" preference if user toggled it off
     local cfg = Store.settings()
