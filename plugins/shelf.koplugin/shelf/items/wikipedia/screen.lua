@@ -41,7 +41,7 @@ Reading: tap the right two thirds of the page (or press the page button, or tap 
 
 An article that is not on the device yet says so: a pack arrives in parts, and the essentials come first.
 
-Get Wikipedia (menu, or the empty screen): pick a language and the essentials (the most-read articles, a few hundred megabytes) or everything (many gigabytes). The device downloads over Wi-Fi, checks every part against the published checksum and keeps what it has if you stop; start again to continue. It needs Wi-Fi and enough free space; the articles stay on the device.
+Get Wikipedia (menu, or the empty screen): pick a language and a size: the essentials (the most-read articles, a few hundred megabytes), up to 1, 2 or 4 GB (the essentials and the next most-read articles), or everything (many gigabytes). Each size includes the smaller ones, so a bigger one later only adds parts. The device downloads over Wi-Fi, checks every part against the published checksum and keeps what it has if you stop; start again to continue. Anything bigger than the essentials leaves at least 1 GB free for your books. Search lists only the articles on the device.
 
 A second language is another pack. With more than one pack, the app opens on the list of languages.]]),
 }
@@ -755,8 +755,51 @@ function Wikipedia:installStart(tier_name)
     local m = inst.manifest
     local bytes = Installer.tierBytes(m, tier_name)
     local what = tier_name == "essentials" and _("the essentials") or _("everything")
+    if Installer.partsOf(tier_name) then
+        local size = self:installSize(tier_name)
+        if size and size.articles then
+            what = string.format(_("the %s most-read articles"), Pack.withCommas(size.articles))
+        else
+            what = _("the most-read articles")
+        end
+    end
     self:ask(string.format(_("Download %s of %s (%s)? Keep Wi-Fi on. If you stop, what arrived is kept and the next start continues."),
         what, inst.lang.name, Installer.formatBytes(bytes)), _("Download"), function() self:installRun(tier_name) end)
+end
+
+--- The sizes the detail screen offers between the essentials and everything, with their article counts when the
+-- block directory is on the device (it is once the essentials are), what each still needs, and what is free.
+-- Worked out once per manifest: the count reads the whole directory (10.5 MB for English).
+function Wikipedia:installSizes()
+    local inst = self.inst
+    local m = inst.manifest
+    if not m then return {} end
+    if inst.sizes_for == m then return inst.sizes end
+    local folder = Pack.packPath(self.root, inst.lang and inst.lang.dir or "")
+    local by_shard = Installer.articlesByShard(folder, m)
+    local sizes = Installer.middleSizes(m)
+    for _i, s in ipairs(sizes) do s.articles = Installer.articlesInParts(by_shard, s.shards) or s.articles end
+    inst.need = {}
+    for _i, name in ipairs({ "essentials", "all" }) do inst.need[name] = Installer.bytesNeeded(m, name, folder) end
+    for _i, s in ipairs(sizes) do inst.need[s.name] = Installer.bytesNeeded(m, s.name, folder) end
+    inst.free = Installer.freeBytes(folder) or Installer.freeBytes(self.root)
+        or Installer.freeBytes((self.root:gsub("/[^/]*$", "")))
+    inst.sizes, inst.sizes_for = sizes, m
+    return sizes
+end
+
+function Wikipedia:installSize(name)
+    for _i, s in ipairs(self:installSizes()) do if s.name == name then return s end end
+    return nil
+end
+
+--- False when what is free is known and the tier would not fit with the room it keeps.
+function Wikipedia:installFits(name)
+    local inst = self.inst
+    self:installSizes()
+    local need = inst.need and inst.need[name]
+    if not inst.free or not need then return true end
+    return inst.free >= need + Installer.keepFree(name)
 end
 
 function Wikipedia:installRun(tier_name)
@@ -824,12 +867,21 @@ function Wikipedia:installRows(w, h)
     elseif inst.stage == "detail" then
         local m = inst.manifest
         local ty = Draw.S(104)
-        for _i, name in ipairs({ "essentials", "all" }) do
-            local tier = Installer.tierByName(m, name)
-            if tier then
-                rows[#rows + 1] = { kind = "tier", tier = name, info = tier, x = Draw.S(14), y = ty, w = w - 2 * Draw.S(14), h = Draw.S(76) }
-                ty = ty + Draw.S(90)
-            end
+        local list = {}
+        local ess, all = Installer.tierByName(m, "essentials"), Installer.tierByName(m, "all")
+        if ess then list[#list + 1] = { name = "essentials", info = ess } end
+        for _i, s in ipairs(self:installSizes()) do list[#list + 1] = { name = s.name, info = s } end
+        if all then list[#list + 1] = { name = "all", info = all } end
+        -- Five rows fit a portrait screen at full height; turned to landscape they are made shorter (one line each
+        -- when two do not fit) so the last one stays on the screen.
+        local step = Draw.S(90)
+        local room = h - ty - Draw.S(8)
+        if (inst.message or "") ~= "" then room = room - Draw.S(70) end -- a refusal is read below the rows
+        if #list * step > room then step = math.max(Draw.S(40), math.floor(room / #list)) end
+        local rh = math.min(Draw.S(76), step - Draw.S(10))
+        for _i, t in ipairs(list) do
+            rows[#rows + 1] = { kind = "tier", tier = t.name, info = t.info, x = Draw.S(14), y = ty, w = w - 2 * Draw.S(14), h = rh }
+            ty = ty + step
         end
     end
     return rows
@@ -872,18 +924,42 @@ function Wikipedia:paintInstall(bb, x, y, w, h)
         local hh = centered(bb, inst.lang.name, cx, y + Draw.S(14), w, { size = Draw.px2size(60), bold = true })
         centered(bb, string.format(_("%s, %s articles"), Pack.snapshotMonth(m.snapshot), Pack.withCommas(m.articles)), cx, y + Draw.S(14) + hh + Draw.S(6), w,
             { size = Draw.px2size(38), color = Draw.DARK })
-        for _i, r in ipairs(self:installRows(w, h)) do
+        local rows = self:installRows(w, h)
+        for _i, r in ipairs(rows) do
+            local fits = self:installFits(r.tier)
             Draw.box(bb, x + r.x, y + r.y, r.w, r.h, { fill = Draw.WHITE, border = Draw.S(2), r = Draw.S(8) })
             local bytes = Installer.tierBytes(m, r.tier)
-            Draw.text(bb, r.tier == "essentials" and _("THE ESSENTIALS") or _("EVERYTHING"), x + r.x + Draw.S(16), y + r.y + Draw.S(10),
-                { size = Draw.px2size(42), bold = true })
-            Draw.text(bb, string.format(_("%s articles, %s"), Pack.withCommas(r.info.articles), Installer.formatBytes(bytes)),
-                x + r.x + Draw.S(16), y + r.y + r.h - Draw.S(10), { size = Draw.px2size(36), valign = "bottom", color = Draw.DARK })
+            local head = r.tier == "essentials" and _("THE ESSENTIALS") or r.tier == "all" and _("EVERYTHING")
+                or string.format(_("UP TO %d GB"), math.floor((r.info.target or bytes) / 1e9 + 0.5))
+            local sub = r.info.articles and string.format(_("%s articles, %s"), Pack.withCommas(r.info.articles), Installer.formatBytes(bytes))
+                or string.format(_("The most-read articles, %s"), Installer.formatBytes(bytes))
+            if not fits then sub = sub .. _(", does not fit") end
+            if r.h >= Draw.S(66) then
+                Draw.text(bb, head, x + r.x + Draw.S(16), y + r.y + Draw.S(10),
+                    { size = Draw.px2size(42), bold = true, color = fits and Draw.BLACK or Draw.DARK })
+                Draw.text(bb, sub, x + r.x + Draw.S(16), y + r.y + r.h - Draw.S(10), { size = Draw.px2size(36), valign = "bottom", color = Draw.DARK })
+            else
+                -- A short row (landscape): the name on the left, the size on the right, one line.
+                Draw.text(bb, head, x + r.x + Draw.S(16), y + r.y + r.h / 2,
+                    { size = Draw.px2size(40), bold = true, valign = "middle", color = fits and Draw.BLACK or Draw.DARK })
+                Draw.text(bb, sub, x + r.x + r.w - Draw.S(16), y + r.y + r.h / 2,
+                    { size = Draw.px2size(34), align = "right", valign = "middle", color = Draw.DARK, maxw = r.w * 0.6 })
+            end
         end
-        local note = _("The essentials are the most-read articles and come first. Everything includes them. Parts already on the device are checked, not downloaded again.")
-        centered(bb, note, cx, y + Draw.S(104) + 2 * Draw.S(90) + Draw.S(8), w - Draw.S(60), { size = Draw.px2size(36), face = "serif", color = Draw.DARK })
+        local note = _("The essentials are the most-read articles and come first. Each size includes the smaller ones. Parts already on the device are checked, not downloaded again.")
+        local last = rows[#rows]
+        local ny = y + (last and (last.y + last.h) or Draw.S(104)) + Draw.S(22)
+        local bottom = y + h - Draw.S(10)
         if (inst.message or "") ~= "" then
-            centered(bb, inst.message, cx, y + h - Draw.S(90), w - Draw.S(60), { size = Draw.px2size(38), bold = true })
+            -- A refusal or an error is what to read now: it takes the place of the note.
+            centered(bb, inst.message, cx, ny, w - Draw.S(60), { size = Draw.px2size(38), bold = true })
+        elseif ny + Draw.S(50) < bottom then
+            local nh = centered(bb, note, cx, ny, w - Draw.S(60), { size = Draw.px2size(36), face = "serif", color = Draw.DARK })
+            if inst.free and ny + nh + Draw.S(60) < bottom then
+                centered(bb, string.format(_("%s free on the device. Anything bigger than the essentials leaves %s free for your books."),
+                    Installer.formatBytes(inst.free), Installer.formatBytes(Installer.KEEP_FREE)), cx, ny + nh + Draw.S(10), w - Draw.S(60),
+                    { size = Draw.px2size(36), face = "serif", color = Draw.DARK })
+            end
         end
     elseif inst.stage == "copy" then
         local job = inst.job

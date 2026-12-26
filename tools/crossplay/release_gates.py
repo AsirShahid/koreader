@@ -58,6 +58,9 @@ def jobs():
     for s in ["shelf_layout_ui_test", "sign_ui_test", "pomodoro_ui_test", "traintracks_ui_test", "wallpapers_fill_ui_test",
               "wallpapers_ui_test", "readingstats_ui_test", "calculator_ui_test"]:
         out.append(("shelf " + s, [str(RUN), str(T / "shelf/tests" / (s + ".lua")), str(W / s), "240"], {}))
+    # Wikipedia: install over a local fake pack host (port 18118), the sizes between the essentials and everything
+    # in portrait and turned, search, the held backspace. Uses the committed fixture packs.
+    out.append(("shelf wikipedia_ui_test", [str(RUN), str(T / "shelf/tests/wikipedia_ui_test.lua"), str(W / "wikipedia_ui_test"), "300"], {}))
     out.append(("headless shelf_tweaks_test", [str(RUN), str(T / "headless/shelf_tweaks_test.lua"), str(W / "shelf_tweaks"), "90"],
                 {"KO_EXTRA_PLUGINS": str(TP / "bookshelf.koplugin")}))
     # HOOPS after a post lands back over what it was opened from (Bookshelf, the file browser's folder).

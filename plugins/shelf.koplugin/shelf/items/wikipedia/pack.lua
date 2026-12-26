@@ -599,6 +599,15 @@ function Pack:prefix(query, max)
         end)
         merged = {}
         for i, kk in ipairs(keyed) do merged[i] = kk.e end
+        -- A pack cut at a middle size (or still arriving) has every title of its later tiers in titles.1.idx
+        -- but only some of their parts: keep to the articles on the card, so no row ends in "Not yet".
+        if self.manifest and (self.shards_present or 0) < #self.manifest.shards then
+            local kept = {}
+            for _i, e in ipairs(merged) do
+                if self:onCard(e.locator) then kept[#kept + 1] = e end
+            end
+            merged = kept
+        end
         merged = M.oneRowPerArticle(merged, max)
         if not capped or #merged >= max or scan >= max * 256 then break end
         scan = scan * 4

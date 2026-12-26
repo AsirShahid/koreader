@@ -346,6 +346,42 @@ function GameScreen:choose(title, entries)
     return dialog
 end
 
+-- KOReader's keyboard deletes everything left of the cursor when its backspace key is HELD (VirtualKey: hold_callback
+-- is delToStartOfLine). A hold is any press longer than the long-press interval, 900 ms on Asir's Verta, which a slow
+-- e-ink press reaches, so a search field emptied itself when one letter was meant (Asir, 2026-12-26: "the backspace
+-- button on the search for wiki like deleted everything instead if the last character"). In the dialogs this screen
+-- opens (Wikipedia and xkcd search, Notes' names, the custom sign), a held backspace deletes one character, like a
+-- tap; a swipe on it still deletes a word, and KOReader's own dialogs keep their behaviour. The keyboard builds
+-- its keys again on every layer change (shift, symbols) and layout change, so the keys are fixed after each build.
+local BACKSPACE_LABEL = "\238\157\173" -- U+E76D, the backspace key's label in KOReader's keyboard layouts
+
+function GameScreen.holdBackspaceDeletesOne(dialog)
+    local input = dialog and dialog._input_widget
+    local kb = input and input.keyboard
+    if not kb or kb._crossplay_backspace then return false end
+    kb._crossplay_backspace = true
+    local function fix()
+        for _i, row in ipairs(kb.layout or {}) do
+            for _j, key in ipairs(row) do
+                if key.label == BACKSPACE_LABEL and key.hold_callback then
+                    key.hold_callback = function()
+                        key.ignore_key_release = true -- the tap's delChar must not run again on release
+                        kb:delChar()
+                    end
+                end
+            end
+        end
+    end
+    local addKeys = kb.addKeys
+    kb.addKeys = function(self, ...)
+        local r = addKeys(self, ...)
+        fix()
+        return r
+    end
+    fix()
+    return true
+end
+
 function GameScreen:input(title, initial, on_done, hint)
     local dialog
     dialog = InputDialog:new{
@@ -361,6 +397,7 @@ function GameScreen:input(title, initial, on_done, hint)
             end },
         } },
     }
+    GameScreen.holdBackspaceDeletesOne(dialog)
     UIManager:show(dialog)
     dialog:onShowKeyboard()
     return dialog

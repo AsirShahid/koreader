@@ -12,7 +12,15 @@ local HOST, CARD = TMP .. "/host", TMP .. "/card/wikipedia"
 
 Store.clear("wikipedia")
 os.execute("rm -rf '" .. TMP .. "' && mkdir -p '" .. TMP .. "/card'")
-local built = os.execute("python3 " .. ROOT .. "/tools/crossplay/shelf/gen/wikipedia/build_test_packs.py " .. HOST .. " > " .. TMP .. "/build.out 2>&1")
+-- Prefer the committed fixture (built by gen/wikipedia/build_test_packs.py), as the core test does: building needs a
+-- crosspoint-reader checkout ($CROSSPLAY_SRC) that not every machine has.
+local FIXTURE = ROOT .. "/tools/crossplay/shelf/gen/wikipedia/fixture-host"
+local built
+if io.open(FIXTURE .. "/en/manifest.json", "rb") then
+    built = os.execute("cp -r '" .. FIXTURE .. "' '" .. HOST .. "' > " .. TMP .. "/build.out 2>&1")
+else
+    built = os.execute("python3 " .. ROOT .. "/tools/crossplay/shelf/gen/wikipedia/build_test_packs.py " .. HOST .. " > " .. TMP .. "/build.out 2>&1")
+end
 os.execute(string.format("python3 %s/tools/crossplay/shelf/gen/wikipedia/pack_server.py %d %s > /dev/null 2>&1 &", ROOT, PORT, HOST))
 os.execute("sleep 1")
 
@@ -41,6 +49,24 @@ Cls.chunk = 16000
 local S
 local NOT_YET, BASE_000
 local function waitFor(cond) if not cond() then return "wait" end end
+
+local Installer = require("shelf/items/wikipedia/installer")
+local Event = require("ui/event")
+local UIManager = require("ui/uimanager")
+local Device = require("device")
+local real_middle
+
+-- Every install row inside the body and below the one before it, and five of them.
+local function fiveRowsFit()
+    local w, h = S:bodySize()
+    local rows = S:installRows(w, h)
+    if #rows ~= 5 then return false, #rows .. " rows" end
+    for i, r in ipairs(rows) do
+        if r.y < 0 or r.y + r.h > h then return false, "row " .. i .. " ends at " .. (r.y + r.h) .. " of " .. h end
+        if i > 1 and r.y < rows[i - 1].y + rows[i - 1].h then return false, "row " .. i .. " overlaps the one above" end
+    end
+    return true, w .. "x" .. h .. ", rows " .. rows[1].h .. " high"
+end
 
 -- Taps the centre of a search/install row of `kind` (optionally with a field filter).
 local function tapRow(kind, filter)
@@ -95,7 +121,44 @@ H.run({
     { 0.5, function()
         if S.inst.stage ~= "detail" then return "wait" end
         H.check("the English manifest loaded with both tiers", S.inst.manifest.pack == "en" and #S.inst.manifest.tiers == 2)
+        local tiers = {}
+        for _i, r in ipairs(S:installRows(S:bodySize())) do tiers[#tiers + 1] = r.tier end
+        H.check("a middle size sits between the essentials and everything", table.concat(tiers, ",") == "essentials,parts:2,all",
+            table.concat(tiers, ","))
+        H.check("the screen knows what is free on the device", S.inst.free ~= nil and S.inst.free > 0, S.inst.free)
         H.shot("wk-02-install-detail")
+        -- Five rows, as the real English pack has (three middle sizes), with a refusal showing: in portrait and turned.
+        real_middle = Installer.middleSizes
+        Installer.middleSizes = function(m)
+            local b = Installer.tierBytes(m, "parts:2")
+            return { { name = "parts:2", shards = 2, bytes = b, target = 1e9, articles = 214629 },
+                     { name = "parts:2", shards = 2, bytes = b, target = 2e9, articles = 804037 },
+                     { name = "parts:2", shards = 2, bytes = b, target = 4e9, articles = 2272056 } }
+        end
+        S.inst.sizes_for = nil
+        S.inst.message = "Not enough room. This needs 3.4 GB and keeps 1.0 GB free for books; there is 2.9 GB left."
+        H.check("five rows inside the body, apart, in portrait", fiveRowsFit())
+        S:refreshBody()
+    end },
+    { 0.6, function()
+        H.shot("wk-02b-five-rows-portrait")
+        UIManager:broadcastEvent(Event:new("SetRotationMode", Device.screen.DEVICE_ROTATED_CLOCKWISE or 1))
+    end },
+    { 0.8, function()
+        local w, h = S:bodySize()
+        H.check("the screen is turned", w > h, w .. "x" .. h)
+        H.check("five rows inside the body, apart, in landscape", fiveRowsFit())
+        local rows = S:installRows(w, h)
+        local last = rows[#rows]
+        H.check("room under the rows for the refusal in landscape", last and h - (last.y + last.h) >= 100, last and (h - (last.y + last.h)))
+        H.shot("wk-02c-five-rows-landscape")
+        UIManager:broadcastEvent(Event:new("SetRotationMode", Device.screen.DEVICE_ROTATED_UPRIGHT or 0))
+    end },
+    { 0.8, function()
+        Installer.middleSizes = real_middle
+        S.inst.sizes_for, S.inst.message = nil, ""
+        local w, h = S:bodySize()
+        H.check("upright again", h > w, w .. "x" .. h)
         tapRow("tier", function(r) return r.tier == "essentials" end)
     end },
     { 0.6, function()
@@ -139,6 +202,34 @@ H.run({
     end },
     { 0.8, function()
         H.shot("wk-07-keyboard")
+        -- A held backspace deletes one character, not the whole query (on the Verta a press past its 900 ms
+        -- long-press interval emptied the field); a tap still deletes one, also after the keys are rebuilt.
+        local dlg = H.top()
+        local kb = dlg and dlg._input_widget and dlg._input_widget.keyboard
+        local function backspace()
+            for _i, row in ipairs(kb and kb.layout or {}) do
+                for _j, key in ipairs(row) do if key.label == "\238\157\173" then return key end end
+            end
+        end
+        local key = backspace()
+        H.check("the search keyboard has a backspace key", key ~= nil)
+        if key then
+            dlg:setInputText("test h", nil, false) -- the cursor at the end, where typing leaves it
+            -- The gesture handlers as KOReader calls them; without the key flash, which needs the key drawn.
+            local function press(k, how)
+                k.flash_keyboard = false
+                if how == "hold" then k:onHoldSelect() k:onHoldReleaseKey() else k:onTapSelect() end
+            end
+            press(key, "hold")
+            H.check("holding backspace deletes one character", dlg:getInputText() == "test ", dlg:getInputText())
+            kb:setLayer("Shift")
+            press(backspace(), "hold")
+            H.check("and one again after the keys are rebuilt (shift)", dlg:getInputText() == "test", dlg:getInputText())
+            kb:setLayer("Shift")
+            press(backspace(), "tap")
+            H.check("a tap deletes one character", dlg:getInputText() == "tes", dlg:getInputText())
+            dlg:setInputText("test h")
+        end
         H.press("OK")
     end },
     { 0.5, function()

@@ -238,6 +238,23 @@ do
     local sum = m.dict.bytes + m.blocksdir.bytes + m.titles[1].bytes + m.shards[1].bytes
     T.eq(I.tierBytes(m, "essentials"), sum, "essentials bytes are dict + directory + first index + first shard")
 
+    -- Middle sizes: everything cut after its first N parts.
+    T.eq(I.partsOf("parts:2"), 2, "parts:2 names two parts")
+    T.ok(I.partsOf("all") == nil and I.partsOf("parts:0") == nil and I.partsOf("parts:x") == nil, "other names are not middle sizes")
+    files = I.filesForTier(m, "parts:2")
+    T.eq(#files, 6, "parts:2: dict, directory, first index, first shard, second index, second shard")
+    T.ok(files[5].file == "titles.1.idx" and files[6].file == "shards/001.blk", "parts:2 is the order of all, cut after the second shard")
+    T.eq(#I.filesForTier(m, "parts:1"), #I.filesForTier(m, "essentials"), "one part is the essentials' files")
+    T.eq(I.tierBytes(m, "parts:3"), I.tierBytes(m, "all"), "as many parts as the pack has is everything")
+    T.eq(I.tierBytes(m, "parts:99"), I.tierBytes(m, "all"), "more parts than the pack has is everything")
+    local mid = I.middleSizes(m, { 1e15 })
+    T.ok(#mid == 1 and mid[1].name == "parts:2" and mid[1].bytes == I.tierBytes(m, "parts:2"), "the one size strictly between essentials and all")
+    T.eq(#I.middleSizes(m, { 1 }), 0, "a target smaller than any middle size offers none")
+    T.eq(#I.middleSizes(m, { 1e15, 1e15 }), 1, "two targets that land on the same part count offer it once")
+    T.eq(#I.middleSizes({ tiers = {} }, nil), 0, "a pack without the two tiers has no middle sizes")
+    T.ok(I.keepFree("essentials") < 10 * 1024 * 1024 and I.keepFree("parts:2") == 1e9 and I.keepFree("all") == 1e9,
+        "the essentials keep the old 8 MB; bigger sizes keep 1 GB free")
+
     local plan = I.makePlan(m, "all", {}, {})
     T.ok(plan.bytes_total == I.tierBytes(m, "all") and plan.bytes_skipped == 0, "plan: nothing on the card")
     for _i, s in ipairs(plan.steps) do T.eq(s.action, "copy", "plan copies " .. s.file) end
@@ -356,6 +373,33 @@ do
     T.eq(run(job), "error", "a lost connection is an error")
     T.ok(job.message:find("connection dropped", 1, true) ~= nil, "it says the connection dropped: " .. job.message)
 
+    -- Room: anything bigger than the essentials keeps 1 GB free for books; the essentials only need to fit.
+    local real_free = I.freeBytes
+    I.freeBytes = function() return 500 * 1000 * 1000 end
+    inst = fakeInstaller()
+    local nojob, why = inst:start(m, "parts:2", "")
+    T.ok(nojob == nil and tostring(why):find("keeps 1.0 GB free", 1, true) ~= nil,
+        "a middle size that would leave less than 1 GB free is refused: " .. tostring(why))
+    nojob, why = inst:start(m, "all", "")
+    T.ok(nojob == nil and tostring(why):find("keeps 1.0 GB free", 1, true) ~= nil, "so is everything: " .. tostring(why))
+    T.ok(inst:start(m, "essentials", "") ~= nil, "the essentials still start with 500 MB free")
+    I.freeBytes = function() return 2e9 end
+    T.ok(inst:start(m, "parts:2", "") ~= nil, "with room to spare a middle size starts")
+    -- A middle size installs to the end: its parts, both indexes and the manifest, and nothing after its last part.
+    sh("rm -f '" .. CARD .. "/wikipedia/shards/002.blk'")
+    inst = fakeInstaller()
+    job = assert(inst:start(m, "parts:2", ""))
+    T.eq(run(job), "done", "a middle size installs (" .. tostring(job.message) .. ")")
+    local asked_002 = 0
+    for _i, r in ipairs(inst.requests) do if r:find("shards/002.blk", 1, true) then asked_002 = asked_002 + 1 end end
+    T.eq(asked_002, 0, "the part after its last was not asked for")
+    T.ok(P.fileSize(CARD .. "/wikipedia/shards/001.blk") == m.shards[2].bytes and P.fileSize(CARD .. "/wikipedia/manifest.json") == #m.text,
+        "its last part and the manifest are on the card")
+    local mp = assert(P.open(CARD .. "/wikipedia", ""))
+    T.ok(mp.shards_present == 2 and #mp.indexes == 2, "the reader opens it: two of three parts, both title indexes")
+    mp:close()
+    I.freeBytes = real_free
+
     -- A host that answers 404.
     inst = fakeInstaller()
     local bad = {}
@@ -461,7 +505,33 @@ do
     T.ok(missing ~= nil, "an article of the missing shard is not on the card")
     local art, err = q:readArticle(missing.locator)
     T.ok(art == nil and err == "not on the card", "reading it says so: " .. tostring(err))
+    -- Search keeps to what is on the card: the missing article is not offered, the others still are.
+    local offered_missing, offered_present, all_on_card = false, 0, true
+    for _i, e in ipairs(titles) do
+        for _j, row in ipairs(q:prefix(e.title, 9)) do
+            if not q:onCard(row.locator) then all_on_card = false end
+            if row.locator == missing.locator then offered_missing = true end
+            if row.locator == e.locator then offered_present = offered_present + 1 end
+        end
+    end
+    T.ok(all_on_card, "no search row is an article that is not on the card")
+    T.ok(not offered_missing, "searching the missing article's own title does not offer it")
+    local present = 0
+    for _i, e in ipairs(titles) do if q:onCard(e.locator) then present = present + 1 end end
+    T.eq(offered_present, present, "every article on the card is still found by its own title (" .. present .. ")")
+    T.ok(present < #titles, "the test pack really is missing some (" .. present .. " of " .. #titles .. ")")
     q:close()
+
+    -- Article counts per part, from the block directory on the card, for the middle sizes' rows.
+    local by = I.articlesByShard(CARD .. "/wikipedia", p.manifest)
+    T.ok(by ~= nil, "the block directory on the card gives counts per part")
+    local total = 0
+    for _k, n in pairs(by) do total = total + n end
+    T.eq(total, p.manifest.articles, "the parts' counts add up to the pack's articles")
+    T.eq(I.articlesInParts(by, I.tierByName(p.manifest, "essentials").shards), I.tierByName(p.manifest, "essentials").articles,
+        "the first part's count is the essentials' count from the manifest")
+    T.eq(I.articlesInParts(nil, 2), nil, "no directory, no count")
+    T.eq(I.articlesByShard(CARD .. "/nowhere", p.manifest), nil, "no directory on the card gives nil, not an error")
 
     -- State on the card.
     local st = p:loadState()

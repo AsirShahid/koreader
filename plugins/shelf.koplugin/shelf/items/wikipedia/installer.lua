@@ -186,10 +186,20 @@ function Installer.tierByName(m, name)
     return nil
 end
 
+--- A middle size is named "parts:N": everything, cut after its first N parts (shards). The parts are in
+-- importance order, so the first N are the N parts of the most-read articles, and a pack cut there reads like any
+-- pack that has not finished arriving. N is never more than the pack has.
+function Installer.partsOf(tier_name)
+    local n = type(tier_name) == "string" and tonumber(tier_name:match("^parts:(%d+)$"))
+    return n and n >= 1 and math.floor(n) or nil
+end
+
 --- Every file a tier needs, in the order they are written: dict.zst, blocks.dir, then for each tier up to the
 -- one wanted its title index followed by its shards. The manifest is not in this list: it is written last.
+-- "parts:N" is the "all" tier up to its Nth part.
 function Installer.filesForTier(m, tier_name)
-    local _t, wanted = Installer.tierByName(m, tier_name)
+    local cap = Installer.partsOf(tier_name)
+    local _t, wanted = Installer.tierByName(m, cap and "all" or tier_name)
     if not wanted then return nil, "The pack has no tier called " .. tier_name .. "." end
     local out = {
         { file = m.dict.file, bytes = m.dict.bytes, sha256 = m.dict.sha256, kind = "dict" },
@@ -197,6 +207,7 @@ function Installer.filesForTier(m, tier_name)
     }
     local from = 0
     for k = 1, wanted do
+        if cap and from >= cap then break end
         for _i, t in ipairs(m.titles) do
             if t.tier == k - 1 then
                 out[#out + 1] = { file = t.file, bytes = t.bytes, sha256 = t.sha256, kind = "titles" }
@@ -204,6 +215,7 @@ function Installer.filesForTier(m, tier_name)
             end
         end
         local up_to = m.tiers[k].shards
+        if cap then up_to = math.min(up_to, cap) end
         for i = from, up_to - 1 do
             local s = m.shards[i + 1]
             if s then out[#out + 1] = { file = s.file, bytes = s.bytes, sha256 = s.sha256, kind = "shard", shard = i } end
@@ -219,6 +231,96 @@ function Installer.tierBytes(m, tier_name)
     local n = 0
     for _i, f in ipairs(files) do n = n + f.bytes end
     return n
+end
+
+-- The sizes between the essentials and everything that the install screen offers, as upper bounds in bytes.
+Installer.MIDDLE_TARGETS = { 1e9, 2e9, 4e9 }
+
+--- The middle sizes of a pack: for each target, the most parts whose whole download is at most that many bytes.
+-- Only sizes strictly between the essentials and everything, each once. Returns
+-- { { name = "parts:N", shards = N, bytes = B, target = T }, ... } smallest first.
+function Installer.middleSizes(m, targets)
+    local ess = Installer.tierByName(m, "essentials")
+    local all = Installer.tierByName(m, "all")
+    if not ess or not all then return {} end
+    local out, seen = {}, {}
+    for _i, target in ipairs(targets or Installer.MIDDLE_TARGETS) do
+        local best
+        for n = ess.shards + 1, all.shards - 1 do
+            local bytes = Installer.tierBytes(m, "parts:" .. n)
+            if bytes > target then break end
+            best = { name = "parts:" .. n, shards = n, bytes = bytes, target = target }
+        end
+        if best and not seen[best.shards] then
+            seen[best.shards] = true
+            out[#out + 1] = best
+        end
+    end
+    return out
+end
+
+--- Articles in each part, read from the block directory on the card (sixteen bytes a block; the slot count is the
+-- second u16). Returns { [shard index from 0] = articles }, or nil when blocks.dir is not on the card at its size.
+-- Read in large slices: the full English directory is 10.5 MB.
+function Installer.articlesByShard(folder, m)
+    local path = folder .. "/" .. m.blocksdir.file
+    if Pack.fileSize(path) ~= m.blocksdir.bytes then return nil end
+    local f = io.open(path, "rb")
+    if not f then return nil end
+    local head = f:read(12)
+    if not head or #head ~= 12 or head:sub(1, 4) ~= "WKBD" then f:close() return nil end
+    local count = Pack.u32(head, 9)
+    local out, left = {}, count
+    local per = 65536
+    while left > 0 do
+        local n = math.min(per, left)
+        local s = f:read(n * 16)
+        if not s or #s ~= n * 16 then f:close() return nil end
+        for i = 0, n - 1 do
+            local o = i * 16 + 1
+            local shard = Pack.u16(s, o)
+            out[shard] = (out[shard] or 0) + Pack.u16(s, o + 2)
+        end
+        left = left - n
+    end
+    f:close()
+    return out
+end
+
+--- Articles in the first `shards` parts, from articlesByShard's table; nil without one.
+function Installer.articlesInParts(by_shard, shards)
+    if not by_shard then return nil end
+    local n = 0
+    for i = 0, shards - 1 do n = n + (by_shard[i] or 0) end
+    return n
+end
+
+-- What a download beyond the essentials leaves free on the card, for books and their sync (Asir, 2026-12-26: "I
+-- don't have space for everything on my verta and I don't wanna delete my books"). The essentials keep the old
+-- 8 MB, so a nearly full card can still take them.
+Installer.KEEP_FREE = 1e9
+Installer.KEEP_FREE_ESSENTIALS = 8 * 1024 * 1024
+
+function Installer.keepFree(tier_name)
+    return tier_name == "essentials" and Installer.KEEP_FREE_ESSENTIALS or Installer.KEEP_FREE
+end
+
+--- Bytes still to copy for `tier_name` into `folder` (a .part already on the card counts as copied).
+function Installer.bytesNeeded(m, tier_name, folder)
+    local files = Installer.filesForTier(m, tier_name)
+    if not files then return nil end
+    local existing = {}
+    for _i, f in ipairs(files) do existing[f.file] = Pack.fileSize(folder .. "/" .. f.file) end
+    local markers = Installer.parseMarkers(Pack.readWhole(folder .. "/" .. Installer.MARKER_FILE))
+    local plan = Installer.makePlan(m, tier_name, existing, markers)
+    local need = plan.bytes_to_copy
+    for _i, s in ipairs(plan.steps) do
+        if s.action ~= "skip" then
+            local part = Pack.fileSize(folder .. "/" .. s.file .. ".part")
+            if part then need = need - math.min(part, s.bytes) end
+        end
+    end
+    return need, plan, existing, markers
 end
 
 --- What to do with each file, given what is on the card (sizes by file name) and what was verified before.
@@ -324,16 +426,15 @@ function Installer:start(m, tier_name, dir)
         idx = 1, status = "working", message = "", done_bytes = 0, attempt = 0, part_size = 0,
         bytes_total = plan.bytes_total, started = os.time(), transferred = 0,
     }, Job)
-    -- Room for what is still to copy (a .part already on the card counts as copied).
-    local need = plan.bytes_to_copy
-    for _i, s in ipairs(plan.steps) do
-        if s.action ~= "skip" then
-            local part = Pack.fileSize(folder .. "/" .. s.file .. ".part")
-            if part then need = need - math.min(part, s.bytes) end
-        end
-    end
+    -- Room for what is still to copy (a .part already on the card counts as copied), and what must stay free.
+    local need = Installer.bytesNeeded(m, tier_name, folder) or plan.bytes_to_copy
+    local keep = Installer.keepFree(tier_name)
     local free = Installer.freeBytes(folder)
-    if free and free < need + 8 * 1024 * 1024 then
+    if free and free < need + keep then
+        if keep > Installer.KEEP_FREE_ESSENTIALS then
+            return nil, string.format("Not enough room. This needs %s and keeps %s free for books; there is %s left.",
+                Installer.formatBytes(need), Installer.formatBytes(keep), Installer.formatBytes(free))
+        end
         return nil, string.format("The card is full. This needs %s and there is only %s left.",
             Installer.formatBytes(need), Installer.formatBytes(free))
     end
