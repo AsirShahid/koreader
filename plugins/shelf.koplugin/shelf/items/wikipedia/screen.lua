@@ -295,6 +295,11 @@ end
 function Wikipedia:openLocator(locator, page, anchor, title)
     if not self:reach(locator, title) then return false end
     local art, err = self.pack:readArticle(locator)
+    if not art and err == "not on the card" then
+        -- A kept block that was damaged was dropped by the read: fetch it again (or say how to get it).
+        if not self:reach(locator, title) then return false end
+        art, err = self.pack:readArticle(locator)
+    end
     if not art then
         require("logger").warn("wikipedia: article", locator, err)
         if err == "not on the card" then

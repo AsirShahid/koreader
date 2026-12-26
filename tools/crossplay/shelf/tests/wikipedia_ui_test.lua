@@ -551,6 +551,22 @@ H.run({
     { 0.6, function()
         H.check("opened again without Wi-Fi: it is on the device now", S.view == "article" and S.article ~= nil and S.article.title == NOT_YET, S.view)
         H.check("... with nothing asked of the host", #serverLog() == LOG0, #serverLog() - LOG0)
+        -- The kept block damaged on the card (its size, other bytes): opened with Wi-Fi on it is fetched again.
+        local Pack = require("shelf/items/wikipedia/pack")
+        local kept = S.pack:fetchedPath(Pack.locatorBlock(S.locator))
+        local size = Pack.fileSize(kept)
+        local fh = assert(io.open(kept, "wb"))
+        fh:write(string.rep("x", size))
+        fh:close()
+        S.wifi_up = true
+        S:go("search")
+        S:openResult(FOUND)
+    end },
+    { 0.8, function()
+        local log = serverLog()
+        H.check("a kept article damaged on the card is fetched again and opens", S.view == "article" and S.article ~= nil
+            and S.article.title == NOT_YET and #log == LOG0 + 1, S.view .. ", " .. (#log - LOG0) .. " request(s)")
+        LOG0 = #log
         -- Another article of the missing parts, the host out of reach: a sentence, not a crash, nothing kept.
         local other
         for _i, q in ipairs({ "a", "e", "s", "t", "m", "c", "b", "r" }) do

@@ -568,9 +568,20 @@ end
 
 --- Blocks fetched one at a time: an article that was not on the device, opened with Wi-Fi on (the installer's
 -- fetchBlock writes them; nothing here touches the network). Each is the block's own compressed frame, as it
--- lies in its part: <pack folder>/fetched/<block div 1000>/<block>.blk.
+-- lies in its part: <pack folder>/fetched/<build>/<block div 1000>/<block>.blk. <build> names the pack's
+-- block directory (the start of its checksum in the manifest): a newer pack put into the same folder numbers
+-- its blocks differently, so what was kept for the pack before it must never be read as this one's.
+function M.fetchedKeyOf(m)
+    local sha = m.blocksdir and m.blocksdir.sha256 or ""
+    if #sha >= 16 then return sub(sha, 1, 16) end
+    local key = (m.snapshot .. "-" .. m.built):gsub("[^%w%.%-]", "_")
+    return key ~= "-" and key or "pack"
+end
+
+function Pack:fetchedKey() return M.fetchedKeyOf(self.manifest) end
+
 function Pack:fetchedPath(block)
-    return string.format("%s/fetched/%d/%d.blk", self.folder, floor(block / 1000), block)
+    return string.format("%s/fetched/%s/%d/%d.blk", self.folder, self:fetchedKey(), floor(block / 1000), block)
 end
 
 --- True when `block` was fetched and its file is whole. Asked once per block per opening of the pack.
@@ -675,7 +686,16 @@ function Pack:readBlock(block)
         if not frame or #frame ~= rec.csize then return nil, "shard read failed" end
     end
     local raw, err = self.zstd.decompress(self.dict, frame, rec.usize)
-    if not raw then return nil, "block corrupt: " .. tostring(err) end
+    if not raw then
+        if not self.shard_present[rec.shard] then
+            -- A kept block that does not decode (damaged on the card) is dropped, so that opening the article
+            -- with Wi-Fi on fetches it again; left in place it would hide the article for good.
+            os.remove(self:fetchedPath(block))
+            self.fetched[block] = false
+            return nil, "not on the card"
+        end
+        return nil, "block corrupt: " .. tostring(err)
+    end
     return raw
 end
 

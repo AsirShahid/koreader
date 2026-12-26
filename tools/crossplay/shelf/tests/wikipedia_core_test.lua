@@ -590,6 +590,36 @@ do
     local a3, e3 = q3:readArticle(missing.locator)
     T.ok(q3:warm() and not q3:onCard(missing.locator) and a3 == nil and e3 == "not on the card", "a kept block that is not whole does not count")
     q3:close()
+    -- Kept blocks belong to the build of the pack they were fetched for.
+    local key = string.sub(q.manifest.blocksdir.sha256, 1, 16)
+    T.ok(#key == 16 and q:fetchedPath(block):find("/fetched/" .. key .. "/", 1, true) ~= nil, "a kept block lies under its pack's build (" .. key .. ")")
+    -- One of the right size that does not decode (damaged on the card): dropped by the read, then fetched again.
+    fh = assert(io.open(q:fetchedPath(block), "wb"))
+    fh:write(string.rep("x", rec.csize))
+    fh:close()
+    local q4 = assert(P.open(CARD .. "/wikipedia", ""))
+    T.ok(q4:warm() and q4:onCard(missing.locator), "a damaged block of the right size looks kept at first")
+    local a4, e4 = q4:readArticle(missing.locator)
+    T.ok(a4 == nil and e4 == "not on the card" and P.fileSize(q4:fetchedPath(block)) == nil and not q4:onCard(missing.locator),
+        "reading it drops it, so that it is fetched again (" .. tostring(e4) .. ")")
+    T.ok(net:fetchBlock(q4, block) == true and q4:readArticle(missing.locator) ~= nil, "... and fetched again it reads")
+    -- The same block kept for another build of the pack is not this pack's.
+    local good = assert(io.open(q4:fetchedPath(block), "rb"))
+    local frame = good:read("*a")
+    good:close()
+    os.remove(q4:fetchedPath(block))
+    q4:close()
+    local other = string.format("%s/wikipedia/fetched/0000000000000000/%d", CARD, math.floor(block / 1000))
+    sh("mkdir -p '" .. other .. "'")
+    fh = assert(io.open(other .. "/" .. block .. ".blk", "wb"))
+    fh:write(frame)
+    fh:close()
+    local q5 = assert(P.open(CARD .. "/wikipedia", ""))
+    T.ok(q5:warm() and not q5:onCard(missing.locator), "a block kept for another build of the pack is not read as this one's")
+    T.ok(net:fetchBlock(q5, block) == true, "(this build's is fetched beside it)")
+    T.eq(I.dropOtherBuilds(CARD .. "/wikipedia", key), 1, "what was kept for the other build is dropped ...")
+    T.ok(P.fileSize(other .. "/" .. block .. ".blk") == nil and P.fileSize(q5:fetchedPath(block)) == rec.csize, "... and this build's stays")
+    q5:close()
     sh("rm -rf '" .. CARD .. "/wikipedia/fetched'")
     q:close()
 
@@ -636,10 +666,13 @@ do
     local inst = fakeInstaller()
     inst.root = CARD2 .. "/wikipedia"
     local m = assert(inst:manifest({ code = "en", dir = "" }))
+    -- Something kept for a pack that was in this folder before: the install drops it.
+    sh("mkdir -p '" .. CARD2 .. "/wikipedia/fetched/stale/0' && echo x > '" .. CARD2 .. "/wikipedia/fetched/stale/0/1.blk'")
     local job, why = inst:start(m, I.INDEX, "")
     T.ok(job ~= nil, "the essentials with every title starts (" .. tostring(why) .. ")")
     T.eq(job and run(job), "done", "... and installs (" .. tostring(job and job.message) .. ")")
     local folder = CARD2 .. "/wikipedia"
+    T.ok(P.fileSize(folder .. "/fetched/stale/0/1.blk") == nil, "... what was kept for a pack before it is dropped")
     T.ok(P.fileSize(folder .. "/titles.1.idx") == m.titles[2].bytes and P.fileSize(folder .. "/shards/000.blk") == m.shards[1].bytes
         and P.fileSize(folder .. "/shards/001.blk") == nil and P.fileSize(folder .. "/shards/002.blk") == nil,
         "... the later titles are on the card, the later parts are not")

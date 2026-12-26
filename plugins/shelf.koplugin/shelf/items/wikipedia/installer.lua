@@ -408,6 +408,34 @@ end
 
 -- One article over Wi-Fi ---------------------------------------------------------------
 
+--- Removes what was kept for other builds of the pack in `folder` (Pack:fetchedPath). A newer pack installed
+-- over an older one numbers its blocks differently, so those files can never be read again. Only the folders
+-- under <folder>/fetched that are not `keep` are touched. Returns how many builds were dropped.
+function Installer.dropOtherBuilds(folder, keep)
+    local ok, lfs = pcall(require, "libs/libkoreader-lfs")
+    local root = folder .. "/fetched"
+    if not ok or lfs.attributes(root, "mode") ~= "directory" then return 0 end
+    local modeOf = lfs.symlinkattributes or lfs.attributes
+    local function drop(path)
+        if modeOf(path, "mode") == "directory" then
+            local names = {}
+            for name in lfs.dir(path) do
+                if name ~= "." and name ~= ".." then names[#names + 1] = name end
+            end
+            for _i, name in ipairs(names) do drop(path .. "/" .. name) end
+            lfs.rmdir(path)
+        else
+            os.remove(path)
+        end
+    end
+    local others = {}
+    for name in lfs.dir(root) do
+        if name ~= "." and name ~= ".." and name ~= keep then others[#others + 1] = name end
+    end
+    for _i, name in ipairs(others) do drop(root .. "/" .. name) end
+    return #others
+end
+
 --- Fetches one block of a part that is not on the device: a ranged GET of its compressed frame (16 KB on average
 -- in the English pack; a block holds a few articles), checked by decoding it with the pack's own dictionary, then
 -- kept in the pack's folder (Pack:fetchedPath), where Pack:readBlock finds it from then on. The address is the
@@ -567,6 +595,8 @@ function Job:step()
         if not writeAtomic(self.folder .. "/manifest.json", self.m.text) then
             return self:fail("Could not write the manifest to the card.")
         end
+        -- Articles kept one at a time for a pack this one replaced can no longer be read: drop them.
+        pcall(Installer.dropOtherBuilds, self.folder, Pack.fetchedKeyOf(self.m))
         self.status = "done"
         self.message = "Wikipedia is ready."
         return "done"
