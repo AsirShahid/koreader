@@ -253,6 +253,73 @@ function ShelfTweaks.installStartMenuFirstPage(Device, SM)
     return true
 end
 
+--- Bookshelf's start menu: its modules are not switched off when nothing crashed.
+-- Bookshelf marks an open of the start menu as in progress (a file, lib/bookshelf_module_breaker armOpen, from
+-- StartMenu:init) and clears the mark at the menu's first paint. A mark that is there when a menu is made means,
+-- to Bookshelf, that the paint before it took KOReader down, and that menu comes up with every module off:
+-- "Reading stats (disabled - tap to retry)" (its issue #163). With the open animation the menu is painted as it
+-- is made. Without it (off on the Verta, ShelfTweaks.DEFAULTS above) the menu is painted at KOReader's next
+-- repaint, and KOReader handles every input event that is waiting, then every task that is due, before it
+-- repaints (UIManager:handleInput). So two taps on the hamburger that were waiting together left a mark with no
+-- crash (Asir, Dec 26: "Earlier it said reading stats were disabled but then it kinda fixed itself"; the Verta's
+-- log has Home in a book at 18:08:45, the library made again at 18:08:50, the menu closed from its own button
+-- at 18:08:51 and Sync tapped in it at 18:08:53, with KOReader running since the day before):
+--   * a book parked under the shelf: each tap asks for the menu once the book is closed. The first makes the
+--     menu, the second makes another one over it before any paint, sees the first one's mark and has its modules
+--     off. Closing that one showed the first, whole: "it kinda fixed itself";
+--   * no book: the first tap makes the menu, the second closes it from its own button before any paint; the
+--     mark stays, and the next menu has its modules off.
+-- Wraps StartMenu.open and StartMenu.onCloseWidget once:
+--   * one start menu at a time: an open while one is on screen is left out;
+--   * a menu that goes away before it was ever painted clears the mark. A paint that takes KOReader down never
+--     reaches onCloseWidget, so what a real crash leaves still stands.
+-- Not only on the Verta: any reader with the animation off has it. `SM` and `UI` are for tests (a stand-in
+-- class and window manager); nil = the real ones.
+function ShelfTweaks.installStartMenuMark(SM, UI)
+    local reported = SM == nil
+    SM = SM or Hooks.target("bookshelf.start_menu_mark", { load = true })
+    if not SM then return false end
+    if SM._crossplay_open_mark then
+        if reported then Hooks.confirm("bookshelf.start_menu_mark") end
+        return false
+    end
+    local orig_open, orig_close_widget = SM.open, SM.onCloseWidget
+    if type(orig_open) ~= "function" or type(orig_close_widget) ~= "function" then
+        if reported then Hooks.note("bookshelf.start_menu_mark", "skipped", "StartMenu.open or onCloseWidget missing") end
+        return false
+    end
+    local function onScreen(menu)
+        local ui = UI or require("ui/uimanager")
+        for _i, entry in ipairs(ui._window_stack or {}) do
+            if entry.widget == menu then return true end
+        end
+        return false
+    end
+    SM.open = function(...)
+        local live = SM._live
+        if live ~= nil and onScreen(live) then
+            logger.info("CrossPlay SHELF tweaks: the start menu is already on screen; a second open is left out")
+            return
+        end
+        return orig_open(...)
+    end
+    function SM:onCloseWidget(...)
+        if not self._open_painted then
+            self._open_painted = true
+            local okb, Breaker = pcall(require, "lib/bookshelf_module_breaker")
+            local oks, Store = pcall(require, "lib/bookshelf_settings_store")
+            if okb and type(Breaker) == "table" and type(Breaker.endOpen) == "function" then
+                pcall(Breaker.endOpen, oks and Store or nil)
+                logger.info("CrossPlay SHELF tweaks: the start menu was closed before it was drawn; its open mark is cleared (nothing crashed)")
+            end
+        end
+        return orig_close_widget(self, ...)
+    end
+    SM._crossplay_open_mark = true
+    if reported then Hooks.confirm("bookshelf.start_menu_mark") end
+    return true
+end
+
 --- Bookshelf's list view: one tap on a book opens it.
 -- In the normal (collapsed) shelf Bookshelf makes the first tap on a book a preview: the book goes into the top
 -- panel, and a second tap on it opens it ("preview, then commit", on_book_tap in bookshelf_widget.lua). On covers

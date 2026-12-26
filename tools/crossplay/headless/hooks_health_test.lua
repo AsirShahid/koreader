@@ -351,6 +351,12 @@ UIManager:scheduleIn(1.5, function()
         { id = "bookshelf.start_menu_first_page", mods = { ["lib/bookshelf_start_menu"] = without("lib/bookshelf_start_menu", { "_build" }) },
             pre = function() asVerta(true) end, post = function() asVerta(false) end,
             run = function() ShelfTweaks.installStartMenuFirstPage({ model = "PB635" }) end, want = "bookshelf_start_menu._build missing" },
+        -- The start menu's "open in progress" mark (crossplay_shelf_tweaks.lua installStartMenuMark): its close
+        -- handler is gone, or the breaker no longer clears the mark by that name.
+        { id = "bookshelf.start_menu_mark", mods = { ["lib/bookshelf_start_menu"] = without("lib/bookshelf_start_menu", { "onCloseWidget" }) },
+            run = function() ShelfTweaks.installStartMenuMark() end, want = "bookshelf_start_menu.onCloseWidget missing" },
+        { id = "bookshelf.start_menu_mark", label = "(breaker)", mods = { ["lib/bookshelf_module_breaker"] = without("lib/bookshelf_module_breaker", { "endOpen" }) },
+            run = function() ShelfTweaks.installStartMenuMark() end, want = "bookshelf_module_breaker.endOpen missing" },
         { id = "bookshelf.list_tap_opens", mods = { ["lib/bookshelf_list_row"] = without("lib/bookshelf_list_row", { "new" }) },
             pre = function() asVerta(true) end, post = function() asVerta(false) end,
             run = function() ShelfTweaks.installListTapOpens({ model = "PB635" }) end, want = "bookshelf_list_row.new missing" },

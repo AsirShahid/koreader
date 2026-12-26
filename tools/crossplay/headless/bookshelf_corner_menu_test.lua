@@ -230,4 +230,179 @@ step(1.2, function()
     check("... without toggling the light", light_calls == 0, light_calls .. " call(s)")
 end)
 
+-- A start menu that says its modules are disabled when nothing crashed ----------------------------------------------
+-- (Asir, Dec 26: "Earlier it said reading stats were disabled but then it kinda fixed itself".) Bookshelf marks an
+-- open of the start menu as in progress (lib/bookshelf_module_breaker armOpen, in StartMenu:init) and clears the mark
+-- at the menu's first paint. A mark that is there when a menu is made means, to Bookshelf, that the paint before it
+-- took KOReader down, and that menu comes up with every module switched off, each row reading "<its name> (disabled -
+-- tap to retry)". On the Verta the menu's open animation is off (crossplay_shelf_tweaks.lua), so a menu is not painted
+-- when it is made but at KOReader's next repaint, and KOReader handles every input event that is waiting, and then
+-- every task that is due, before it repaints (UIManager:handleInput). Two taps on the hamburger that were waiting
+-- together therefore leave a mark with no crash:
+--   * a book parked under the shelf: each tap asks for the menu once the book is closed (two tasks). The first makes
+--     the menu, the second makes another over it before any paint, sees the first one's mark, and has its modules off;
+--   * no book: the first makes the menu, the second closes it from its own button before any paint. The mark stays,
+--     and the next menu has its modules off.
+-- His log, Dec 26: Home in a book 18:08:45, the library is made again 18:08:50 (the parked book closed), "start menu
+-- closed from its own button" 18:08:51, Sync tapped in the menu 18:08:53. KOReader had been running since Dec 25.
+local Key = require("device/key")
+local ReaderUI = require("apps/reader/readerui")
+local Breaker, Park
+local book = os.getenv("BOOKMENU_BOOK")
+local function shot(name)
+    UIManager:forceRePaint()
+    Device.screen:shot((os.getenv("KO_SHOTS") or "/tmp") .. "/" .. name .. ".png")
+end
+-- One tap of several that were waiting: KOReader hands every waiting event to the windows before it runs a task or
+-- paints, so nothing runs between this and the next.
+local function waitingTap(x, y)
+    UIManager:sendEvent(Event:new("Gesture", {
+        ges = "tap", pos = Geom:new{ x = x, y = y, w = 0, h = 0 },
+        time = require("ui/time").realtime(),
+    }))
+end
+local function startMenus()
+    local list = {}
+    for _k, e in ipairs(UIManager._window_stack) do
+        if isStartMenu(e.widget) then list[#list + 1] = e.widget end
+    end
+    return list
+end
+local function closeMenus()
+    for _k, m in ipairs(startMenus()) do m:_close() end
+    if isMicroGrid(top()) then top():onTapClose() end
+    UIManager:forceRePaint()
+end
+-- The page of the menu its modules are on (off the Verta, Bookshelf opens the menu on its last page).
+local function firstPage(sm)
+    if sm and sm._reload then
+        sm._page = 1
+        sm:_reload()
+    end
+end
+local function key(name)
+    UIManager:sendEvent(Event:new("KeyPress", Key:new(name, {})))
+    UIManager:sendEvent(Event:new("KeyRelease", Key:new(name, {})))
+end
+
+step(0.8, function()
+    closeMenus()
+    Breaker = require("lib/bookshelf_module_breaker")
+    Park = require("lib/bookshelf_reader_park")
+    Store.save("start_menu_position", "right")
+    -- The Verta's: no open animation, no "Closing book" box (crossplay_shelf_tweaks.lua DEFAULTS).
+    Store.save("start_menu_animation", "off")
+    Store.save("show_close_msg", false)
+    -- A Reading stats row in the menu, as his has.
+    local Model = require("lib/bookshelf_start_menu_model")
+    local items = Model.load()
+    local have = false
+    for _k, it in ipairs(items) do if it.type == "module" and it.module == "stats" then have = true end end
+    if not have then
+        table.insert(items, 1, { id = "cp_test_stats", type = "module", module = "stats" })
+        Model.save(items)
+    end
+    BW:_rebuild()
+    UIManager:setDirty(BW, "ui")
+    UIManager:forceRePaint()
+end)
+
+-- 1. No book: two taps that were waiting together.
+step(1.2, function()
+    check("quick taps: before them, no menu and no open marked as in progress", #startMenus() == 0 and not Breaker.openCrashed(Store))
+    lines = {}
+    local x, y = center(BW._burger_dimen)
+    waitingTap(x, y) -- makes the menu
+    local made = startMenus()
+    check("quick taps: the first makes the menu, which is not drawn yet", #made == 1 and not made[1]._open_painted,
+        #made .. " menu(s), painted " .. tostring(made[1] and made[1]._open_painted))
+    waitingTap(x, y) -- lands on the menu's own button
+    check("quick taps: the second closes it from its own button", #startMenus() == 0
+        and has("CrossPlay CORNER bookshelf: start menu closed from its own button") ~= nil, #startMenus() .. " menu(s)")
+    check("... and no open is left marked as in progress", not Breaker.openCrashed(Store))
+    check("... which the log says", has("the start menu was closed before it was drawn") ~= nil)
+end)
+step(1.0, function()
+    lines = {}
+    local x, y = center(BW._burger_dimen)
+    tapAt(x, y)
+end)
+step(1.5, function()
+    local sm = top()
+    check("the menu opened after them has its modules on", isStartMenu(sm) and sm._safe_mode == false,
+        tostring(sm and sm._safe_mode))
+    check("... it is drawn, and its mark is cleared by the paint as always", isStartMenu(sm) and sm._open_painted == true
+        and not Breaker.openCrashed(Store))
+    firstPage(sm)
+    shot("bookmenu-after-quick-taps")
+    closeMenus()
+end)
+
+-- 2. A drawn menu closed from its button: nothing to clear, nothing said.
+step(0.8, function()
+    lines = {}
+    local x, y = center(BW._burger_dimen)
+    tapAt(x, y)
+end)
+step(1.2, function()
+    check("a drawn menu: open and painted", isStartMenu(top()) and top()._open_painted == true)
+    local x, y = center(BW._burger_dimen)
+    tapAt(x, y)
+    UIManager:forceRePaint()
+    check("a drawn menu closed from its button: nothing to clear, nothing logged", #startMenus() == 0
+        and has("the start menu was closed before it was drawn") == nil and not Breaker.openCrashed(Store))
+end)
+
+-- 3. A book parked under the shelf: two taps that were waiting together.
+step(0.8, function()
+    check("there is a book to park", book ~= nil and io.open(book, "rb") ~= nil, tostring(book))
+    BW:_launchReader(book)
+end)
+step(5, function()
+    check("the book is open", ReaderUI.instance ~= nil and top() == ReaderUI.instance, tostring(top() and top().name))
+    key("Home")
+end)
+step(3, function()
+    BW = shelfWidget()
+    check("Home parks the book under the shelf", Park.isParked() == true and ReaderUI.instance ~= nil and BW ~= nil and top() == BW,
+        "parked " .. tostring(Park.isParked()) .. ", top " .. tostring(top() and top().name))
+    check("... no menu, no open marked as in progress", #startMenus() == 0 and not Breaker.openCrashed(Store))
+    lines = {}
+    local x, y = center(BW._burger_dimen)
+    waitingTap(x, y)
+    waitingTap(x, y)
+    check("parked: neither tap has made a menu yet (Bookshelf closes the book first)", #startMenus() == 0, #startMenus() .. " menu(s)")
+end)
+step(4, function()
+    local menus = startMenus()
+    check("parked: the book is closed and the library is back under the shelf", not Park.isParked() and ReaderUI.instance == nil,
+        "parked " .. tostring(Park.isParked()))
+    check("parked: the two taps made one start menu", #menus == 1, #menus .. " menu(s)")
+    local sm = menus[#menus]
+    check("... with its modules on", sm ~= nil and sm._safe_mode == false, tostring(sm and sm._safe_mode))
+    check("... and the log says the second open was left out", has("a second open is left out") ~= nil)
+    check("... no open is left marked as in progress", not Breaker.openCrashed(Store))
+    firstPage(sm)
+    shot("bookmenu-after-quick-taps-parked")
+    closeMenus()
+    check("... one close leaves the shelf", #startMenus() == 0 and top() == shelfWidget(), tostring(top() and top().name))
+    BW = shelfWidget()
+end)
+
+-- 4. What a crash leaves is still honoured: a mark that is there when the menu is made, with no menu on screen.
+step(0.8, function()
+    Breaker.armOpen(Store)
+    lines = {}
+    local x, y = center(BW._burger_dimen)
+    tapAt(x, y)
+end)
+step(1.5, function()
+    local sm = top()
+    check("a mark left by a crash: the menu still opens with its modules off", isStartMenu(sm) and sm._safe_mode == true,
+        tostring(sm and sm._safe_mode))
+    shot("bookmenu-modules-off-after-a-crash")
+    closeMenus()
+    check("... and that menu, drawn and closed, leaves no mark", not Breaker.openCrashed(Store))
+end)
+
 run()

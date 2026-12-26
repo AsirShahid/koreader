@@ -103,6 +103,16 @@ Hooks.SPECS = {
     ["bookshelf.start_menu_first_page"] = { plugin = "bookshelf", module = "lib/bookshelf_start_menu",
         needs = { "init", "_build", "_pagerRow", "_pageSlice" },
         text = { "self._page     = #self._items", "self:_build()", "Pages are tiled from the BOTTOM" } },
+    -- The start menu's modules are not switched off when nothing crashed (crossplay_shelf_tweaks.lua
+    -- installStartMenuMark wraps open and onCloseWidget): one menu at a time, and a menu closed before its first
+    -- paint clears Bookshelf's "open in progress" mark. Rests on the mark being armed where the menu is made and
+    -- cleared behind `_open_painted` at its first paint, on `_live` naming the menu on screen, and on the
+    -- breaker's endOpen.
+    ["bookshelf.start_menu_mark"] = { plugin = "bookshelf", module = "lib/bookshelf_start_menu",
+        needs = { "open", "onCloseWidget", "paintTo" },
+        text = { "pcall(Breaker.armOpen, Store)", "pcall(Breaker.endOpen, Store)", "self._open_painted = true",
+            "StartMenu._live = menu", "if StartMenu._live == self then StartMenu._live = nil end" },
+        also = { { module = "lib/bookshelf_module_breaker", needs = { "armOpen", "endOpen", "openCrashed" } } } },
     -- One tap on a book in a list opens it (crossplay_shelf_tweaks.lua installListTapOpens wraps ListRow.new and
     -- gives a book row a copy of its options whose on_book_tap opens through BookshelfWidget:_openOnDoubleTap).
     -- Rests on the row handing a book's tap to opts.on_book_tap, on the widget's direct open and remote-record
