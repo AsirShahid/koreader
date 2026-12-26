@@ -59,8 +59,13 @@ def jobs():
               "wallpapers_ui_test", "readingstats_ui_test", "calculator_ui_test"]:
         out.append(("shelf " + s, [str(RUN), str(T / "shelf/tests" / (s + ".lua")), str(W / s), "240"], {}))
     # Wikipedia: install over a local fake pack host (port 18118), the sizes between the essentials and everything
-    # in portrait and turned, search, the held backspace. Uses the committed fixture packs.
+    # in portrait and turned, search, the held backspace, an article kept in place across a turn and a text size.
+    # Uses the committed fixture packs.
     out.append(("shelf wikipedia_ui_test", [str(RUN), str(T / "shelf/tests/wikipedia_ui_test.lua"), str(W / "wikipedia_ui_test"), "300"], {}))
+    # Held page buttons: over a shelf app (also over Bookshelf and over a book), a button let go while the book is
+    # laid out again after the turn (its release is lost), and a hold kept down for a second turn.
+    out.append(("headless hold_rotate_cases_test", [str(RUN), str(T / "headless/hold_rotate_cases_test.lua"), str(W / "hold_rotate_cases"), "260"],
+                {"KO_EXTRA_PLUGINS": str(TP / "bookshelf.koplugin")}))
     out.append(("headless shelf_tweaks_test", [str(RUN), str(T / "headless/shelf_tweaks_test.lua"), str(W / "shelf_tweaks"), "90"],
                 {"KO_EXTRA_PLUGINS": str(TP / "bookshelf.koplugin")}))
     # HOOPS after a post lands back over what it was opened from (Bookshelf, the file browser's folder).

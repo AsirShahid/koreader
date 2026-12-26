@@ -17,7 +17,9 @@ title). Character references are the five XML ones.
     layout:buildTo(3)              -- lays out until page 3 exists (or the article ends)
     layout:buildAnchor("s4")       -- ... until that heading is placed
     layout.pages[n].items          -- { {t="text", x, y, w, text, style, href}, {t="rule", x, y, w, h}, ... }
+    layout.pages[n].at             -- { block = i, row = r }: the block (and a table's row) at the top of the page
     layout.anchors["s4"]           -- 1-based page of that heading (once placed)
+    layout:buildBlock(i, r)        -- ... until that block (that row of a table) is placed; the page it starts on
     layout.complete                -- the whole article is laid out; #layout.pages is final
 ]]
 
@@ -277,6 +279,7 @@ function Article.layout(blocks, opts)
         opts = opts,
         pages = {},
         anchors = {},
+        starts = {},      -- block index (and "block:row" for a table's rows) -> the page it starts on
         complete = false,
         wcache = {},
     }, Layout)
@@ -293,14 +296,17 @@ function Layout:run()
     local indent_li = o.li_indent or 30
     local pad = o.cell_pad or 8
 
-    local page = { items = {} }
+    -- What is being placed: the top of a page started now. Pages change size when the screen turns or the text
+    -- size changes, so a page number then means another place; the block at the top of a page does not.
+    local cur_block, cur_row = 1, nil
+    local page = { items = {}, at = { block = 1 } }
     local y = 0
 
     local function pageIsEmpty() return #page.items == 0 end
 
     local function newPage()
         self.pages[#self.pages + 1] = page
-        page = { items = {} }
+        page = { items = {}, at = { block = cur_block, row = cur_row } }
         y = 0
         coroutine.yield()
     end
@@ -312,6 +318,8 @@ function Layout:run()
 
     for bi, block in ipairs(self.blocks) do
         local kind = block.kind
+        cur_block, cur_row = bi, nil
+        if pageIsEmpty() then page.at = { block = bi } end
         if kind == "h1" and o.skip_h1 then
             -- the title bar carries it
         elseif kind == "table" then
@@ -326,7 +334,7 @@ function Layout:run()
                     for c = 1, ncols do widths[c] = math.floor(width / ncols) end
                 end
                 if not pageIsEmpty() then y = y + gap end
-                for _ri, r in ipairs(block.rows) do
+                for ri, r in ipairs(block.rows) do
                     local cells = {}
                     local rows_h = 0
                     local x = 0
@@ -339,7 +347,11 @@ function Layout:run()
                         x = x + cw
                     end
                     local row_h = rows_h + 2 * pad
+                    cur_row = ri
+                    if pageIsEmpty() then page.at = { block = bi, row = ri } end
                     need(row_h)
+                    self.starts[bi] = self.starts[bi] or (#self.pages + 1)
+                    self.starts[bi .. ":" .. ri] = #self.pages + 1
                     local top = y
                     for _c, cell in ipairs(cells) do
                         for li, line in ipairs(cell.lines) do
@@ -379,6 +391,7 @@ function Layout:run()
                 end
             end
             if block.anchor then self.anchors[block.anchor] = #self.pages + 1 end
+            self.starts[bi] = #self.pages + 1
             if kind == "li" then
                 page.items[#page.items + 1] = { t = "text", x = 4, y = y, w = indent_li - 8, text = "\u{2022}", style = "r" }
             end
@@ -413,6 +426,21 @@ function Layout:buildAnchor(anchor)
         if coroutine.status(self.co) == "dead" then self.complete = true end
     end
     return self.anchors[anchor]
+end
+
+--- Lays out until block `block` (row `row` of it, for a table) is placed. Returns the page it starts on, or nil
+-- when the article has no such block. What a page starts with is in its `at`, so
+-- `new:buildBlock(old.pages[n].at.block, old.pages[n].at.row)` is the page of another layout of the same article
+-- (the screen turned, another text size) that holds what was at the top of page n. A paragraph that ran on from
+-- the page before is found where it begins: a little earlier, never past what was being read.
+function Layout:buildBlock(block, row)
+    local key = row and (block .. ":" .. row) or block
+    while not self.complete and not self.starts[key] do
+        local ok, err = coroutine.resume(self.co)
+        if not ok then error(err) end
+        if coroutine.status(self.co) == "dead" then self.complete = true end
+    end
+    return self.starts[key] or self.starts[block]
 end
 
 --- Lays out everything.

@@ -47,7 +47,7 @@ Cls.pack_host = BASE .. "/"
 Cls.chunk = 16000
 
 local S
-local NOT_YET, BASE_000
+local NOT_YET, BASE_000, READ_AT, READ_PAGE
 local function waitFor(cond) if not cond() then return "wait" end end
 
 local Installer = require("shelf/items/wikipedia/installer")
@@ -319,6 +319,49 @@ H.run({
         for _i = 1, 3 do H.key("LPgFwd") end
         H.check("page buttons turn pages", S.page == 4, S.page)
         H.shot("wk-15-long-essay")
+        -- A held page button turns the screen with the app open (Asir, Dec 26: "holding the side buttons doesn't let
+        -- me change wikipedia orientation"). Core.rotate is what the hold runs (the keys themselves are driven in
+        -- headless/hold_rotate_cases_test.lua). The article stays open where it was being read: the pages have
+        -- another size, so it is found by the block at the top of the page, not by the page number.
+        local Core = require("apps/filemanager/filemanager").instance.buttonshortcuts.Core
+        H.check("a held page button may turn the screen in this app", Core.turnableApp() == S)
+        -- Further in, where the page numbers of two layouts are well apart. First another text size: the same case.
+        for _i = 1, 9 do H.key("LPgFwd") end
+        READ_AT, READ_PAGE = S.layout.pages[S.page].at, S.page
+        H.check("the page being read says what it starts with", S.page == 13 and READ_AT ~= nil and READ_AT.block ~= nil and READ_AT.block > 1,
+            "page " .. S.page .. ", block " .. tostring(READ_AT and READ_AT.block))
+        S:changeTextSize(8)
+    end },
+    { 0.5, function()
+        H.check("a larger text size keeps the place: the page that holds what was at the top", S.layout.starts[READ_AT.block] == S.page,
+            "block " .. READ_AT.block .. " starts on page " .. tostring(S.layout.starts[READ_AT.block]) .. ", showing " .. S.page)
+        H.check("... which is another page number now", S.page > READ_PAGE, READ_PAGE .. " -> " .. S.page)
+        READ_AT, READ_PAGE = S.layout.pages[S.page].at, S.page
+        H.shot("wk-15a-long-essay-before-turn")
+        require("apps/filemanager/filemanager").instance.buttonshortcuts.Core.rotate(1)
+    end },
+    { 0.8, function()
+        local w, h = S:bodySize()
+        H.check("the hold's turn reaches the app: turned right, laid out wide", Device.screen:getRotationMode() == 1 and w > h, w .. "x" .. h)
+        H.check("the article is still open", S.view == "article" and S.article.title == "Long essay", S.view)
+        H.check("... on the page that holds what was at the top", S.layout.starts[READ_AT.block] == S.page,
+            "block " .. READ_AT.block .. " starts on page " .. tostring(S.layout.starts[READ_AT.block]) .. ", showing " .. S.page)
+        H.say("the turn, by page number:", READ_PAGE, "->", S.page, "(pages of much the same capacity here; the text size above moves it)")
+        H.shot("wk-15b-long-essay-turned")
+        local before = S.page
+        H.key("LPgFwd")
+        H.check("a page button still turns a page there", S.page == before + 1, S.page)
+        READ_AT, READ_PAGE = S.layout.pages[S.page].at, S.page
+        require("apps/filemanager/filemanager").instance.buttonshortcuts.Core.rotate(-1)
+    end },
+    { 0.8, function()
+        local w, h = S:bodySize()
+        H.check("turned back: upright", Device.screen:getRotationMode() == 0 and h > w, w .. "x" .. h)
+        H.check("... still the article, on the page that holds what was at the top", S.view == "article"
+            and S.layout.starts[READ_AT.block] == S.page, "block " .. READ_AT.block .. ", page " .. READ_PAGE .. " -> " .. S.page)
+        S:changeTextSize(-8)
+    end },
+    { 0.5, function()
         H.press("Contents")
     end },
     { 0.5, function()

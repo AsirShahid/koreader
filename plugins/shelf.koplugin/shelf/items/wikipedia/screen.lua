@@ -277,6 +277,7 @@ function Wikipedia:openLocator(locator, page, anchor, title)
     self.locator = locator
     self.blocks = Article.parse(art.xhtml)
     self.layout = nil
+    self.reading_at = nil
     self.target_page = (page or 0) + 1
     self.pending_anchor = anchor
     self.page = self.target_page
@@ -384,6 +385,13 @@ function Wikipedia:ensureLayout(w, h)
         })
         self.layout_key = key
         self.m_cache = m
+        -- The pages have another size now (the screen turned, or another text size), so the same page number is
+        -- another place in the article: go to the page that holds what was at the top of the one being read.
+        local at = self.reading_at
+        if at and not self.pending_anchor then
+            local p = at.first and 1 or self.layout:buildBlock(at.block, at.row)
+            if p then self.target_page = p end
+        end
     end
     local layout = self.layout
     if self.pending_anchor then
@@ -396,6 +404,13 @@ function Wikipedia:ensureLayout(w, h)
     if self.target_page < 1 then self.target_page = 1 end
     self.page = self.target_page
     if self.state then self.state.current_page = self.page - 1 end
+    self:noteReadingAt()
+end
+
+--- Remembers what the page being read starts with (Article's `at`), for a layout with pages of another size.
+function Wikipedia:noteReadingAt()
+    local pg = self.layout and self.layout.pages[self.page]
+    self.reading_at = pg and pg.at and { block = pg.at.block, row = pg.at.row, first = self.page == 1 } or nil
 end
 
 function Wikipedia:headingForPage(page)
@@ -424,6 +439,7 @@ function Wikipedia:turnPage(delta)
     self.target_page = nxt
     self.page = nxt
     self.state.current_page = nxt - 1
+    self:noteReadingAt()
     return true
 end
 
@@ -1066,6 +1082,7 @@ function Wikipedia:onBodyTap(lx, ly, w, h)
             local idx = first + i
             if idx == 0 then
                 self.target_page = 1
+                self.reading_at = nil -- the top was asked for, also when the screen turned on this list
             else
                 self.pending_anchor = "s" .. idx
             end

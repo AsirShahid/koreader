@@ -48,6 +48,10 @@ While a page hold turns the screen, the holds go by the physical button, named a
 the right-hand button always turns right and the left-hand one left, so one button goes round all four
 orientations (Asir, Dec 18); page turns keep the upper-or-right-button-forward rule;
 press both page buttons twice = Toggle touch screen on the Verta.
+A page hold that turns the screen also works over a shelf app or game (Core.turnableApp: Wikipedia, xkcd, ...;
+Asir, Dec 26), where page presses then act on release as they do in a book. Kept down Core.SECOND_TURN_S after
+the turn (from the first key repeat seen after it), the button turns the screen once more (Core.secondTurn). A key whose hold has run never counts as the
+first key of a pair: its release can be lost while a book is laid out again after the turn (see Core.onKey).
 
 Rotate left / Rotate right (actions "crossplay_rotate_left" / "crossplay_rotate_right"): KOReader's own rotation
 actions only reach the reader, so in the library (and Bookshelf over it) they turn through CrossPlay's corner code,
@@ -692,21 +696,61 @@ local function currentRota()
     return ok and rota or nil
 end
 
---- Rotate left (-1), right (1) or upside down (2), in a book or in the library. KOReader's own IterateRotation
--- only reaches the reader (DeviceListener); with the file browser or Bookshelf on top, the screen turns through
--- the corner code's library path, as the rotation menu's does. Without CrossPlay, KOReader's event is sent.
+--- A shelf game or app on top (shelf/lib/screen.lua: Wikipedia, xkcd, the games): a full screen that lays itself
+-- out again after a turn. Held page buttons turn the screen there too (Asir, Dec 26: "holding the side buttons
+-- doesn't let me change wikipedia orientation. Does that apply to other apps? Let's fix that."). Menus, dialogs and
+-- other windows are not: a hold over them stays the key it was.
+function Core.turnableApp(w)
+    w = w or topWidget()
+    if w and w.name == "shelf_screen" and type(w.onSetRotationMode) == "function" then return w end
+    return nil
+end
+
+--- What a shelf app lies over: the book, Bookshelf or the file browser, whichever is first below it.
+local function mainBelow(app)
+    local ReaderUI = package.loaded["apps/reader/readerui"]
+    local FileManager = package.loaded["apps/filemanager/filemanager"]
+    local stack = UIManager._window_stack
+    local seen = false
+    for i = #stack, 1, -1 do
+        local w = stack[i].widget
+        if w == app then
+            seen = true
+        elseif seen then
+            if (ReaderUI and w == ReaderUI.instance) or (FileManager and w == FileManager.instance)
+                    or (w.name == "bookshelf" and w.onSetRotationMode) then
+                return w
+            end
+        end
+    end
+    return nil
+end
+
+--- Rotate left (-1), right (1) or upside down (2), in a book, in the library or in a shelf app. KOReader's own
+-- IterateRotation only reaches the reader (DeviceListener); with the file browser or Bookshelf on top, the screen
+-- turns through the corner code's library path, as the rotation menu's does. Without CrossPlay, KOReader's event is
+-- sent. With a shelf app on top, what lies under it is turned the same way (so the library or the book keeps the
+-- turn when the app closes), then the app lays itself out for the new size.
 function Core.rotate(step)
     step = tonumber(step) or 1
     local before = currentRota()
     local w = topWidget()
+    local app = Core.turnableApp(w)
+    if app then w = mainBelow(app) end
+    local function relayApp()
+        if not app then return "" end
+        if currentRota() ~= before then pcall(app.onSetRotationMode, app, currentRota()) end
+        return ", under the app " .. tostring(app.item_id)
+    end
     local FileManager = package.loaded["apps/filemanager/filemanager"]
     local fm = FileManager and FileManager.instance
     if w and fm and (w == fm or (w.name == "bookshelf" and w.onSetRotationMode)) then
         local okc, Corner = pcall(require, "crossplay_corner")
         if okc and type(Corner) == "table" and type(Corner.rotateLibrary) == "function" then
             local mode = Corner.rotateLibrary(w, step)
-            logger.info(string.format("ButtonShortcuts ROTATION library %s: %s -> %s", step < 0 and "left"
-                or (step == 2 and "upside down" or "right"), tostring(before), tostring(mode)))
+            local under = relayApp()
+            logger.info(string.format("ButtonShortcuts ROTATION library %s: %s -> %s%s", step < 0 and "left"
+                or (step == 2 and "upside down" or "right"), tostring(before), tostring(mode), under))
             return step
         end
     end
@@ -715,8 +759,9 @@ function Core.rotate(step)
     else
         UIManager:broadcastEvent(Event:new("IterateRotation", step < 0))
     end
-    logger.info(string.format("ButtonShortcuts ROTATION %s: %s -> %s", step < 0 and "left"
-        or (step == 2 and "upside down" or "right"), tostring(before), tostring(currentRota())))
+    local under = relayApp()
+    logger.info(string.format("ButtonShortcuts ROTATION %s: %s -> %s%s", step < 0 and "left"
+        or (step == 2 and "upside down" or "right"), tostring(before), tostring(currentRota()), under))
     return step
 end
 
@@ -773,6 +818,34 @@ function Core.adoptTurnedHold(name)
         end
     end
     return nil
+end
+
+-- A page button kept down this long after its hold turned the screen turns it once more.
+Core.SECOND_TURN_S = 1.5
+
+--- An extra-long hold is a half turn: the button still held Core.SECOND_TURN_S after its hold turned the screen
+-- turns it a second time, the same way (Asir, Dec 26: "Maybe an extra long hold can be a double change of
+-- orientation"). Once per hold: a third step would be one step the other way. It goes by the key's repeats, not a
+-- timer, because a release can be lost (KOReader discards input while a book is laid out again after the turn):
+-- only a repeat that arrives after the wait shows the button is still down. The wait runs from the first repeat
+-- seen after the turn, not from the turn itself: a large book takes a while to be laid out again, with input
+-- discarded meanwhile, and the screen must have shown the first turn (and a finger that only wanted one must have
+-- had time to let go) before a second one may follow.
+function Core.secondTurn(st, name, now)
+    if st.turns ~= 1 or not st.trigger then return false end
+    now = now or nowMs()
+    if not st.held_since then
+        st.held_since = now
+        return false
+    end
+    if now - st.held_since < Core.SECOND_TURN_S * 1000 then return false end
+    st.turns = 2
+    if not (topIsMain() or Core.turnableApp()) or not usableHere(st.trigger) then return false end
+    st.rota_fired = currentRota() -- this turn can rename the key again (Core.adoptTurnedHold)
+    logger.info(string.format("ButtonShortcuts ROTATION %s still held %.1f s after its turn: a second turn (%s)",
+        tostring(name), (now - st.held_since) / 1000, st.trigger))
+    Core.execute(st.trigger)
+    return true
 end
 
 ----------------------------------------------------------------------------------------------------
@@ -1383,8 +1456,15 @@ function Core.onKey(handler, event)
         local combo_on = dir and (hasAction("combo") or hasAction("hold_combo"))
         if combo_on then
             for other_name, other in pairs(Core.down) do
+                -- A key whose hold has already run is not the first key of a pair (not other.fired): it has done its
+                -- work, and it may not even be down any more. KOReader discards input while a book is laid out again
+                -- after a turn (ReaderRolling:onUpdatePos), so a button let go during the turn never sends its
+                -- release, and its state stayed behind as "held". The next press, often the same button under the
+                -- name the turn gave it, then counted as both buttons: a full refresh instead of the turn (Asir,
+                -- Dec 26: "sometimes I'll hold a next page button and orientation won't actually change ... And then
+                -- I'll need to hold it again and it'll work"; his log of Dec 22 11:31:15 and Dec 26 08:18:41).
                 if other_name ~= name and PAGE_DIR[other_name] and PAGE_DIR[other_name] ~= dir
-                        and not other.combo and now - other.last <= STALE_MS then
+                        and not other.combo and not other.fired and now - other.last <= STALE_MS then
                     st.swallowed = true
                     st.combo = true
                     other.combo = true
@@ -1433,20 +1513,30 @@ function Core.onKey(handler, event)
         local ReaderUI = package.loaded["apps/reader/readerui"]
         local in_book = ReaderUI and topWidget() == ReaderUI.instance
         local skip_hold = dir and in_book and getConf().instant_page_turn
-        if hasAction(trigger) and topIsMain() and usableHere(trigger) and not skip_hold then
+        -- A page hold that turns the screen also works over a shelf app (Core.turnableApp).
+        local turns = dir and turnsScreen(getConf().actions[trigger]) or false
+        local here = topIsMain() or (turns and Core.turnableApp() ~= nil)
+        if hasAction(trigger) and here and usableHere(trigger) and not skip_hold then
             st.swallowed = true
             st.hold = true
             st.hold_home = hold_home
+            st.trigger = trigger
             st.timer = function()
                 st.timer = nil
                 st.fired = true
                 st.rota_fired = currentRota() -- the turn a Rotate action makes renames the key on the Verta
+                -- Holds that ran before this one are over, whether their release was seen or not (see the pair
+                -- check above): gone, so a key renamed by this turn is not taken for one of them.
+                for other_name, other in pairs(Core.down) do
+                    if other ~= st and PAGE_DIR[other_name] and other.fired then Core.down[other_name] = nil end
+                end
                 if trigger ~= HOLD_TRIGGER[name] then
                     logger.info(string.format("ButtonShortcuts ROTATION hold of %s at %s: the %s button in portrait, %s",
                         name, tostring(st.rota_fired), PAGE_DIR[Core.portraitName(name, st.rota_fired)] == "fwd" and "right-hand"
                         or "left-hand", trigger))
                 end
                 Core.execute(trigger)
+                if turns then st.turns = 1 end
             end
             UIManager:scheduleIn(getConf().hold_time, st.timer)
             return true
@@ -1462,6 +1552,7 @@ function Core.onKey(handler, event)
         if not st then return false end
         st.last = now
         if st.swallowed or st.combo then
+            if st.turns == 1 and not st.combo then pcall(Core.secondTurn, st, name, now) end
             return true
         end
         st.repeats = st.repeats + 1
@@ -1887,7 +1978,7 @@ function ButtonShortcuts:genMenu()
             text_func = function()
                 return T(_("%1: %2"), title, Dispatcher:menuTextFunc(self.conf.actions[id] or {}))
             end,
-            help_text = (id == "hold_page_fwd" or id == "hold_page_back") and _("Forward and back are the buttons as they are in portrait: forward is the right-hand one. When a hold turns the screen, it stays with that button in every orientation, so holding the same button again keeps turning the same way, round all four orientations. Other hold actions follow the page direction, like page turns.") or nil,
+            help_text = (id == "hold_page_fwd" or id == "hold_page_back") and _("Forward and back are the buttons as they are in portrait: forward is the right-hand one. When a hold turns the screen, it stays with that button in every orientation, so holding the same button again keeps turning the same way, round all four orientations. Keep the button down about a second and a half after the screen has turned and it turns once more (a half turn in one hold). It turns in a book, in the library and in the shelf's apps and games. Other hold actions follow the page direction, like page turns.") or nil,
             sub_item_table_func = function()
                 local sub = {}
                 Dispatcher:addSubMenu(self, sub, self.conf.actions, id)

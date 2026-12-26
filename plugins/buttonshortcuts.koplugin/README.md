@@ -2,16 +2,34 @@
 
 Menu: Tools > Button shortcuts. Triggers: Hold Home, Hold Menu, Hold Page back, Hold Page forward, Both page buttons, Press both page buttons twice (Hold both page buttons on other readers).
 Each opens the standard action chooser. Defaults: Both page buttons = Full screen refresh, Hold Page forward = Rotate
-right, Hold Page back = Rotate left, in a book and in the library (defaults_rev 3; before it, Next chapter and
-Previous chapter, which stay assignable). Hold Home and Hold Menu are unassigned. A hold is intercepted only where
-one of its actions can run, so where it cannot the page buttons stay instant.
+right, Hold Page back = Rotate left, in a book, in the library and in the shelf's apps and games (defaults_rev 3;
+before it, Next chapter and Previous chapter, which stay assignable). Hold Home and Hold Menu are unassigned. A hold
+is intercepted only where one of its actions can run, so where it cannot the page buttons stay instant.
 
 **A rotation hold belongs to the button.** Page forward and back are named as in portrait: forward is the
 right-hand button. While a page hold turns the screen, the hold stays with that physical button in every
 orientation, though its page-turn name changes when the screen turns (`Core.holdTrigger`): the right-hand button
 always turns right (0, 1, 2, 3, 0) and the left-hand one always left, so holding one button again and again goes
 round all four orientations and back. Page turns keep the upper-or-right-button rule below. Holds that do anything
-else (chapter jumps) follow the page direction, like page turns. Also: Hold time (0.5 to 1.5 s, default 0.7), Undo first page turn on combo,
+else (chapter jumps) follow the page direction, like page turns.
+
+**In a shelf app or game** (a `shelf_screen` on top: Wikipedia, xkcd, the games; `Core.turnableApp`) a page hold
+that turns the screen works too: what lies under the app (the library, Bookshelf or the book) is turned the same
+way, then the app lays itself out for the new size. Page presses there act on release, as in a book. Menus,
+dialogs and other windows are left alone.
+
+**An extra-long hold turns twice.** A button still down 1.5 s (`Core.SECOND_TURN_S`) after its hold turned the
+screen turns it once more, the same way: a half turn in one hold, and no third. The wait runs from the first key
+repeat that gets through after the turn, so a large book that takes a while to be laid out again does not turn
+twice by itself (`Core.secondTurn`). Log line `ButtonShortcuts ROTATION <key> still held ... a second turn`.
+
+**A hold that has run is over.** KOReader discards input while a book is laid out again after a turn, so a button
+let go during the turn never sends its release. Its state used to stay behind as held for up to 15 s, and the next
+press of a page button (often the same one, under the name the turn gave it) counted as both buttons: a full
+refresh in place of the turn. A key whose hold has run is no longer the first key of a pair, and the next hold
+that runs clears it. Test: `tools/crossplay/headless/hold_rotate_cases_test.lua`.
+
+Also: Hold time (0.5 to 1.5 s, default 0.7), Undo first page turn on combo,
 Home and page buttons navigate, Key tester. On the Verta, Press both page buttons twice = Toggle touch screen (see below).
 
 Settings: G_reader_settings["buttonshortcuts"] = { hold_time, undo_first_turn, nav_keys, defaults_rev, actions = {

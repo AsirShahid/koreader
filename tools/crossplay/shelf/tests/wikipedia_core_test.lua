@@ -659,6 +659,70 @@ do
         T.ok(first and first.text:find("^Section %d+$"), "fresh page " .. pg .. " starts with its heading")
     end
     T.ok(distinct, "every fresh heading is on its own page")
+
+    -- The place being read, kept when the pages change size (the screen turned, another text size): every page
+    -- says which block is at its top, and another layout of the same article finds the page where that block
+    -- starts. Portrait pages here are 400x300, the turned ones 560x140.
+    local function blockOf(text)
+        for bi, b in ipairs(blocks) do
+            if b.runs and A.plainText(b.runs) == text then return bi end
+        end
+    end
+    local function firstText(page)
+        for _i, it in ipairs(page.items) do if it.t == "text" then return it.text end end
+    end
+    local TURNED = { width = 560, height = 140 }
+    local wide = A.layout(blocks, fakeOpts(TURNED))
+    T.eq(#wide.pages, 0, "the turned layout starts empty")
+    T.eq(layout.pages[1].at.block, 1, "the first page starts with the first block")
+    local moved, lazy_ok = 0, true
+    for n = 2, many do
+        local at = layout.pages[n].at
+        T.ok(at and at.block and at.block >= layout.pages[n - 1].at.block, "page " .. n .. " starts at or after the page before it")
+        local w2 = A.layout(blocks, fakeOpts(TURNED))
+        local p = w2:buildBlock(at.block, at.row)
+        T.ok(p ~= nil and w2.pages[p] ~= nil, "the block at the top of page " .. n .. " is found in the turned layout")
+        if p and w2.pages[p] then
+            if p ~= n then moved = moved + 1 end
+            -- The page found holds the start of that block: its text begins there.
+            local want = A.plainText(blocks[at.block].runs):match("^(%S+)")
+            local found = false
+            for _i, it in ipairs(w2.pages[p].items) do
+                if it.t == "text" and it.text:find(want, 1, true) == 1 then found = true end
+            end
+            T.ok(found, "turned page " .. p .. " holds the start of the block that topped page " .. n)
+            T.eq(w2.starts[at.block], p, "... and that is where the block starts")
+            if n <= 3 and w2.complete then lazy_ok = false end
+        end
+    end
+    T.ok(moved > many / 2, "the same page number is another place once the pages have another size (" .. moved .. " of " .. (many - 1) .. ")")
+    T.ok(lazy_ok, "finding an early block does not lay out the whole article")
+    T.eq(A.layout(blocks, fakeOpts()):buildBlock(#blocks + 5), nil, "a block the article does not have is not found")
+    -- A section heading on its own fresh page is found at the top of its page, either way round.
+    local l3 = A.layout(blocks, fakeOpts{ width = 560, height = 140, fresh_anchors = fresh })
+    local s7 = blockOf("Section 7")
+    T.ok(s7 ~= nil and l2.pages[l2.anchors.s7].at.block == s7, "a fresh section's page starts with its heading block")
+    local p7 = l3:buildBlock(s7)
+    T.ok(p7 == l3.anchors.s7 and l3.pages[p7] ~= nil and firstText(l3.pages[p7]) == "Section 7", "and the turned layout opens on that heading")
+end
+
+do
+    -- A table keeps the place by its row.
+    local rows = {}
+    for i = 1, 40 do rows[#rows + 1] = "<tr><th>Key " .. i .. "</th><td>value " .. i .. "</td></tr>" end
+    local tb = A.parse("<html><body><p>Intro.</p><table>" .. table.concat(rows) .. "</table><p>After.</p></body></html>")
+    local tall = A.layout(tb, fakeOpts())
+    tall:buildAll()
+    local at = tall.pages[3].at
+    T.ok(at.block == 2 and at.row ~= nil and at.row > 1, "a page inside a table says which row it starts with (" .. tostring(at.row) .. ")")
+    local short = A.layout(tb, fakeOpts{ width = 560, height = 200 })
+    local p = short:buildBlock(at.block, at.row)
+    T.ok(p ~= nil and p > 3, "the row is further on in the shorter pages (page " .. tostring(p) .. ")")
+    local seen = false
+    for _i, it in ipairs(short.pages[p].items) do if it.t == "text" and it.text == "Key " .. at.row then seen = true end end
+    T.ok(seen, "and that page holds the row")
+    T.eq(short:buildBlock(2), short.starts[2], "without a row, the table is found where it begins")
+    T.eq(short:buildBlock(2), 1, "... on the first page")
 end
 
 do
