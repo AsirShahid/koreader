@@ -194,20 +194,31 @@ function Installer.partsOf(tier_name)
     return n and n >= 1 and math.floor(n) or nil
 end
 
+--- The size between the essentials and the middle sizes: the essentials and every later title index, with none
+-- of the later parts. Every article of the pack can then be found, and one that is not on the device is fetched
+-- by itself when it is opened with Wi-Fi on (Installer:fetchBlock).
+Installer.INDEX = "index"
+
 --- Every file a tier needs, in the order they are written: dict.zst, blocks.dir, then for each tier up to the
 -- one wanted its title index followed by its shards. The manifest is not in this list: it is written last.
--- "parts:N" is the "all" tier up to its Nth part.
+-- "parts:N" is the "all" tier up to its Nth part; "index" is the essentials' parts and every title index.
 function Installer.filesForTier(m, tier_name)
+    local index = tier_name == Installer.INDEX
     local cap = Installer.partsOf(tier_name)
-    local _t, wanted = Installer.tierByName(m, cap and "all" or tier_name)
+    local _t, wanted = Installer.tierByName(m, (cap or index) and "all" or tier_name)
     if not wanted then return nil, "The pack has no tier called " .. tier_name .. "." end
+    if index then
+        local ess = Installer.tierByName(m, "essentials")
+        if not ess then return nil, "The pack has no tier called essentials." end
+        cap = ess.shards
+    end
     local out = {
         { file = m.dict.file, bytes = m.dict.bytes, sha256 = m.dict.sha256, kind = "dict" },
         { file = m.blocksdir.file, bytes = m.blocksdir.bytes, sha256 = m.blocksdir.sha256, kind = "blocksdir" },
     }
     local from = 0
     for k = 1, wanted do
-        if cap and from >= cap then break end
+        if cap and from >= cap and not index then break end
         for _i, t in ipairs(m.titles) do
             if t.tier == k - 1 then
                 out[#out + 1] = { file = t.file, bytes = t.bytes, sha256 = t.sha256, kind = "titles" }
@@ -220,7 +231,7 @@ function Installer.filesForTier(m, tier_name)
             local s = m.shards[i + 1]
             if s then out[#out + 1] = { file = s.file, bytes = s.bytes, sha256 = s.sha256, kind = "shard", shard = i } end
         end
-        from = up_to
+        from = math.max(from, up_to)
     end
     return out
 end
@@ -393,6 +404,46 @@ local function writeAtomic(path, text)
     f:close()
     os.remove(path)
     return os.rename(part, path) and true or false
+end
+
+-- One article over Wi-Fi ---------------------------------------------------------------
+
+--- Fetches one block of a part that is not on the device: a ranged GET of its compressed frame (16 KB on average
+-- in the English pack; a block holds a few articles), checked by decoding it with the pack's own dictionary, then
+-- kept in the pack's folder (Pack:fetchedPath), where Pack:readBlock finds it from then on. The address is the
+-- one the pack on the device was installed from (its manifest's `base`), so a pack the host has since replaced
+-- answers 404 and nothing of another build is ever mixed in. Returns true, or nil and a sentence.
+function Installer:fetchBlock(pack, block)
+    if not pack:ensureWarm() then return nil, "the pack's directory could not be read" end
+    local rec = pack.blocksdir:record(block)
+    local shard = rec and pack.manifest.shards[rec.shard + 1]
+    if not rec or not shard then return nil, "the pack does not hold this article" end
+    local name = pack.manifest.pack ~= "" and pack.manifest.pack or Pack.packLanguage(pack.manifest)
+    local url = Installer.partUrl(pack.manifest, self.host .. name .. "/manifest.json", shard)
+    local got, n = {}, 0
+    local function sink(chunk)
+        if chunk then
+            n = n + #chunk
+            -- A host that ignores Range would send the whole part (268 MB): stop at what was asked for.
+            if n > rec.csize then return nil, "the pack's host sent more than the article" end
+            got[#got + 1] = chunk
+        end
+        return 1
+    end
+    local code = self:get(url, { sink = sink, sink_factory = function() got, n = {}, 0 return sink end,
+        headers = { Range = string.format("bytes=%d-%d", rec.offset, rec.offset + rec.csize - 1) } })
+    if code ~= 206 then
+        if code == 200 then return nil, "the pack's host does not send parts of a file" end
+        if code == 404 or code == 410 then return nil, "this pack is no longer on the pack's host" end
+        if type(code) == "number" then return nil, "the pack's host answered " .. code end
+        return nil, tostring(code or "the connection dropped")
+    end
+    local frame = table.concat(got)
+    if #frame ~= rec.csize then return nil, "the download was cut short" end
+    if not pack.zstd.decompress(pack.dict, frame, rec.usize) then return nil, "what arrived is not this article" end
+    if not writeAtomic(pack:fetchedPath(block), frame) then return nil, "it could not be written to the device" end
+    pack:noteFetched(block)
+    return true
 end
 
 --- Free bytes where `path` lives (df), or nil when it cannot be told.

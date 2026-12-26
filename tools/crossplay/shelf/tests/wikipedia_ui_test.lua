@@ -48,6 +48,7 @@ Cls.chunk = 16000
 
 local S
 local NOT_YET, BASE_000, READ_AT, READ_PAGE
+local FOUND, LOG0, OTHER
 local function waitFor(cond) if not cond() then return "wait" end end
 
 local Installer = require("shelf/items/wikipedia/installer")
@@ -56,11 +57,11 @@ local UIManager = require("ui/uimanager")
 local Device = require("device")
 local real_middle
 
--- Every install row inside the body and below the one before it, and five of them.
-local function fiveRowsFit()
+-- Every install row inside the body and below the one before it, and six of them.
+local function sixRowsFit()
     local w, h = S:bodySize()
     local rows = S:installRows(w, h)
-    if #rows ~= 5 then return false, #rows .. " rows" end
+    if #rows ~= 6 then return false, #rows .. " rows" end
     for i, r in ipairs(rows) do
         if r.y < 0 or r.y + r.h > h then return false, "row " .. i .. " ends at " .. (r.y + r.h) .. " of " .. h end
         if i > 1 and r.y < rows[i - 1].y + rows[i - 1].h then return false, "row " .. i .. " overlaps the one above" end
@@ -123,11 +124,12 @@ H.run({
         H.check("the English manifest loaded with both tiers", S.inst.manifest.pack == "en" and #S.inst.manifest.tiers == 2)
         local tiers = {}
         for _i, r in ipairs(S:installRows(S:bodySize())) do tiers[#tiers + 1] = r.tier end
-        H.check("a middle size sits between the essentials and everything", table.concat(tiers, ",") == "essentials,parts:2,all",
-            table.concat(tiers, ","))
+        H.check("the essentials with every title, then a middle size, sit between the essentials and everything",
+            table.concat(tiers, ",") == "essentials,index,parts:2,all", table.concat(tiers, ","))
         H.check("the screen knows what is free on the device", S.inst.free ~= nil and S.inst.free > 0, S.inst.free)
         H.shot("wk-02-install-detail")
-        -- Five rows, as the real English pack has (three middle sizes), with a refusal showing: in portrait and turned.
+        -- Six rows, as the real English pack has (the essentials with every title and three middle sizes), with a
+        -- refusal showing: in portrait and turned.
         real_middle = Installer.middleSizes
         Installer.middleSizes = function(m)
             local b = Installer.tierBytes(m, "parts:2")
@@ -137,21 +139,21 @@ H.run({
         end
         S.inst.sizes_for = nil
         S.inst.message = "Not enough room. This needs 3.4 GB and keeps 1.0 GB free for books; there is 2.9 GB left."
-        H.check("five rows inside the body, apart, in portrait", fiveRowsFit())
+        H.check("six rows inside the body, apart, in portrait", sixRowsFit())
         S:refreshBody()
     end },
     { 0.6, function()
-        H.shot("wk-02b-five-rows-portrait")
+        H.shot("wk-02b-six-rows-portrait")
         UIManager:broadcastEvent(Event:new("SetRotationMode", Device.screen.DEVICE_ROTATED_CLOCKWISE or 1))
     end },
     { 0.8, function()
         local w, h = S:bodySize()
         H.check("the screen is turned", w > h, w .. "x" .. h)
-        H.check("five rows inside the body, apart, in landscape", fiveRowsFit())
+        H.check("six rows inside the body, apart, in landscape", sixRowsFit())
         local rows = S:installRows(w, h)
         local last = rows[#rows]
         H.check("room under the rows for the refusal in landscape", last and h - (last.y + last.h) >= 100, last and (h - (last.y + last.h)))
-        H.shot("wk-02c-five-rows-landscape")
+        H.shot("wk-02c-six-rows-landscape")
         UIManager:broadcastEvent(Event:new("SetRotationMode", Device.screen.DEVICE_ROTATED_UPRIGHT or 0))
     end },
     { 0.8, function()
@@ -498,18 +500,79 @@ H.run({
         H.shot("wk-28-reopened")
     end },
     { 0.5, function()
-        -- A part missing from the card: the index lists the article, the body says not yet.
+        -- Parts missing from the card, as in a pack cut at a middle size or the essentials with every title: search
+        -- lists the article and says how it comes; without Wi-Fi a notice says how to get it and nothing is asked.
         for _i, name in ipairs({ "shards/001.blk", "shards/002.blk" }) do
             os.rename(CARD .. "/" .. name, CARD .. "/" .. name .. ".away")
         end
         S:openStart()
         S:openPack(1)
-        S:openTitle(NOT_YET)
+        S.wifi_up = false
+        S.query = NOT_YET
+        S:refreshResults()
+        FOUND = nil
+        for i, e in ipairs(S.results) do if e.title == NOT_YET then FOUND = i end end
+        H.check("search lists an article whose part is not on the device", FOUND ~= nil, #S.results .. " result(s) for " .. NOT_YET)
+        H.check("... and the pack knows it is not here", FOUND ~= nil and not S.pack:onCard(S.results[FOUND].locator))
+        H.check("and the home counts the parts", S.parts_line ~= nil)
+        S:go("search")
     end },
     { 0.5, function()
-        H.check("an article of a missing part says not yet", S.view == "notice" and S.notice.headline == "Not yet", S.notice and S.notice.body)
-        H.check("and the home counts the parts", S.parts_line ~= nil)
-        H.shot("wk-29a-not-yet")
+        H.shot("wk-29a-search-says-wifi")
+        LOG0 = #serverLog()
+        S:openResult(FOUND)
+    end },
+    { 0.5, function()
+        H.check("without Wi-Fi: a notice says it is fetched once Wi-Fi is on", S.view == "notice" and S.notice.headline == "Not on the device",
+            S.view .. ": " .. tostring(S.notice and S.notice.body))
+        H.check("... and nothing was asked of the host", #serverLog() == LOG0, #serverLog() - LOG0)
+        H.shot("wk-29b-no-wifi")
+        S.wifi_up = true
+        S:go("search")
+        S:openResult(FOUND)
+    end },
+    { 0.8, function()
+        H.check("with Wi-Fi: the article opens", S.view == "article" and S.article ~= nil and S.article.title == NOT_YET,
+            S.view .. ": " .. tostring(S.notice and S.notice.body))
+        local log, new = serverLog(), {}
+        for i = LOG0 + 1, #log do new[#new + 1] = log[i] end
+        H.check("... by one request to the host, for a piece of its part", #new == 1 and new[1]:find("shards/00%d%.blk bytes=%d+%-%d+") ~= nil,
+            table.concat(new, " | "))
+        local Pack = require("shelf/items/wikipedia/pack")
+        local size = S.locator and Pack.fileSize(S.pack:fetchedPath(Pack.locatorBlock(S.locator)))
+        H.check("... kept in the pack's folder", size ~= nil and size > 0, tostring(size))
+        H.say("fetched:", tostring(new[1]), "kept:", tostring(size), "bytes")
+        H.shot("wk-29c-fetched-article")
+        LOG0 = #log
+        S.wifi_up = false
+        S:go("search")
+        S:openResult(FOUND)
+    end },
+    { 0.6, function()
+        H.check("opened again without Wi-Fi: it is on the device now", S.view == "article" and S.article ~= nil and S.article.title == NOT_YET, S.view)
+        H.check("... with nothing asked of the host", #serverLog() == LOG0, #serverLog() - LOG0)
+        -- Another article of the missing parts, the host out of reach: a sentence, not a crash, nothing kept.
+        local other
+        for _i, q in ipairs({ "a", "e", "s", "t", "m", "c", "b", "r" }) do
+            for _j, e in ipairs(S.pack:prefix(q, 40, true)) do
+                if not e.redirect and not S.pack:onCard(e.locator) then other = e break end
+            end
+            if other then break end
+        end
+        H.check("another article of the missing parts is found by search", other ~= nil)
+        OTHER = other
+        S.wifi_up = true
+        S.pack_host = "http://127.0.0.1:1/"
+        if other then S:openTitle(other.title) end
+    end },
+    { 0.8, function()
+        H.check("the host out of reach: a sentence, and the article is not opened", S.view == "notice" and S.notice.headline == "Could not get it",
+            S.view .. ": " .. tostring(S.notice and S.notice.body))
+        H.check("... nothing is kept for it", OTHER ~= nil and not S.pack:onCard(OTHER.locator))
+        H.shot("wk-29d-could-not-get")
+        S.pack_host = nil
+        S.wifi_up = nil
+        os.execute("rm -rf '" .. CARD .. "/fetched'")
         for _i, name in ipairs({ "shards/001.blk", "shards/002.blk" }) do
             os.rename(CARD .. "/" .. name .. ".away", CARD .. "/" .. name)
         end

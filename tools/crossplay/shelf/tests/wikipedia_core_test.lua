@@ -247,6 +247,13 @@ do
     T.eq(#I.filesForTier(m, "parts:1"), #I.filesForTier(m, "essentials"), "one part is the essentials' files")
     T.eq(I.tierBytes(m, "parts:3"), I.tierBytes(m, "all"), "as many parts as the pack has is everything")
     T.eq(I.tierBytes(m, "parts:99"), I.tierBytes(m, "all"), "more parts than the pack has is everything")
+    -- The essentials with every title: the files of the essentials and the later title index, no later part.
+    files = I.filesForTier(m, I.INDEX)
+    T.eq(#files, 5, "index: the essentials' four files and the second title index")
+    T.ok(files[3].file == "titles.0.idx" and files[4].file == "shards/000.blk" and files[5].file == "titles.1.idx", "index: no part after the essentials'")
+    T.eq(I.tierBytes(m, I.INDEX), I.tierBytes(m, "essentials") + m.titles[2].bytes, "index is the essentials plus the later titles")
+    T.ok(I.tierBytes(m, I.INDEX) < I.tierBytes(m, "parts:2"), "index is smaller than the smallest middle size")
+    T.eq(I.keepFree(I.INDEX), 1e9, "index leaves 1 GB free, as every size beyond the essentials")
     local mid = I.middleSizes(m, { 1e15 })
     T.ok(#mid == 1 and mid[1].name == "parts:2" and mid[1].bytes == I.tierBytes(m, "parts:2"), "the one size strictly between essentials and all")
     T.eq(#I.middleSizes(m, { 1 }), 0, "a target smaller than any middle size offers none")
@@ -520,6 +527,70 @@ do
     for _i, e in ipairs(titles) do if q:onCard(e.locator) then present = present + 1 end end
     T.eq(offered_present, present, "every article on the card is still found by its own title (" .. present .. ")")
     T.ok(present < #titles, "the test pack really is missing some (" .. present .. " of " .. #titles .. ")")
+
+    -- An article that is not on the card is fetched by itself when it is opened with Wi-Fi on (Asir, Dec 26:
+    -- "Let's do it"): search may list it, one ranged request brings its block, the block is kept in the pack's
+    -- folder, and from then on the article reads like any other.
+    local listed = false
+    for _j, row in ipairs(q:prefix(missing.title, 9, true)) do
+        if row.locator == missing.locator then listed = true end
+    end
+    T.ok(listed, "asked for every title, search lists the missing article")
+    T.ok(q:hasMoreTitles(), "the pack knows titles beyond its parts")
+    local block = P.locatorBlock(missing.locator)
+    local r0 = q.blocksdir:record(block)
+    local rec = { shard = r0.shard, offset = r0.offset, csize = r0.csize, usize = r0.usize }
+    local net = fakeInstaller()
+    net.down = true
+    local okf, whyf = net:fetchBlock(q, block)
+    T.ok(okf == nil and not q:onCard(missing.locator), "the host out of reach: nothing is kept (" .. tostring(whyf) .. ")")
+    net.down = false
+    -- What arrives is checked by decoding it: bytes that are not this block are not kept.
+    local bad = fakeInstaller()
+    local plain_get = bad.get
+    function bad:get(url, req)
+        local sink = req.sink
+        req.sink = function(chunk) return sink(chunk and string.rep("x", #chunk) or nil) end
+        return plain_get(self, url, req)
+    end
+    okf, whyf = bad:fetchBlock(q, block)
+    T.ok(okf == nil and whyf == "what arrived is not this article" and P.fileSize(q:fetchedPath(block)) == nil,
+        "bytes that do not decode are not kept (" .. tostring(whyf) .. ")")
+    -- A host that ignores Range would send the whole part: refused, nothing kept.
+    local whole = fakeInstaller()
+    local ranged_get = whole.get
+    function whole:get(url, req)
+        req.headers.Range = nil
+        return ranged_get(self, url, req)
+    end
+    okf, whyf = whole:fetchBlock(q, block)
+    T.ok(okf == nil and P.fileSize(q:fetchedPath(block)) == nil, "a host that sends the whole part is refused (" .. tostring(whyf) .. ")")
+    okf, whyf = net:fetchBlock(q, block)
+    T.ok(okf == true, "the host in reach: fetched (" .. tostring(whyf) .. ")")
+    T.eq(net.requests[#net.requests], string.format("en/shards/001.blk bytes=%d-%d", rec.offset, rec.offset + rec.csize - 1),
+        "by one request, for the bytes of its block")
+    T.eq(P.fileSize(q:fetchedPath(block)), rec.csize, "the block is kept in the pack's folder (" .. rec.csize .. " bytes of a " ..
+        q.manifest.shards[rec.shard + 1].bytes .. " byte part)")
+    T.ok(q:onCard(missing.locator), "the article is on the card now")
+    local got, ref = q:readArticle(missing.locator), en:readArticle(missing.locator)
+    T.ok(got ~= nil and ref ~= nil and got.title == missing.title and got.xhtml == ref.xhtml, "and reads word for word as in the whole pack")
+    local asked = #net.requests
+    local q2 = assert(P.open(CARD .. "/wikipedia", ""))
+    T.ok(q2:warm() and q2:onCard(missing.locator) and q2:readArticle(missing.locator) ~= nil and #net.requests == asked,
+        "the pack opened again later: still there, nothing asked of the host")
+    local still_missing = 0
+    for _i, e in ipairs(titles) do if not q2:onCard(e.locator) then still_missing = still_missing + 1 end end
+    T.ok(still_missing > 0, "the other articles of that part are still not on the card (" .. still_missing .. ")")
+    q2:close()
+    -- A kept block that is not whole (a write cut short) does not count.
+    local fh = assert(io.open(q:fetchedPath(block), "wb"))
+    fh:write("short")
+    fh:close()
+    local q3 = assert(P.open(CARD .. "/wikipedia", ""))
+    local a3, e3 = q3:readArticle(missing.locator)
+    T.ok(q3:warm() and not q3:onCard(missing.locator) and a3 == nil and e3 == "not on the card", "a kept block that is not whole does not count")
+    q3:close()
+    sh("rm -rf '" .. CARD .. "/wikipedia/fetched'")
     q:close()
 
     -- Article counts per part, from the block directory on the card, for the middle sizes' rows.
@@ -555,6 +626,40 @@ do
     T.ok(first ~= nil, "random in the second pack")
     de:close()
     p:close()
+end
+
+-- The essentials with every title, installed from nothing: its files and no later part, and the pack it makes
+-- knows every title, so an article of a later part is found and fetched by itself.
+do
+    local CARD2 = TMP .. "/card-index"
+    sh("rm -rf '" .. CARD2 .. "' && mkdir -p '" .. CARD2 .. "'")
+    local inst = fakeInstaller()
+    inst.root = CARD2 .. "/wikipedia"
+    local m = assert(inst:manifest({ code = "en", dir = "" }))
+    local job, why = inst:start(m, I.INDEX, "")
+    T.ok(job ~= nil, "the essentials with every title starts (" .. tostring(why) .. ")")
+    T.eq(job and run(job), "done", "... and installs (" .. tostring(job and job.message) .. ")")
+    local folder = CARD2 .. "/wikipedia"
+    T.ok(P.fileSize(folder .. "/titles.1.idx") == m.titles[2].bytes and P.fileSize(folder .. "/shards/000.blk") == m.shards[1].bytes
+        and P.fileSize(folder .. "/shards/001.blk") == nil and P.fileSize(folder .. "/shards/002.blk") == nil,
+        "... the later titles are on the card, the later parts are not")
+    local ip = assert(P.open(folder, ""))
+    T.ok(ip:warm() and ip:hasMoreTitles(), "the pack it makes knows titles beyond its parts")
+    local far
+    for _i, q in ipairs({ "a", "e", "s", "t", "m", "c", "b", "r" }) do
+        for _j, e in ipairs(ip:prefix(q, 40, true)) do
+            if not e.redirect and not ip:onCard(e.locator) then far = e break end
+        end
+        if far then break end
+    end
+    T.ok(far ~= nil, "search lists an article of a part that was not installed")
+    local asked = #inst.requests
+    T.ok(far ~= nil and inst:fetchBlock(ip, P.locatorBlock(far.locator)) == true and #inst.requests == asked + 1,
+        "it is fetched by one request")
+    local art = far and ip:readArticle(far.locator)
+    T.ok(art ~= nil and art.title == far.title, "... and reads as itself: " .. tostring(far and far.title))
+    ip:close()
+    sh("rm -rf '" .. CARD2 .. "'")
 end
 
 -- Article parsing and layout ------------------------------------------------------------------------------------------

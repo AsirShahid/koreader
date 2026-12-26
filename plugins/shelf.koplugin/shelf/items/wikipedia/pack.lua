@@ -566,10 +566,42 @@ function Pack:ensureWarm()
     return self:warm()
 end
 
+--- Blocks fetched one at a time: an article that was not on the device, opened with Wi-Fi on (the installer's
+-- fetchBlock writes them; nothing here touches the network). Each is the block's own compressed frame, as it
+-- lies in its part: <pack folder>/fetched/<block div 1000>/<block>.blk.
+function Pack:fetchedPath(block)
+    return string.format("%s/fetched/%d/%d.blk", self.folder, floor(block / 1000), block)
+end
+
+--- True when `block` was fetched and its file is whole. Asked once per block per opening of the pack.
+function Pack:hasFetched(block)
+    self.fetched = self.fetched or {}
+    local have = self.fetched[block]
+    if have == nil then
+        local rec = self:ensureWarm() and self.blocksdir:record(block)
+        have = rec ~= nil and fileSize(self:fetchedPath(block)) == rec.csize
+        self.fetched[block] = have
+    end
+    return have
+end
+
+function Pack:noteFetched(block)
+    self.fetched = self.fetched or {}
+    self.fetched[block] = nil
+end
+
+--- True when every title of the pack can be listed although parts of it are not on the device: a pack cut at a
+-- middle size, the essentials with every title index, or one still arriving.
+function Pack:hasMoreTitles()
+    return self.manifest ~= nil and (self.shards_present or 0) < #self.manifest.shards and #self.indexes > 1
+end
+
 function Pack:onCard(locator)
     if not self:ensureWarm() then return false end
-    local rec = self.blocksdir:record(M.locatorBlock(locator))
-    return rec ~= nil and self.shard_present[rec.shard] == true
+    local block = M.locatorBlock(locator)
+    local rec = self.blocksdir:record(block)
+    if rec == nil then return false end
+    return self.shard_present[rec.shard] == true or self:hasFetched(block)
 end
 
 function Pack:find(title)
@@ -580,8 +612,10 @@ function Pack:find(title)
     return nil
 end
 
---- Merged over every index file, sorted by folded title, one row per article, at most `max`.
-function Pack:prefix(query, max)
+--- Merged over every index file, sorted by folded title, one row per article, at most `max`. A pack with parts
+-- missing keeps to the articles on the device unless `all` is set (the screen sets it: an article that is not on
+-- the device is fetched when it is opened with Wi-Fi on, and its row says so).
+function Pack:prefix(query, max, all)
     local merged
     local scan = max * 4
     while true do
@@ -601,7 +635,7 @@ function Pack:prefix(query, max)
         for i, kk in ipairs(keyed) do merged[i] = kk.e end
         -- A pack cut at a middle size (or still arriving) has every title of its later tiers in titles.1.idx
         -- but only some of their parts: keep to the articles on the card, so no row ends in "Not yet".
-        if self.manifest and (self.shards_present or 0) < #self.manifest.shards then
+        if not all and self.manifest and (self.shards_present or 0) < #self.manifest.shards then
             local kept = {}
             for _i, e in ipairs(merged) do
                 if self:onCard(e.locator) then kept[#kept + 1] = e end
@@ -620,17 +654,26 @@ function Pack:readBlock(block)
     if not self:ensureWarm() then return nil, "no directory" end
     local rec = self.blocksdir:record(block)
     if not rec then return nil, "no such block" end
-    if not self.shard_present[rec.shard] then return nil, "not on the card" end
-    self.shard_handles = self.shard_handles or {}
-    local fh = self.shard_handles[rec.shard]
-    if not fh then
-        fh = io.open(self.folder .. "/" .. self.manifest.shards[rec.shard + 1].file, "rb")
-        if not fh then return nil, "shard unreadable" end
-        self.shard_handles[rec.shard] = fh
+    local frame
+    if not self.shard_present[rec.shard] then
+        -- Not in a part on the device: one fetched by itself, when there is one.
+        if not self:hasFetched(block) then return nil, "not on the card" end
+        local f = io.open(self:fetchedPath(block), "rb")
+        frame = f and f:read(rec.csize)
+        if f then f:close() end
+        if not frame or #frame ~= rec.csize then return nil, "not on the card" end
+    else
+        self.shard_handles = self.shard_handles or {}
+        local fh = self.shard_handles[rec.shard]
+        if not fh then
+            fh = io.open(self.folder .. "/" .. self.manifest.shards[rec.shard + 1].file, "rb")
+            if not fh then return nil, "shard unreadable" end
+            self.shard_handles[rec.shard] = fh
+        end
+        fh:seek("set", rec.offset)
+        frame = fh:read(rec.csize)
+        if not frame or #frame ~= rec.csize then return nil, "shard read failed" end
     end
-    fh:seek("set", rec.offset)
-    local frame = fh:read(rec.csize)
-    if not frame or #frame ~= rec.csize then return nil, "shard read failed" end
     local raw, err = self.zstd.decompress(self.dict, frame, rec.usize)
     if not raw then return nil, "block corrupt: " .. tostring(err) end
     return raw

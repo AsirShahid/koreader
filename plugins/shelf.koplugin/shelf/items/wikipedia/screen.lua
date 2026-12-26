@@ -39,9 +39,9 @@ Search: tap the field and type. Matches appear as you finish typing; tap one to 
 
 Reading: tap the right two thirds of the page (or press the page button, or tap >) to turn forward, the left third (or <) to go back. Underlined words are links: tap one to open that article. Back returns to the article you came from, up to eight steps, then to the search. CONTENTS lists the article's sections.
 
-An article that is not on the device yet says so: a pack arrives in parts, and the essentials come first.
+An article that is not on the device is marked WI-FI in the search. Open it with Wi-Fi on and it is fetched by itself (a few seconds, about 16 KB) and kept; without Wi-Fi a notice says so. This needs a size that carries every title: anything bigger than the essentials.
 
-Get Wikipedia (menu, or the empty screen): pick a language and a size: the essentials (a few hundred megabytes; in English, Wikipedia's own list of its 50,000 vital articles), up to 1, 2 or 4 GB (the essentials, then the rest by how often they are read), or everything (many gigabytes). Each size includes the smaller ones, so a bigger one later only adds parts. The device downloads over Wi-Fi, checks every part against the published checksum and keeps what it has if you stop; start again to continue. Anything bigger than the essentials leaves at least 1 GB free for your books. Search lists only the articles on the device.
+Get Wikipedia (menu, or the empty screen): pick a language and a size: the essentials (a few hundred megabytes; in English, Wikipedia's own list of its 50,000 vital articles), the essentials with every title (about 150 MB more: every other article is fetched when you open it), up to 1, 2 or 4 GB (the essentials, then the rest by how often they are read), or everything (many gigabytes). Each size includes the smaller ones, so a bigger one later only adds parts. The device downloads over Wi-Fi, checks every part against the published checksum and keeps what it has if you stop; start again to continue. Anything bigger than the essentials leaves at least 1 GB free for your books.
 
 A second language is another pack. With more than one pack, the app opens on the list of languages.]]),
 }
@@ -213,7 +213,8 @@ end
 function Wikipedia:refreshResults()
     self.results = {}
     if self.query == "" or not self.pack then return end
-    self.results = self.pack:prefix(self.query, MAX_RESULTS + 1)
+    -- Every title the pack knows: one whose article is not on the device is fetched when it is opened (reach).
+    self.results = self.pack:prefix(self.query, MAX_RESULTS + 1, true)
 end
 
 function Wikipedia:editQuery()
@@ -225,25 +226,54 @@ function Wikipedia:editQuery()
     end, _("Search Wikipedia"))
 end
 
+--- True when Wi-Fi is connected (tests set wifi_up).
+function Wikipedia:wifiUp()
+    if self.wifi_up ~= nil then return self.wifi_up end
+    local ok, up = pcall(function() return require("ui/network/manager"):isConnected() end)
+    return ok and up == true
+end
+
+--- An article that is not on the device (Asir, Dec 26, to "an article that isn't on the device downloads by
+-- itself when you open it, and stays": "Let's do it"). With Wi-Fi on its block is fetched now, about 16 KB, and
+-- kept in the pack's folder; without, a notice says how to get it. A pack of a middle size, or the essentials
+-- with every title, knows where every article is. True when the article can be read after the call.
+function Wikipedia:reach(locator, title)
+    if self.pack:onCard(locator) then return true end
+    title = title or ""
+    if not self:wifiUp() then
+        self:noticeAbout(_("Not on the device"),
+            _("\"%s\" is not on the device. Turn Wi-Fi on and open it again: it is fetched then, and kept."), title)
+        return false
+    end
+    -- Said first: the fetch holds the screen until it is done, and that is seconds (the Verta's log of Dec 15
+    -- to 26 has 4 to 12 s for requests of a few KB; the block itself is the small part).
+    self:showNotice(_("One moment"), string.format(_("Getting \"%s\" over Wi-Fi."), title))
+    require("ui/uimanager"):forceRePaint()
+    local fetcher = Installer.new{ root = self.root, host = self.pack_host, timeout = { 8, 20 } }
+    local ok, why = fetcher:fetchBlock(self.pack, Pack.locatorBlock(locator))
+    if not ok then
+        require("logger").warn("wikipedia: fetch", locator, why)
+        self:showNotice(_("Could not get it"), string.format(_("\"%s\" could not be fetched: %s."), title, tostring(why)))
+        return false
+    end
+    require("logger").info("wikipedia: fetched and kept:", title)
+    return true
+end
+
 function Wikipedia:openTitle(title)
     local entry = self.pack:find(title)
     if not entry then
         self:noticeAbout(_("Not found"), _("There is no article called \"%s\" on this device."), title)
         return false
     end
-    if not self.pack:onCard(entry.locator) then
-        self:noticeAbout(_("Not yet"), _("\"%s\" is not on the device yet."), title)
-        return false
-    end
+    if not self:reach(entry.locator, entry.title) then return false end
     return self:openLocator(entry.locator, 0, nil, entry.title)
 end
 
 function Wikipedia:openResult(i)
     local entry = self.results[i]
     if not entry then return end
-    if not self.pack:onCard(entry.locator) then
-        self:noticeAbout(_("Not yet"), _("\"%s\" is not on the device yet."), entry.title)
-    else
+    if self:reach(entry.locator, entry.title) then
         self.history = {}
         self:openLocator(entry.locator, 0, nil, entry.title)
     end
@@ -263,6 +293,7 @@ end
 
 --- Reads an article and shows it. `page` is 0-based (as state.json keeps it); `anchor` jumps to a heading.
 function Wikipedia:openLocator(locator, page, anchor, title)
+    if not self:reach(locator, title) then return false end
     local art, err = self.pack:readArticle(locator)
     if not art then
         require("logger").warn("wikipedia: article", locator, err)
@@ -314,10 +345,7 @@ function Wikipedia:followLink(href)
         self:noticeAbout(_("Not found"), _("There is no article called \"%s\" on this device."), href)
         return
     end
-    if not self.pack:onCard(entry.locator) then
-        self:noticeAbout(_("Not yet"), _("\"%s\" is not on the device yet."), href)
-        return
-    end
+    if not self:reach(entry.locator, entry.title) then return end
     self:pushHistory()
     if not self:openLocator(entry.locator, 0, nil, entry.title) then
         table.remove(self.history)
@@ -553,7 +581,8 @@ function Wikipedia:paintSearch(bb, x, y, w, h)
             end
         elseif r.kind == "result" then
             local e = self.results[r.i]
-            row(bb, rx, ry, r.w, r.h, e.title, { bold = not e.redirect })
+            -- An article that is not on the device says how it comes: over Wi-Fi, when it is opened.
+            row(bb, rx, ry, r.w, r.h, e.title, { bold = not e.redirect, right = not self.pack:onCard(e.locator) and _("WI-FI") or nil })
         elseif r.kind == "nomatch" then
             Draw.text(bb, _("No article with that name"), x + w / 2, ry, { size = Draw.px2size(44), align = "center", color = Draw.DARK })
         elseif r.kind == "more" then
@@ -771,6 +800,9 @@ function Wikipedia:installStart(tier_name)
     local m = inst.manifest
     local bytes = Installer.tierBytes(m, tier_name)
     local what = tier_name == "essentials" and _("the essentials") or _("everything")
+    if tier_name == Installer.INDEX then
+        what = _("the essentials and the title of every other article (each of those is fetched over Wi-Fi when you open it, and kept)")
+    end
     if Installer.partsOf(tier_name) then
         -- The pack's parts are its essentials (in English Wikipedia's vital articles, not a readership list), then
         -- the rest by a month of page views (docs/apps/wikipedia-plan.md: "Vital levels 1 to 5, then monthly
@@ -801,7 +833,7 @@ function Wikipedia:installSizes()
     local sizes = Installer.middleSizes(m)
     for _i, s in ipairs(sizes) do s.articles = Installer.articlesInParts(by_shard, s.shards) or s.articles end
     inst.need = {}
-    for _i, name in ipairs({ "essentials", "all" }) do inst.need[name] = Installer.bytesNeeded(m, name, folder) end
+    for _i, name in ipairs({ "essentials", Installer.INDEX, "all" }) do inst.need[name] = Installer.bytesNeeded(m, name, folder) end
     for _i, s in ipairs(sizes) do inst.need[s.name] = Installer.bytesNeeded(m, s.name, folder) end
     inst.free = Installer.freeBytes(folder) or Installer.freeBytes(self.root)
         or Installer.freeBytes((self.root:gsub("/[^/]*$", "")))
@@ -891,9 +923,14 @@ function Wikipedia:installRows(w, h)
         local list = {}
         local ess, all = Installer.tierByName(m, "essentials"), Installer.tierByName(m, "all")
         if ess then list[#list + 1] = { name = "essentials", info = ess } end
+        -- The essentials with the title of every other article: those are fetched one at a time, over Wi-Fi, when
+        -- they are opened (reach). Offered when the pack has titles beyond the essentials'.
+        if ess and all and #m.titles > 1 then
+            list[#list + 1] = { name = Installer.INDEX, info = { index = true, rest = math.max(0, m.articles - ess.articles) } }
+        end
         for _i, s in ipairs(self:installSizes()) do list[#list + 1] = { name = s.name, info = s } end
         if all then list[#list + 1] = { name = "all", info = all } end
-        -- Five rows fit a portrait screen at full height; turned to landscape they are made shorter (one line each
+        -- Six rows fit a portrait screen at full height; turned to landscape they are made shorter (one line each
         -- when two do not fit) so the last one stays on the screen.
         local step = Draw.S(90)
         local room = h - ty - Draw.S(8)
@@ -951,8 +988,10 @@ function Wikipedia:paintInstall(bb, x, y, w, h)
             Draw.box(bb, x + r.x, y + r.y, r.w, r.h, { fill = Draw.WHITE, border = Draw.S(2), r = Draw.S(8) })
             local bytes = Installer.tierBytes(m, r.tier)
             local head = r.tier == "essentials" and _("THE ESSENTIALS") or r.tier == "all" and _("EVERYTHING")
+                or r.tier == Installer.INDEX and _("ESSENTIALS + ALL TITLES")
                 or string.format(_("UP TO %d GB"), math.floor((r.info.target or bytes) / 1e9 + 0.5))
-            local sub = r.info.articles and string.format(_("%s articles, %s"), Pack.withCommas(r.info.articles), Installer.formatBytes(bytes))
+            local sub = r.info.index and string.format(_("The other %s over Wi-Fi when opened, %s"), Pack.withCommas(r.info.rest), Installer.formatBytes(bytes))
+                or r.info.articles and string.format(_("%s articles, %s"), Pack.withCommas(r.info.articles), Installer.formatBytes(bytes))
                 or string.format(_("The essentials and the most-read after them, %s"), Installer.formatBytes(bytes))
             if not fits then sub = sub .. _(", does not fit") end
             if r.h >= Draw.S(66) then
