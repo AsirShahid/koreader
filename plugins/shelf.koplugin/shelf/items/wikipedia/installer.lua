@@ -441,32 +441,48 @@ end
 -- kept in the pack's folder (Pack:fetchedPath), where Pack:readBlock finds it from then on. The address is the
 -- one the pack on the device was installed from (its manifest's `base`), so a pack the host has since replaced
 -- answers 404 and nothing of another build is ever mixed in. Returns true, or nil and a sentence.
-function Installer:fetchBlock(pack, block)
+function Installer:fetchBlock(pack, block, title)
     if not pack:ensureWarm() then return nil, "the pack's directory could not be read" end
     local rec = pack.blocksdir:record(block)
     local shard = rec and pack.manifest.shards[rec.shard + 1]
     if not rec or not shard then return nil, "the pack does not hold this article" end
     local name = pack.manifest.pack ~= "" and pack.manifest.pack or Pack.packLanguage(pack.manifest)
     local url = Installer.partUrl(pack.manifest, self.host .. name .. "/manifest.json", shard)
-    local got, n = {}, 0
-    local function sink(chunk)
-        if chunk then
-            n = n + #chunk
-            -- A host that ignores Range would send the whole part (268 MB): stop at what was asked for.
-            if n > rec.csize then return nil, "the pack's host sent more than the article" end
-            got[#got + 1] = chunk
+    local range = string.format("bytes=%d-%d", rec.offset, rec.offset + rec.csize - 1)
+    -- The request alone goes behind the CrossPlay download meter. Run from GameScreen:think it is a subprocess, so
+    -- the screen keeps answering and Back, Home or Cancel stops it (Asir, Dec 27: "I can't seem to go back while one
+    -- of these pages is downloading?"), which comes back as nil, "stopped". Anywhere else it runs in place, as
+    -- before. What arrived is checked and kept here, never in the subprocess.
+    local code, frame = require("shelf/lib/netmeter").offload(function()
+        local got, n = {}, 0
+        local function sink(chunk)
+            if chunk then
+                n = n + #chunk
+                -- A host that ignores Range would send the whole part (268 MB): stop at what was asked for.
+                if n > rec.csize then return nil, "the pack's host sent more than the article" end
+                got[#got + 1] = chunk
+            end
+            return 1
         end
-        return 1
-    end
-    local code = self:get(url, { sink = sink, sink_factory = function() got, n = {}, 0 return sink end,
-        headers = { Range = string.format("bytes=%d-%d", rec.offset, rec.offset + rec.csize - 1) } })
+        -- self:get, not plainGet: inside the meter its own tracking only passes through, and tests replace it.
+        local c = self:get(url, { sink = sink, sink_factory = function() got, n = {}, 0 return sink end,
+            headers = { Range = range } })
+        return c == nil and "no answer" or c, table.concat(got)
+    end, {
+        tag = "WIKIPEDIA", url = url, title = "Wikipedia", detail = title, total = rec.csize, quiet = true,
+        outcome = function(t, c)
+            if c == 200 or c == 206 then return "complete" end
+            return t.status and ("failed (" .. tostring(c) .. ")") or ("no answer (" .. tostring(c) .. ")")
+        end,
+    })
+    if code == nil then return nil, "stopped" end
     if code ~= 206 then
         if code == 200 then return nil, "the pack's host does not send parts of a file" end
         if code == 404 or code == 410 then return nil, "this pack is no longer on the pack's host" end
         if type(code) == "number" then return nil, "the pack's host answered " .. code end
         return nil, tostring(code or "the connection dropped")
     end
-    local frame = table.concat(got)
+    frame = frame or ""
     if #frame ~= rec.csize then return nil, "the download was cut short" end
     if not pack.zstd.decompress(pack.dict, frame, rec.usize) then return nil, "what arrived is not this article" end
     if not writeAtomic(pack:fetchedPath(block), frame) then return nil, "it could not be written to the device" end

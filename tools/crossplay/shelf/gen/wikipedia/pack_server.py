@@ -7,6 +7,7 @@ with HTTP Range support, and test controls.
     GET /<path>                 the file (Range honoured); each request is logged as "<path> bytes=<a>-<b>"
     GET /test/log               the log, as a JSON list
     GET /test/corrupt?path=P&times=N   flip one byte in the first N answers for P (a part arriving damaged)
+    GET /test/delay?prefix=P&seconds=S  answer every request for a path containing P S seconds late (0: no more)
     GET /test/quit              stop
 Exits by itself after 10 minutes.
 """
@@ -15,6 +16,7 @@ import os
 import re
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -22,6 +24,7 @@ PORT = int(sys.argv[1])
 ROOT = os.path.abspath(sys.argv[2])
 LOG = []
 CORRUPT = {}
+DELAY = {}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -50,6 +53,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "test/corrupt":
             CORRUPT[q["path"][0]] = int(q.get("times", ["1"])[0])
             return self.reply(200, b"ok")
+        if path == "test/delay":
+            DELAY[q["prefix"][0]] = float(q.get("seconds", ["0"])[0])
+            return self.reply(200, b"ok")
         if path == "test/quit":
             self.reply(200, b"bye")
             threading.Thread(target=lambda: os._exit(0)).start()
@@ -60,6 +66,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(404, b"not found", "text/plain")
         with open(full, "rb") as f:
             data = f.read()
+        late = max([s for p, s in DELAY.items() if p in path] or [0])
+        if late > 0:
+            time.sleep(late)
         rng = self.headers.get("Range")
         ctype = "application/json" if path.endswith(".json") else "application/octet-stream"
         if rng:

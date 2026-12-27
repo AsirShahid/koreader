@@ -39,7 +39,7 @@ Search: tap the field and type. Matches appear as you finish typing; tap one to 
 
 Reading: tap the right two thirds of the page (or press the page button, or tap >) to turn forward, the left third (or <) to go back. Underlined words are links: tap one to open that article. Back returns to the article you came from, up to eight steps, then to the search. CONTENTS lists the article's sections.
 
-An article that is not on the device is marked WI-FI in the search. Open it with Wi-Fi on and it is fetched by itself (a few seconds, about 16 KB) and kept; without Wi-Fi a notice says so. This needs a size that carries every title: anything bigger than the essentials.
+An article that is not on the device is marked WI-FI in the search. Open it and it is fetched by itself (a few seconds, about 16 KB) and kept. With Wi-Fi off you are asked to turn it on first, and the article opens once it is connected. While it comes, Back or Cancel stops it and leaves you where you were. This needs a size that carries every title: anything bigger than the essentials.
 
 Get Wikipedia (menu, or the empty screen): pick a language and a size: the essentials (a few hundred megabytes; in English, Wikipedia's own list of its 50,000 vital articles), the essentials with every title (about 150 MB more: every other article is fetched when you open it), up to 1, 2 or 4 GB (the essentials, then the rest by how often they are read), or everything (many gigabytes). Each size includes the smaller ones, so a bigger one later only adds parts. The device downloads over Wi-Fi, checks every part against the published checksum and keeps what it has if you stop; start again to continue. Anything bigger than the essentials leaves at least 1 GB free for your books.
 
@@ -234,30 +234,58 @@ function Wikipedia:wifiUp()
 end
 
 --- An article that is not on the device (Asir, Dec 26, to "an article that isn't on the device downloads by
--- itself when you open it, and stays": "Let's do it"). With Wi-Fi on its block is fetched now, about 16 KB, and
--- kept in the pack's folder; without, a notice says how to get it. A pack of a middle size, or the essentials
--- with every title, knows where every article is. True when the article can be read after the call.
-function Wikipedia:reach(locator, title)
+-- itself when you open it, and stays": "Let's do it"). Its block, about 16 KB, is fetched and kept in the pack's
+-- folder. A pack of a middle size, or the essentials with every title, knows where every article is.
+-- Asir, Dec 27, of the notice that said to turn Wi-Fi on and open the article again: "Instead it should open a turn
+-- in wifi button like what happens when I try and update. And then just download/open the page when wifi is
+-- connected." And: "I can't seem to go back while one of these pages is downloading?" (the fetch held the screen
+-- until it was done, 4 to 12 s on the Verta). So with Wi-Fi off the question every download he starts asks comes
+-- first (crossplay_nativewifi's "Turn on Wi-Fi?", as for Sync & update and the updater; declined, nothing happens),
+-- and the fetch runs once the connection is up. The fetch runs behind the CrossPlay download meter
+-- (GameScreen:think): in a subprocess, so the screen keeps answering, and Back, Home or the box's Cancel stops it
+-- and leaves the screen as it was, with nothing kept.
+-- True when the article is on the device now (`after` is not called). Otherwise false; `after` runs once the
+-- article has been fetched, and never when the question is declined, the fetch is stopped or fails, or the
+-- screen was closed or the pack changed meanwhile.
+function Wikipedia:reach(locator, title, after)
     if self.pack:onCard(locator) then return true end
     title = title or ""
-    if not self:wifiUp() then
-        self:noticeAbout(_("Not on the device"),
-            _("\"%s\" is not on the device. Turn Wi-Fi on and open it again: it is fetched then, and kept."), title)
-        return false
+    if self.fetching then return false end -- one at a time (the meter's box holds the screen meanwhile)
+    local pack = self.pack
+    local function here()
+        if self.pack ~= pack then return false end
+        local ok, shown = pcall(function() return require("ui/uimanager"):isWidgetShown(self) end)
+        return not ok or shown == true
     end
-    -- Said first: the fetch holds the screen until it is done, and that is seconds (the Verta's log of Dec 15
-    -- to 26 has 4 to 12 s for requests of a few KB; the block itself is the small part).
-    self:showNotice(_("One moment"), string.format(_("Getting \"%s\" over Wi-Fi."), title))
-    require("ui/uimanager"):forceRePaint()
-    local fetcher = Installer.new{ root = self.root, host = self.pack_host, timeout = { 8, 20 } }
-    local ok, why = fetcher:fetchBlock(self.pack, Pack.locatorBlock(locator))
-    if not ok then
-        require("logger").warn("wikipedia: fetch", locator, why)
-        self:showNotice(_("Could not get it"), string.format(_("\"%s\" could not be fetched: %s."), title, tostring(why)))
-        return false
+    local function fetch()
+        if self.fetching or not here() then return end
+        self.fetching = true
+        self:think(function()
+            local fetcher = Installer.new{ root = self.root, host = self.pack_host, timeout = { 8, 20 } }
+            local ok, why = fetcher:fetchBlock(pack, Pack.locatorBlock(locator), title)
+            self.fetching = nil
+            local still = here()
+            if ok then
+                require("logger").info("wikipedia: fetched and kept:", title)
+                if still and after then return after() end
+            elseif why == "stopped" then
+                require("logger").info("wikipedia: fetch stopped:", title)
+            else
+                require("logger").warn("wikipedia: fetch", locator, why)
+                if still then
+                    return self:showNotice(_("Could not get it"),
+                        string.format(_("\"%s\" could not be fetched: %s."), title, tostring(why)))
+                end
+            end
+            if still then self:go(self.view) end -- puts back the status line that said "Getting ..."
+        end, string.format(_("Getting \"%s\"\u{2026}"), title))
     end
-    require("logger").info("wikipedia: fetched and kept:", title)
-    return true
+    if self:wifiUp() then
+        fetch()
+    else
+        require("shelf/lib/netmeter").runOnline(fetch, "Wikipedia article")
+    end
+    return false
 end
 
 function Wikipedia:openTitle(title)
@@ -266,17 +294,17 @@ function Wikipedia:openTitle(title)
         self:noticeAbout(_("Not found"), _("There is no article called \"%s\" on this device."), title)
         return false
     end
-    if not self:reach(entry.locator, entry.title) then return false end
     return self:openLocator(entry.locator, 0, nil, entry.title)
 end
 
 function Wikipedia:openResult(i)
     local entry = self.results[i]
     if not entry then return end
-    if self:reach(entry.locator, entry.title) then
+    local function open()
         self.history = {}
         self:openLocator(entry.locator, 0, nil, entry.title)
     end
+    if self:reach(entry.locator, entry.title, open) then open() end
 end
 
 function Wikipedia:openRandom()
@@ -292,12 +320,15 @@ end
 -- Articles ----------------------------------------------------------------------------
 
 --- Reads an article and shows it. `page` is 0-based (as state.json keeps it); `anchor` jumps to a heading.
-function Wikipedia:openLocator(locator, page, anchor, title)
-    if not self:reach(locator, title) then return false end
+-- False when it is not shown now: not readable, or still to come over Wi-Fi (then it opens when it has come).
+-- `refetched` (internal): it has just been fetched, so it is not fetched again.
+function Wikipedia:openLocator(locator, page, anchor, title, refetched)
+    local function again() self:openLocator(locator, page, anchor, title, true) end
+    if not self:reach(locator, title, again) then return false end
     local art, err = self.pack:readArticle(locator)
-    if not art and err == "not on the card" then
-        -- A kept block that was damaged was dropped by the read: fetch it again (or say how to get it).
-        if not self:reach(locator, title) then return false end
+    if not art and err == "not on the card" and not refetched then
+        -- A kept block that was damaged was dropped by the read: fetch it again (asking for Wi-Fi when it is off).
+        if not self:reach(locator, title, again) then return false end
         art, err = self.pack:readArticle(locator)
     end
     if not art then
@@ -350,11 +381,13 @@ function Wikipedia:followLink(href)
         self:noticeAbout(_("Not found"), _("There is no article called \"%s\" on this device."), href)
         return
     end
-    if not self:reach(entry.locator, entry.title) then return end
-    self:pushHistory()
-    if not self:openLocator(entry.locator, 0, nil, entry.title) then
-        table.remove(self.history)
+    local function open()
+        self:pushHistory()
+        if not self:openLocator(entry.locator, 0, nil, entry.title) then
+            table.remove(self.history)
+        end
     end
+    if self:reach(entry.locator, entry.title, open) then open() end
 end
 
 -- Fonts and layout ---------------------------------------------------------------------

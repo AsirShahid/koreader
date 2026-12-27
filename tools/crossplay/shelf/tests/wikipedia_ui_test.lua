@@ -57,6 +57,37 @@ local UIManager = require("ui/uimanager")
 local Device = require("device")
 local real_middle
 
+-- The Verta's Wi-Fi, for an article fetched when it is opened (items 164 and 165, Dec 27): on a reader with
+-- PocketBook's own Wi-Fi menu, crossplay_nativewifi asks "Turn on Wi-Fi?" first, as for Sync & update. The emulator
+-- has no such menu, so the test says it has one and keeps the connection in NET.
+local ok_nw, NW = pcall(require, "crossplay_nativewifi")
+local NetworkMgr = require("ui/network/manager")
+local NET = { online = true, enabled = 0 }
+local wifi_saved
+local function wifiOff()
+    if not ok_nw then return end
+    wifi_saved = wifi_saved or { NW.applies, NetworkMgr.isOnline, NetworkMgr.enableWifi }
+    NET.online, NET.enabled = false, 0
+    NW.applies = function() return true end
+    NetworkMgr.isOnline = function() return NET.online end
+    NetworkMgr.enableWifi = function(_self, cb)
+        NET.enabled = NET.enabled + 1
+        NET.online = true
+        if cb then cb() end
+    end
+end
+local function wifiRestore()
+    if not wifi_saved then return end
+    NW.applies, NetworkMgr.isOnline, NetworkMgr.enableWifi = wifi_saved[1], wifi_saved[2], wifi_saved[3]
+    wifi_saved = nil
+end
+--- The "Turn on Wi-Fi?" box, when it is on top.
+local function wifiBox()
+    local top = H.top()
+    if top and type(top.text) == "string" and top.text:find("Turn on Wi-Fi", 1, true) then return top end
+    return nil
+end
+
 -- Every install row inside the body and below the one before it, and six of them.
 local function sixRowsFit()
     local w, h = S:bodySize()
@@ -520,20 +551,32 @@ H.run({
     { 0.5, function()
         H.shot("wk-29a-search-says-wifi")
         LOG0 = #serverLog()
+        H.check("the Wi-Fi question and the download meter are loaded", ok_nw and require("shelf/lib/netmeter").available == true)
+        -- As on the Verta: Wi-Fi off. Asir, Dec 27: "Instead it should open a turn in wifi button like what happens
+        -- when I try and update. And then just download/open the page when wifi is connected."
+        wifiOff()
         S:openResult(FOUND)
     end },
     { 0.5, function()
-        H.check("without Wi-Fi: a notice says it is fetched once Wi-Fi is on", S.view == "notice" and S.notice.headline == "Not on the device",
-            S.view .. ": " .. tostring(S.notice and S.notice.body))
-        H.check("... and nothing was asked of the host", #serverLog() == LOG0, #serverLog() - LOG0)
-        H.shot("wk-29b-no-wifi")
-        S.wifi_up = true
-        S:go("search")
-        S:openResult(FOUND)
+        H.check("without Wi-Fi: the Turn on Wi-Fi question comes, as for Sync & update", wifiBox() ~= nil, tostring(H.top() and H.top().name))
+        H.check("... and nothing was asked of the host, nothing opened", #serverLog() == LOG0 and S.view == "search" and not S.fetching,
+            (#serverLog() - LOG0) .. " request(s), " .. S.view)
+        H.shot("wk-29b-asks-wifi")
+        H.press("Cancel")
     end },
-    { 0.8, function()
-        H.check("with Wi-Fi: the article opens", S.view == "article" and S.article ~= nil and S.article.title == NOT_YET,
+    { 0.5, function()
+        H.check("declined: no Wi-Fi, no request, still on the search", wifiBox() == nil and NET.enabled == 0 and #serverLog() == LOG0
+            and S.view == "search" and not S.fetching, NET.enabled .. " Wi-Fi, " .. (#serverLog() - LOG0) .. " request(s), " .. S.view)
+        S:openResult(FOUND)
+        H.check("asked again at the next tap", wifiBox() ~= nil)
+        H.press("Turn on Wi-Fi")
+    end },
+    { 0.5, function()
+        if S.fetching or (S.view ~= "article" and NET.enabled == 0) then return "wait" end
+        H.check("Turn on Wi-Fi: Wi-Fi is turned on once", NET.enabled == 1, tostring(NET.enabled))
+        H.check("... then the article comes and opens by itself", S.view == "article" and S.article ~= nil and S.article.title == NOT_YET,
             S.view .. ": " .. tostring(S.notice and S.notice.body))
+        wifiRestore()
         local log, new = serverLog(), {}
         for i = LOG0 + 1, #log do new[#new + 1] = log[i] end
         H.check("... by one request to the host, for a piece of its part", #new == 1 and new[1]:find("shards/00%d%.blk bytes=%d+%-%d+") ~= nil,
@@ -563,6 +606,7 @@ H.run({
         S:openResult(FOUND)
     end },
     { 0.8, function()
+        if S.fetching then return "wait" end
         local log = serverLog()
         H.check("a kept article damaged on the card is fetched again and opens", S.view == "article" and S.article ~= nil
             and S.article.title == NOT_YET and #log == LOG0 + 1, S.view .. ", " .. (#log - LOG0) .. " request(s)")
@@ -582,11 +626,48 @@ H.run({
         if other then S:openTitle(other.title) end
     end },
     { 0.8, function()
+        if S.fetching then return "wait" end
         H.check("the host out of reach: a sentence, and the article is not opened", S.view == "notice" and S.notice.headline == "Could not get it",
             S.view .. ": " .. tostring(S.notice and S.notice.body))
         H.check("... nothing is kept for it", OTHER ~= nil and not S.pack:onCard(OTHER.locator))
         H.shot("wk-29d-could-not-get")
         S.pack_host = nil
+    end },
+    -- Back while an article is coming (Asir, Dec 27: "I can't seem to go back while one of these pages is
+    -- downloading?"): the host answers 6 s late, and the Verta's Home key, the way he presses it (through
+    -- ButtonShortcuts), stops the fetch.
+    { 0.3, function()
+        curl("/test/delay?prefix=shards/&seconds=6")
+        LOG0 = #serverLog()
+        S:go("search")
+        S.wifi_up = true
+        if OTHER then S:openTitle(OTHER.title) end
+        H.check("an article not on the device: the fetch starts", S.fetching == true)
+    end },
+    { 1.6, function()
+        local top = H.top()
+        H.check("while it comes, the download box is up, with Cancel", top ~= nil and top.name == "crossplay_meter", tostring(top and top.name))
+        H.check("... and the status line says what is coming", tostring(S.status):find("Getting", 1, true) ~= nil, tostring(S.status))
+        H.shot("wk-29e-coming")
+        H.key("Home")
+    end },
+    { 0.6, function()
+        H.check("Home stops it at once: the box is gone, the search is back", not S.fetching and H.top() == S and S.view == "search",
+            tostring(S.fetching) .. ", " .. tostring(H.top() and H.top().name) .. ", " .. S.view)
+        H.check("... with its own status line again", not tostring(S.status):find("Getting", 1, true), tostring(S.status))
+        H.shot("wk-29f-stopped")
+    end },
+    { 6.5, function()
+        H.check("the late answer opens nothing and keeps nothing", S.view == "search" and OTHER ~= nil and not S.pack:onCard(OTHER.locator), S.view)
+        curl("/test/delay?prefix=shards/&seconds=0")
+        if OTHER then S:openTitle(OTHER.title) end
+    end },
+    { 0.5, function()
+        if S.fetching then return "wait" end
+        H.check("opened again after a stop: it comes and opens", S.view == "article" and S.article ~= nil and OTHER ~= nil
+            and S.article.title == OTHER.title, S.view .. ": " .. tostring(S.notice and S.notice.body))
+        H.shot("wk-29g-after-stop")
+        wifiRestore()
         S.wifi_up = nil
         os.execute("rm -rf '" .. CARD .. "/fetched'")
         for _i, name in ipairs({ "shards/001.blk", "shards/002.blk" }) do
