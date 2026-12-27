@@ -44,12 +44,19 @@ if STEP == 1 then
     check("the plugin put the patch file in place", read(patch_file) ~= nil and read(patch_file) == read(plugin_core .. "/1-crossplay-core.lua"))
     check("the restart is remembered before it happens", type(settings.core_restarted_sig) == "string" and #settings.core_restarted_sig == 64,
         tostring(settings.core_restarted_sig))
-    UIManager:scheduleIn(1.0, function()
-        check("the notice about the one restart is on screen", topIsNotice())
+    -- The plugin shows the notice 1.5 s after it loaded and restarts 2.5 s after that. Looking once, 1.0 s after
+    -- this file started, was a race between the two clocks (it lost once under the release gates' load, Dec 26):
+    -- look until the notice is there, for 3 s at most.
+    local looks = 0
+    local function look()
+        looks = looks + 1
+        if not topIsNotice() and looks < 13 then return UIManager:scheduleIn(0.25, look) end
+        check("the notice about the one restart is on screen", topIsNotice(), "looked " .. looks .. " time(s)")
         require("device").screen:shot(SHOTS .. "/core-1-restart-notice.png")
         finish()
         -- No quit here: KOReader restarts itself (exit 85), which the shell script checks.
-    end)
+    end
+    UIManager:scheduleIn(0.5, look)
 elseif STEP == 2 then
     check("the patch file ran before the plugin", type(state) == "table")
     check("the fixed driver is in use", state and state.active[M] ~= nil, state and tostring(state.skipped[M] or state.error))
