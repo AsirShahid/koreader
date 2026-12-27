@@ -10,17 +10,22 @@ owns two targets instead:
   * the bottom-right corner, a little larger than stock, and
   * the right third of the status bar.
 
-One tap turns the page forward, at once, as a tap on the page around the corner
-does. Two taps within 0.4 s turn night mode on or off, and the book is put back
-where the first of them found it, so night mode leaves the reader on its page.
+One tap is the status bar's own tap, as on the rest of the bar: it goes to its next
+content. Two taps within 0.4 s turn night mode on or off. The first tap waits 0.4 s
+for a second one, so two taps leave the bar as it was. Nothing here turns a page.
 
-Until 0.5.12 one tap opened a rotation menu here, after waiting 0.4 s for a second
-tap (Asir, Dec 26: "The thing with bottom right tap being used for rotating the
-screen? Let's get rid of that"). Since Dec 16, when a held page button began to
-turn the screen, the Verta's log has that menu opened 22 times, in a book or in
-the library, and a turn picked from it once; 21 times it was closed again, and the
-held buttons turned the screen 109 times. The menu itself stays for the library's
-top-right corner (below).
+What one tap did before:
+  * until 0.5.12 it opened a rotation menu (Asir, Dec 26: "The thing with bottom right
+    tap being used for rotating the screen? Let's get rid of that"). Since Dec 16, when
+    a held page button began to turn the screen, the Verta's log has that menu opened 22
+    times, in a book or in the library, and a turn picked from it once; 21 times it was
+    closed again, and the held buttons turned the screen 109 times. The menu itself stays
+    for the library's top-right corner (below).
+  * in 0.5.13 it turned the page forward, and the second of two taps put the page back.
+    That was wrong (Asir, Dec 26, an hour after it went out: "I do want night mode toggle
+    on bottom right double tap but I don't id to skip pages. I think bottom right used to
+    go through the bottom bar before. Not next page."). He was right about before: without
+    this feature a tap on the bar there goes through the bar's contents.
 
 Switch: Tools > CrossPlay > Corner shortcuts in a book.
 ]]
@@ -236,19 +241,17 @@ local function showLibraryRotation(ges)
 end
 Corner.showLibraryRotation = showLibraryRotation
 
---- Drop a pending first tap (book closed, reader slept, feature turned off): the library's, which waits for
--- its second, and a book's, which has turned its page already.
+--- Drop a pending first tap (book closed, reader slept, feature turned off).
 function Corner.cancel()
-    Corner.first = nil
     if Corner.pending then
         UIManager:unschedule(Corner.pending.fire)
         Corner.pending = nil
     end
 end
 
---- A tap in the library's corner. The first waits DOUBLE_TAP_MS for a second one; a
---- second within that time is night mode, and the first tap's menu never opens.
-local function tapWith(ges, show)
+--- A tap in a corner that has two meanings. The first waits DOUBLE_TAP_MS for a second one; a second within
+--- that time is night mode, and what the first tap alone does (`show`) never happens.
+local function tapWith(ges, show, everywhere)
     local now = time.now()
     local pending = Corner.pending
     if pending then
@@ -257,12 +260,15 @@ local function tapWith(ges, show)
             local on = not G_reader_settings:isTrue("night_mode")
             -- Bookshelf observes the change but the device listener lives in
             -- FileManager underneath it. sendEvent alone stops at the shelf.
-            UIManager:broadcastEvent(Event:new("ToggleNightMode"))
+            if everywhere then
+                UIManager:broadcastEvent(Event:new("ToggleNightMode"))
+            else
+                UIManager:sendEvent(Event:new("ToggleNightMode"))
+            end
             logger.info("CrossPlay CORNER two taps: night mode " .. (on and "on" or "off"))
             return true
         end
-        -- Too late to be a double tap (the menu normally covers the corner by
-        -- now): let the first tap through, then treat this one as a new first.
+        -- Too late to be a double tap: let the first tap through, then treat this one as a new first.
         Corner.cancel()
         pending.fire()
     end
@@ -275,48 +281,37 @@ local function tapWith(ges, show)
     return true
 end
 
---- Where the open book is, the way KOReader's location history keeps a place; nil when it cannot be told.
-local function placeOf(ui)
-    local link = ui and ui.link
-    if type(link) ~= "table" or type(link.getCurrentLocation) ~= "function" then return nil end
-    local ok, place = pcall(link.getCurrentLocation, link)
-    return ok and place or nil
+--- One tap in a book's bottom-right, once no second tap came: the status bar's own tap, as on the rest of the
+-- bar (KOReader's ReaderFooter:TapFooter: its next content, or nothing when the bar is locked). Never a page turn.
+-- The bar gets the tap's place only when the tap was on the bar: with KOReader's page-flipping mode on, a tap on
+-- the bar goes to that share of the book, and a tap in the corner above the bar must not.
+local function statusBarTap(ui, ges)
+    if not ui or not ui.document then return false end -- the book closed while the tap waited
+    local footer = ui.view and ui.view.footer
+    if type(footer) ~= "table" or type(footer.TapFooter) ~= "function" then return false end
+    local bar = ui._zones and ui._zones.readerfooter_tap
+    local on_bar = false
+    if bar and bar.gs_range and type(ges) == "table" then
+        local okm, hit = pcall(bar.gs_range.match, bar.gs_range, ges)
+        on_bar = okm and hit and true or false
+    end
+    local ok, err = pcall(footer.TapFooter, footer, on_bar and ges or nil)
+    if not ok then logger.warn("CrossPlay CORNER: the status bar's own tap failed:", err) end
+    logger.info("CrossPlay CORNER one tap: the status bar" .. (on_bar and "" or " (from the corner above it)"))
+    return ok
 end
 
---- A tap in a book's bottom-right. One tap turns the page forward, at once: nothing waits for a second tap.
--- A second tap within DOUBLE_TAP_MS is night mode, and the book goes back to where the first tap found it
--- (the very place, not "a page back": at the end of a book the first tap turned nothing).
--- The two taps are told apart by the gestures' own times, so a page that is slow to turn does not make two
--- quick taps into two page turns.
+--- A tap in a book's bottom-right: the status bar's own tap, two taps night mode. The first tap waits
+-- DOUBLE_TAP_MS for a second, so two taps leave the bar as it was.
 function Corner.onTap(ges, ui)
     ui = ui or require("apps/reader/readerui").instance
     if not ui then return false end
-    local at = type(ges) == "table" and ges.time or nil
-    local clock = at and "gesture" or "now"
-    at = at or time.now()
-    local first = Corner.first
-    Corner.first = nil
-    if first and first.ui == ui and first.clock == clock then
-        local ms = time.to_ms(at - first.at)
-        if ms >= 0 and ms <= Corner.DOUBLE_TAP_MS then
-            if first.place then
-                local ok, err = pcall(ui.handleEvent, ui, Event:new("RestoreBookLocation", first.place))
-                if not ok then logger.warn("CrossPlay CORNER: the place of the first tap could not be gone back to:", err) end
-            end
-            local on = not G_reader_settings:isTrue("night_mode")
-            UIManager:sendEvent(Event:new("ToggleNightMode"))
-            logger.info("CrossPlay CORNER two taps: night mode " .. (on and "on" or "off"))
-            return true
-        end
-    end
-    Corner.first = { at = at, clock = clock, ui = ui, place = placeOf(ui) }
-    ui:handleEvent(Event:new("GotoViewRel", 1))
-    return true
+    return tapWith(ges, function(g) statusBarTap(ui, g) end, false)
 end
 
 --- A tap in the library's top-right: the rotation menu that turns this screen, two taps night mode.
 function Corner.onLibraryTap(ges)
-    return tapWith(ges, showLibraryRotation)
+    return tapWith(ges, showLibraryRotation, true)
 end
 
 --- Register both targets on a reader UI (once; re-opening a book makes a new UI).
@@ -355,7 +350,7 @@ function Corner.install(ui)
             handler = onTap,
         },
     })
-    logger.info("CrossPlay CORNER bottom right: one tap next page, two taps night mode (over the status bar)")
+    logger.info("CrossPlay CORNER bottom right: one tap the status bar, two taps night mode (over the status bar)")
 end
 
 --- Remove the targets (the switch was turned off).
@@ -376,7 +371,7 @@ end
 -- there. It thinks I'm trying to click them instead"). So the two shortcuts sit at the TOP corners there,
 -- where nothing in the corner is a control: the front light top-left (what the bottom-left does in a
 -- book) and the rotation menu top-right, two taps night mode (what the bottom-right did in a book until
--- item 160; there one tap now turns the page).
+-- item 160; there one tap is now the status bar's own).
 local LIB_LIGHT = {
     id = "crossplay_lib_light",
     ratio_x = 0, ratio_y = 0, ratio_w = 0.16, ratio_h = 0.12,

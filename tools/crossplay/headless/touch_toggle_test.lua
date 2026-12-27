@@ -300,8 +300,8 @@ step(1.35, function()
 end)
 
 -- B2c: with touch on, a tap in the book's bottom-right corner reaches the reader; the same tap is the control for
--- the dropped gesture below. The test keeps a target of its own there, over the corner's (whose one tap turns the
--- page since item 160), so the taps here turn none.
+-- the dropped gesture below. The test keeps a target of its own there, over the corner's (whose one tap waits
+-- for a second, items 160 and 162), so the taps here turn none.
 local Corner = require("crossplay_corner")
 local probe_hit = false
 local function probe()
@@ -371,7 +371,7 @@ step(0.6, function()
     Corner.cancel()
     probe_hit = false
     cornerTap()
-    check("touch off: a tap in the bottom-right corner reaches nothing", probe_hit == false and Corner.first == nil and Corner.pending == nil)
+    check("touch off: a tap in the bottom-right corner reaches nothing", probe_hit == false and Corner.pending == nil)
 end)
 step(4.6, function()
     local n = lastNotice()

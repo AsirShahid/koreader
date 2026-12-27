@@ -1,12 +1,12 @@
 -- The bottom-right corner in a book (crossplay_corner.lua), headless at the Verta's size.
 -- Driven by tools/crossplay/corner/run_e2e.sh.
---   * one tap turns the page forward, at once, and opens no menu (Asir, Dec 26: "The thing with bottom right
---     tap being used for rotating the screen? Let's get rid of that"); until then it waited 0.4 s and opened
---     the rotation menu
---   * the right part of the status bar does the same, and does not cycle the status bar
---   * the rest of the status bar still cycles it
---   * two taps toggle night mode, open no menu, and leave the page where it was before the first of them
---   * two taps further apart than the limit are two page turns
+--   * one tap is the status bar's own tap (its next content), after the 0.4 s it waits for a second tap; it
+--     never turns the page and opens no menu (Asir, Dec 26: "I do want night mode toggle on bottom right double
+--     tap but I don't id to skip pages. I think bottom right used to go through the bottom bar before. Not next
+--     page."). Until 0.5.12 it opened the rotation menu, and in 0.5.13 it turned the page.
+--   * the right part of the status bar does the same, and the rest of the status bar cycles at once, as it did
+--   * two taps toggle night mode, open no menu, turn no page and leave the status bar as it was
+--   * two taps further apart than the limit are two taps on the status bar
 --   * all of it in landscape, and gone with the switch off
 --   * the rotation menu itself, which the library's top-right corner still opens: its rows, a turn, the ways out
 local UIManager = require("ui/uimanager")
@@ -109,6 +109,11 @@ local function corner()
     local S = Device.screen
     return S:getWidth() - 55, S:getHeight() - 55
 end
+-- In the corner's target but above the status bar's own strip (the bottom thirteenth).
+local function corner_above_bar()
+    local S = Device.screen
+    return S:getWidth() - 55, math.floor(S:getHeight() * 0.87)
+end
 local function footer_right()
     local S = Device.screen
     return math.floor(S:getWidth() * 0.75), S:getHeight() - 40
@@ -116,6 +121,29 @@ end
 local function footer_left()
     local S = Device.screen
     return math.floor(S:getWidth() * 0.30), S:getHeight() - 40
+end
+
+-- How often the status bar went to its next content, and every page turn asked for.
+local cycles, turns = 0, 0
+local function watch()
+    local f = footer()
+    if f.test_watched then return end
+    f.test_watched = true
+    local toggle = f.onToggleFooterMode
+    f.onToggleFooterMode = function(self, ...)
+        cycles = cycles + 1
+        return toggle(self, ...)
+    end
+    local ui = ReaderUI.instance
+    for _i, mod in ipairs({ ui.rolling, ui.paging }) do
+        if mod and mod.onGotoViewRel then
+            local turn = mod.onGotoViewRel
+            mod.onGotoViewRel = function(self, ...)
+                turns = turns + 1
+                return turn(self, ...)
+            end
+        end
+    end
 end
 
 local steps = {}
@@ -161,78 +189,103 @@ step(3, function()
         end)())
     check("the book has pages to turn", ReaderUI.instance.document:getPageCount() >= 16 and pageNow() < 3,
         "page " .. tostring(pageNow()) .. " of " .. tostring(ReaderUI.instance.document:getPageCount()))
-    check("the log names the corner: one tap next page, two taps night mode",
-        logged("CrossPlay CORNER bottom right: one tap next page, two taps night mode") == 1, table.concat(logs, " / "))
+    check("the log names the corner: one tap the status bar, two taps night mode",
+        logged("CrossPlay CORNER bottom right: one tap the status bar, two taps night mode") == 1, table.concat(logs, " / "))
+    watch()
 end)
 
 -- A real tap (XTest) goes through the gesture detector into the zone, not just a
 -- gesture event handed to the widget.
-local real_page
+local real_page, real_mode
 step(0.3, function()
-    real_page = pageNow()
+    real_page, real_mode = pageNow(), footer().mode
+    cycles, turns = 0, 0
     local x, y = corner()
     os.execute("python3 " .. os.getenv("KO_CORNER_XTAP") .. " single " .. x .. " " .. y .. " &")
 end)
-step(0.9, function(last)
+step(1.2, function(last)
     -- The tap comes from a separate process through X: under load (the release gates run four suites at once) it
-    -- can land after 0.9 s, so wait for it, up to 6 s more.
-    if pageNow() == real_page and onlyBook() and not last then return "wait" end
-    check("real input: one tap turns to the next page", pageNow() == real_page + 1, "page " .. (pageNow() - real_page))
-    check("real input: ... and opens no menu", onlyBook(), topName())
+    -- can land late, and the bar then waits its 0.4 s; so wait for it, up to 6 s more.
+    if cycles == 0 and turns == 0 and onlyBook() and not last then return "wait" end
+    check("real input: one tap is one tap on the status bar", cycles == 1 and footer().mode ~= real_mode,
+        "cycles " .. cycles .. ", mode " .. tostring(real_mode) .. " -> " .. tostring(footer().mode))
+    check("real input: ... no page is turned", pageNow() == real_page and turns == 0, "page " .. (pageNow() - real_page) .. ", turns " .. turns)
+    check("real input: ... and no menu opens", onlyBook(), topName())
     closeMenu()
 end)
 
--- One tap in the corner: the next page, at once. No menu, and not the status bar.
+-- One tap in the corner: the status bar's next content, after the wait for a second tap. No page, no menu.
 local footer_mode, page
 step(0.6, function()
     footer_mode, page = footer().mode, pageNow()
+    cycles, turns = 0, 0
     tapAt(corner())
-    -- (in the same moment: the tap does not wait for a second one)
-    check("one tap in the corner turns to the next page at once", pageNow() == page + 1, "page " .. (pageNow() - page))
+    -- (in the same moment: the tap is waiting for a second one)
+    check("one tap in the corner does nothing at once (it waits for a second tap)", cycles == 0 and turns == 0
+        and pageNow() == page and onlyBook(), "cycles " .. cycles .. ", turns " .. turns)
 end)
 step(0.7, function()
-    check("... and no menu comes after it", onlyBook() and not rotationMenuOpen(), topName())
-    check("... one page, not two", pageNow() == page + 1, "page " .. (pageNow() - page))
-    check("status bar not cycled", footer().mode == footer_mode, "mode " .. tostring(footer().mode))
+    check("... then the status bar shows its next content", cycles == 1 and footer().mode ~= footer_mode,
+        "cycles " .. cycles .. ", mode " .. tostring(footer_mode) .. " -> " .. tostring(footer().mode))
+    check("... the page is not turned", pageNow() == page and turns == 0, "page " .. (pageNow() - page) .. ", turns " .. turns)
+    check("... and no menu comes", onlyBook() and not rotationMenuOpen(), topName())
     shot("corner-one-tap")
     closeMenu()
 end)
 
--- The right part of the status bar: stock KOReader cycles the bar here.
+-- The corner's target above the bar's own strip: the same, not the page turn the page around it makes.
 step(0.3, function()
     footer_mode, page = footer().mode, pageNow()
+    cycles, turns = 0, 0
+    tapAt(corner_above_bar())
+end)
+step(0.7, function()
+    check("the corner above the bar: the status bar's next content too", cycles == 1 and footer().mode ~= footer_mode,
+        "cycles " .. cycles)
+    check("... and no page turned", pageNow() == page and turns == 0 and onlyBook(), "page " .. (pageNow() - page) .. ", turns " .. turns)
+end)
+
+-- The right part of the status bar.
+step(0.3, function()
+    footer_mode, page = footer().mode, pageNow()
+    cycles, turns = 0, 0
     tapAt(footer_right())
 end)
 step(0.7, function()
-    check("right part of the status bar: the next page", pageNow() == page + 1 and onlyBook(), "page " .. (pageNow() - page) .. ", " .. topName())
-    check("... and the bar is not cycled", footer().mode == footer_mode, "mode " .. tostring(footer().mode))
+    check("right part of the status bar: its next content", cycles == 1 and footer().mode ~= footer_mode, "cycles " .. cycles)
+    check("... and no page turned", pageNow() == page and turns == 0 and onlyBook(), "page " .. (pageNow() - page) .. ", " .. topName())
     closeMenu()
 end)
 
--- The rest of the status bar still cycles its content.
+-- The rest of the status bar still cycles its content, at once.
 local left_before
 step(0.3, function()
     left_before = footer().mode
+    cycles = 0
     tapAt(footer_left())
-end)
-step(0.5, function()
-    check("rest of the status bar still cycles", not rotationMenuOpen() and footer().mode ~= left_before,
+    check("rest of the status bar cycles at once, as it did", cycles == 1 and footer().mode ~= left_before,
         "mode " .. tostring(left_before) .. " -> " .. tostring(footer().mode))
 end)
+step(0.5, function()
+    check("... once", cycles == 1 and not rotationMenuOpen(), "cycles " .. cycles)
+end)
 
--- Two taps: night mode, no menu, and the page is where it was before the first of them.
-local night_page
+-- Two taps: night mode, no menu, no page turned, and the status bar as it was.
+local night_page, night_mode
 step(0.3, function()
-    night_page = pageNow()
+    night_page, night_mode = pageNow(), footer().mode
+    cycles, turns = 0, 0
     tapAt(corner())
 end)
 step(0.12, function()
     tapAt(corner())
 end)
-step(0.4, function()
+step(0.6, function()
     check("two taps turn night mode on", night())
     check("two taps open no menu", onlyBook(), topName())
-    check("two taps leave the page where it was", pageNow() == night_page, "page " .. (pageNow() - night_page))
+    check("two taps turn no page", pageNow() == night_page and turns == 0, "page " .. (pageNow() - night_page) .. ", turns " .. turns)
+    check("two taps leave the status bar as it was", cycles == 0 and footer().mode == night_mode,
+        "cycles " .. cycles .. ", mode " .. tostring(night_mode) .. " -> " .. tostring(footer().mode))
     shot("corner-night")
 end)
 step(0.2, function()
@@ -241,9 +294,10 @@ end)
 step(0.12, function()
     tapAt(corner())
 end)
-step(0.4, function()
+step(0.6, function()
     check("two taps turn night mode off", not night())
-    check("... the page where it was again", pageNow() == night_page, "page " .. (pageNow() - night_page))
+    check("... the page and the bar as they were again", pageNow() == night_page and turns == 0 and cycles == 0,
+        "page " .. (pageNow() - night_page) .. ", cycles " .. cycles)
 end)
 -- The status bar's part is one target with the corner: a tap on each is two taps.
 step(0.3, function()
@@ -252,34 +306,33 @@ end)
 step(0.12, function()
     tapAt(corner())
 end)
-step(0.4, function()
-    check("a tap on the bar's right part and one in the corner are two taps: night mode on", night() and pageNow() == night_page,
-        "page " .. (pageNow() - night_page))
+step(0.6, function()
+    check("a tap on the bar's right part and one in the corner are two taps: night mode on", night() and pageNow() == night_page
+        and cycles == 0, "page " .. (pageNow() - night_page) .. ", cycles " .. cycles)
     tapAt(corner())
 end)
 step(0.12, function()
     tapAt(footer_right())
 end)
-step(0.4, function()
-    check("... and off", not night() and pageNow() == night_page and onlyBook(), "page " .. (pageNow() - night_page))
+step(0.6, function()
+    check("... and off", not night() and pageNow() == night_page and cycles == 0 and onlyBook(), "cycles " .. cycles)
 end)
 
--- Two taps further apart than the limit: two pages.
-local far_page
+-- Two taps further apart than the limit: two taps on the status bar.
 step(0.3, function()
-    far_page = pageNow()
+    cycles, turns = 0, 0
     tapAt(corner())
 end)
 step(0.6, function()
     tapAt(corner())
 end)
-step(0.5, function()
-    check("two taps 0.6 s apart are two page turns, not night mode", pageNow() == far_page + 2 and not night() and onlyBook(),
-        "page " .. (pageNow() - far_page) .. ", night " .. tostring(night()))
+step(0.7, function()
+    check("two taps 0.6 s apart are two taps on the status bar, not night mode", cycles == 2 and not night() and onlyBook()
+        and turns == 0, "cycles " .. cycles .. ", night " .. tostring(night()) .. ", turns " .. turns)
 end)
--- Three quick taps: night mode on the second, a page turn on the third.
+-- Three quick taps: night mode on the second, the third is a tap of its own.
 step(0.3, function()
-    far_page = pageNow()
+    cycles, turns = 0, 0
     tapAt(corner())
 end)
 step(0.1, function()
@@ -288,14 +341,15 @@ end)
 step(0.1, function()
     tapAt(corner())
 end)
-step(0.5, function()
-    check("three quick taps: night mode once, then a page turn", night() and pageNow() == far_page + 1, "page " .. (pageNow() - far_page))
+step(0.7, function()
+    check("three quick taps: night mode once, then one tap on the status bar", night() and cycles == 1 and turns == 0,
+        "cycles " .. cycles .. ", turns " .. turns)
     tapAt(corner())
 end)
 step(0.1, function()
     tapAt(corner())
 end)
-step(0.5, function()
+step(0.6, function()
     check("... and off again", not night())
 end)
 
@@ -308,26 +362,29 @@ step(0.2, function()
 end)
 step(0.7, function()
     land_page = pageNow()
+    cycles, turns = 0, 0
     tapAt(corner())
-    check("landscape: one tap turns to the next page at once", pageNow() == land_page + 1 and onlyBook(), "page " .. (pageNow() - land_page))
 end)
 step(0.7, function()
-    check("landscape: ... and no menu", onlyBook(), topName())
+    check("landscape: one tap is one tap on the status bar", cycles == 1, "cycles " .. cycles)
+    check("landscape: ... no page turned and no menu", pageNow() == land_page and turns == 0 and onlyBook(),
+        "page " .. (pageNow() - land_page) .. ", " .. topName())
     shot("corner-landscape")
-    land_page = pageNow()
+    cycles = 0
     tapAt(corner())
 end)
 step(0.12, function()
     tapAt(corner())
 end)
-step(0.5, function()
-    check("landscape: two taps turn night mode on, the page where it was", night() and pageNow() == land_page, "page " .. (pageNow() - land_page))
+step(0.6, function()
+    check("landscape: two taps turn night mode on, the page and the bar as they were", night() and pageNow() == land_page
+        and cycles == 0, "page " .. (pageNow() - land_page) .. ", cycles " .. cycles)
     tapAt(corner())
 end)
 step(0.12, function()
     tapAt(corner())
 end)
-step(0.5, function()
+step(0.6, function()
     check("landscape: ... and off", not night() and pageNow() == land_page)
     Device.screen:setRotationMode(0)
     UIManager:broadcastEvent(Event:new("ScreenResize", Device.screen:getSize()))
@@ -336,6 +393,9 @@ step(0.5, function()
         tostring(logged("CrossPlay CORNER: rotation menu (")))
     check("each pair of taps has its night mode line", logged("CrossPlay CORNER two taps: night mode") == 8,
         tostring(logged("CrossPlay CORNER two taps: night mode")))
+    check("each single tap has its status bar line", logged("CrossPlay CORNER one tap: the status bar") == 8
+        and logged("(from the corner above it)") == 1, tostring(logged("CrossPlay CORNER one tap: the status bar")) .. ", above: "
+        .. tostring(logged("(from the corner above it)")))
 end)
 
 -- The rotation menu itself. A tap in a book no longer opens it; the library's top-right corner does
@@ -512,6 +572,16 @@ step(0.3, function()
     check("installing twice keeps one pair of zones", n == 2, tostring(n))
 end)
 
+-- A tap that is still waiting when the corner is told to forget it (the book closes, the reader sleeps) does nothing.
+step(0.3, function()
+    cycles, turns = 0, 0
+    tapAt(corner())
+    require("crossplay_corner").cancel()
+end)
+step(0.7, function()
+    check("a waiting tap that is cancelled does nothing later", cycles == 0 and turns == 0 and onlyBook(), "cycles " .. cycles)
+end)
+
 -- Switch off: the corner goes back to the stock behaviour (status bar cycles), and two taps are two taps.
 step(0.3, function()
     local cp = ReaderUI.instance.crossplay
@@ -525,8 +595,10 @@ step(0.3, function()
     end
     check("switch is in Tools > CrossPlay", found ~= nil)
     check("its help says what the corner does now, and where the screen is turned",
-        found ~= nil and tostring(found.help_text):find("turns the page forward", 1, true) ~= nil
+        found ~= nil and tostring(found.help_text):find("never turns the page", 1, true) ~= nil
         and tostring(found.help_text):find("night mode", 1, true) ~= nil
+        and tostring(found.help_text):find("hold a page button", 1, true) ~= nil
+        and tostring(found.help_text):find("turns the page forward", 1, true) == nil
         and tostring(found.help_text):find("opens the rotation menu", 1, true) == nil, found and tostring(found.help_text))
     if found then found.callback() end
     check("switch now off", cp.settings.corner_shortcuts == false)

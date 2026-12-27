@@ -99,7 +99,7 @@ local DEFAULTS = {
     on_wifi_news = false,   -- also run News downloader then
     check_every_hours = 6,
     send_log = true,        -- send KOReader's log to the sync server after syncs (PUT /inbox/log)
-    corner_shortcuts = true, -- bottom-right in a book: one tap next page, two taps night mode; the library's top corners (crossplay_corner.lua)
+    corner_shortcuts = true, -- bottom-right in a book: one tap the status bar's own, two taps night mode; the library's top corners (crossplay_corner.lua)
 }
 
 -- The log goes up at most this often from the Wi-Fi trigger; Sync Books and the menu send at once.
@@ -1928,7 +1928,7 @@ function CrossPlay:addToMainMenu(menu_items)
             self:homeScreenMenu(),
             {
                 text = _("Corner shortcuts in a book"),
-                help_text = _("In a book, the bottom-right corner and the right part of the status bar: one tap turns the page forward, at once, and two taps turn night mode on or off and leave you on your page. The rest of the status bar still cycles its content. To turn the screen, hold a page button. In the library: the front light in the top-left corner, and in the top-right corner the rotation menu (two taps: night mode)."),
+                help_text = _("In a book, the bottom-right corner and the right part of the status bar: two taps turn night mode on or off. One tap does what a tap on the rest of the status bar does (it shows its next content), after waiting 0.4 s for a second tap; it never turns the page. To turn the screen, hold a page button. In the library: the front light in the top-left corner, and in the top-right corner the rotation menu (two taps: night mode)."),
                 checked_func = function() return self.settings.corner_shortcuts ~= false end,
                 callback = function(touchmenu_instance)
                     self.settings.corner_shortcuts = self.settings.corner_shortcuts == false

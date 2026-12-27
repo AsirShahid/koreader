@@ -399,13 +399,15 @@ UIManager:scheduleIn(2, function()
             end)
         end
 
-        -- The bottom right corner, with Kinda as on the Verta: a page turn, no rotation menu (item 160) ---------------------
-        local function plain(got, on) return got == "next" and on == "book" end
-        stroke_must("[corner] a tap in the bottom right corner: the next page, and nothing over the book", plain,
-            function() return { { W * 0.95, H * 0.95 } } end, { shot = "now-4-the-bottom-right-corner-turns-the-page" })
-        stroke_must("[corner] a tap on the right part of the status bar: the next page", plain,
+        -- The bottom right corner, with Kinda as on the Verta: no page turn and no rotation menu (items 160 and 162) -------
+        local function still(got, on) return got == "same" and on == "book" end
+        stroke_must("[corner] a tap in the bottom right corner: no page turned, nothing over the book", still,
+            function() return { { W * 0.95, H * 0.95 } } end, { shot = "now-4-the-bottom-right-corner-turns-no-page" })
+        stroke_must("[corner] a tap on the right part of the status bar: no page turned", still,
             function() return { { W * 0.75, H - 40 } } end)
-        stroke_must("[corner] a tap there whose finger slid 1.4 mm to the left: the next page", plain,
+        stroke_must("[corner] a tap in the corner above the bar, where Kinda's strip turns pages: no page turned", still,
+            function() return { { W * 0.95, H * 0.87 } } end)
+        stroke_must("[corner] a tap there whose finger slid 1.4 mm to the left: no page turned", still,
             function() return { { W * 0.95, H * 0.95 }, { W * 0.95 - 17, H * 0.95 } } end)
         do
             local before_two

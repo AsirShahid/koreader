@@ -113,7 +113,7 @@ local function gesture(name, fx, fy, extra)
     UI:sendEvent(Event:new("Gesture", ges))
 end
 -- A tap in the book's bottom-right corner: with touch on it reaches its target. The target is the test's own,
--- kept over the corner's (whose one tap turns the page since item 160), so that the taps below turn no page.
+-- kept over the corner's (whose one tap waits for a second, items 160 and 162), so that the taps below turn no page.
 local probe_hit = false
 local function probe()
     local rui = require("apps/reader/readerui").instance
