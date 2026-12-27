@@ -5,7 +5,8 @@
 --   * a folder with everything hidden says so and its one row opens the list (the way back);
 --   * saved by item id in shelf_layout; a damaged setting hides nothing; ids no item has today are kept;
 --   * the new items are listed: Train Tracks in Games, Pomodoro and Sign in Apps; a tap on a moved row opens the
---     right item.
+--     right item;
+--   * the help in an item's menu: How to use in every app that has one, How to play in every game (item 166).
 -- Run: KO_DISPLAY=:N tools/crossplay/headless/run.sh tools/crossplay/shelf/tests/shelf_layout_ui_test.lua SHOTS 180
 local H = dofile(os.getenv("CROSSPLAY_ROOT") .. "/tools/crossplay/shelf/harness.lua")
 local UIManager = require("ui/uimanager")
@@ -14,6 +15,22 @@ G_reader_settings:delSetting("shelf_layout")
 G_reader_settings:makeFalse("flash_ui") -- taps and holds act at once, no highlight round trip
 
 local shelf, menu
+local HELP_S
+
+--- A button labelled `text` inside `widget` (as the harness's H.press finds one), or nil.
+local function findButton(widget, text, seen)
+    seen = seen or {}
+    if type(widget) ~= "table" or seen[widget] then return nil end
+    seen[widget] = true
+    if widget.text == text and type(widget.callback) == "function" then return widget end
+    for k, v in pairs(widget) do
+        if type(v) == "table" and k ~= "show_parent" and k ~= "parent" and k ~= "screen" and k ~= "shelf" and k ~= "ui" then
+            local found = findButton(v, text, seen)
+            if found then return found end
+        end
+    end
+    return nil
+end
 
 local function ids(list)
     local t = {}
@@ -207,5 +224,61 @@ H.run({
         UIManager:close(menu)
         G_reader_settings:delSetting("shelf_layout")
         H.check("cleared: everything back", #shelf:items("games") == #shelf:allItems("games"))
+    end },
+    -- The help in an item's menu (item 166; Asir, Dec 27: "Let's fix the how to play for everything. Why is it even
+    -- play"): every item with help, from each folder's own list.
+    { 0.3, function()
+        local GameScreen = require("shelf/lib/screen")
+        local counts, wrong, apps = { games = 0, apps = 0 }, {}, {}
+        for _i, folder in ipairs({ "games", "apps" }) do
+            for _j, desc in ipairs(shelf:allItems(folder)) do
+                local ok, cls = pcall(function() return desc.screen and require(desc.screen) end)
+                if ok and type(cls) == "table" and cls.rules then
+                    counts[folder] = counts[folder] + 1
+                    if folder == "apps" then apps[#apps + 1] = desc.id end
+                    local want = folder == "apps" and "How to use" or "How to play"
+                    local got = GameScreen.helpLabel(desc.id)
+                    if got ~= want then wrong[#wrong + 1] = desc.id .. "=" .. tostring(got) end
+                end
+            end
+        end
+        H.check("every app with help says How to use, every game How to play", #wrong == 0 and counts.apps >= 10 and counts.games >= 20,
+            counts.apps .. " apps (" .. table.concat(apps, " ") .. "), " .. counts.games .. " games; wrong: " .. table.concat(wrong, " "))
+        HELP_S = H.open("calculator")
+    end },
+    { 0.8, function()
+        H.closeDialogs()
+        HELP_S:showMenu()
+    end },
+    { 0.4, function()
+        H.check("The Calculator menu has How to use", findButton(H.top(), "How to use") ~= nil)
+        H.check("... and no How to play", findButton(H.top(), "How to play") == nil)
+        H.shot("layout-06-app-menu")
+        H.press("How to use")
+    end },
+    { 0.5, function()
+        local top = H.top()
+        H.check("its help is titled How to use: Calculator", top ~= nil and top.title == "How to use: Calculator", tostring(top and top.title))
+        H.shot("layout-07-app-help")
+        H.closeDialogs()
+        HELP_S:close()
+    end },
+    { 0.6, function()
+        HELP_S = H.open("sudoku")
+    end },
+    { 0.8, function()
+        H.closeDialogs()
+        HELP_S:showMenu()
+    end },
+    { 0.4, function()
+        H.check("a game's menu still has How to play", findButton(H.top(), "How to play") ~= nil
+            and findButton(H.top(), "How to use") == nil)
+        H.press("How to play")
+    end },
+    { 0.5, function()
+        local top = H.top()
+        H.check("... and its help is titled How to play: Sudoku", top ~= nil and top.title == "How to play: Sudoku", tostring(top and top.title))
+        H.closeDialogs()
+        HELP_S:close()
     end },
 })

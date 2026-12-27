@@ -18,7 +18,7 @@ Subclass it:
     function MyGame:getButtons()        -- footer: { { text = "New", callback = fn }, ... } or nil
     function MyGame:getMenuItems()      -- extra entries for the left menu: { { text, callback }, ... }
     function MyGame:save()              -- persist state (called on close and on suspend)
-    MyGame.rules = "How to play text"    -- adds "How to play" to the menu
+    MyGame.rules = "How to play text"    -- adds "How to play" to the menu ("How to use" in an app)
 
 Helpers: self:refresh(mode) repaints (mode "ui" default, "fast" for quick cursor moves, "full" to clean
 ghosting), self:rebuild() re-lays out (after footer buttons change), self:setStatus(text) sets the
@@ -403,14 +403,26 @@ function GameScreen:input(title, initial, on_done, hint)
     return dialog
 end
 
+--- What the menu calls the help in `rules`: a game is played, an app is used. Every shelf item is a GameScreen, apps
+-- too, and they all said "How to play" (Asir, Dec 27, in Wikipedia's menu: "Let's fix the how to play for
+-- everything. Why is it even play"). Read from the item's own description, `shelf/items/<id>/main.lua`, whose
+-- `folder` puts it in Games or Apps (the shelf names an item by its folder, and one with no `folder` is a game).
+function GameScreen.helpLabel(item_id)
+    local ok, desc = pcall(require, "shelf/items/" .. tostring(item_id) .. "/main")
+    if ok and type(desc) == "table" and desc.folder == "apps" then return _("How to use") end
+    return _("How to play")
+end
+
 function GameScreen:showRules()
-    UIManager:show(TextViewer:new{ title = _("How to play: ") .. self.title, text = self.rules })
+    UIManager:show(TextViewer:new{ title = GameScreen.helpLabel(self.item_id) .. ": " .. self.title, text = self.rules })
 end
 
 function GameScreen:showMenu()
     local entries = {}
     for _, e in ipairs(self:getMenuItems() or {}) do table.insert(entries, e) end
-    if self.rules then table.insert(entries, { text = _("How to play"), callback = function() self:showRules() end }) end
+    if self.rules then
+        table.insert(entries, { text = GameScreen.helpLabel(self.item_id), callback = function() self:showRules() end })
+    end
     table.insert(entries, { text = _("Refresh screen"), callback = function() self:refresh("full") end })
     table.insert(entries, { text = _("Close"), callback = function() self:close() end })
     self:choose(self.title, entries)
