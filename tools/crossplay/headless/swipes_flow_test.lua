@@ -399,6 +399,35 @@ UIManager:scheduleIn(2, function()
             end)
         end
 
+        -- The bottom right corner, with Kinda as on the Verta: a page turn, no rotation menu (item 160) ---------------------
+        local function plain(got, on) return got == "next" and on == "book" end
+        stroke_must("[corner] a tap in the bottom right corner: the next page, and nothing over the book", plain,
+            function() return { { W * 0.95, H * 0.95 } } end, { shot = "now-4-the-bottom-right-corner-turns-the-page" })
+        stroke_must("[corner] a tap on the right part of the status bar: the next page", plain,
+            function() return { { W * 0.75, H - 40 } } end)
+        stroke_must("[corner] a tap there whose finger slid 1.4 mm to the left: the next page", plain,
+            function() return { { W * 0.95, H * 0.95 }, { W * 0.95 - 17, H * 0.95 } } end)
+        do
+            local before_two
+            step(0.7, function() settle() rui:handleEvent(Event:new("GotoPage", P0)) end)
+            step(0.6, function()
+                before_two = page()
+                contact({ { W * 0.95, H * 0.95 } })
+            end)
+            step(0.15, function() contact({ { W * 0.95, H * 0.95 } }) end)
+            step(0.8, function()
+                check("[corner] two taps there: night mode on, the page where it was, nothing over the book",
+                    G_reader_settings:isTrue("night_mode") and page() == before_two and topName() == "book",
+                    "night " .. tostring(G_reader_settings:isTrue("night_mode")) .. "; page " .. (page() - before_two) .. "; on top: " .. topName())
+                contact({ { W * 0.95, H * 0.95 } })
+            end)
+            step(0.15, function() contact({ { W * 0.95, H * 0.95 } }) end)
+            step(0.8, function()
+                check("[corner] ... and off again", not G_reader_settings:isTrue("night_mode") and page() == before_two,
+                    "night " .. tostring(G_reader_settings:isTrue("night_mode")) .. "; page " .. (page() - before_two))
+            end)
+        end
+
         -- Slanted and slow --------------------------------------------------------------------------------------------------
         stroke_must("[slant] a 21 mm swipe to the left, 35 degrees off level: the next page", "next",
             function() return stroke(W * 0.7, mid, -205, -143, 10) end, { also = function(_g, _o, n) return n == 1 and seen[1] == "swipe northwest" end })

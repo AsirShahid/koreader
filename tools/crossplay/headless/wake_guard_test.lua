@@ -112,10 +112,28 @@ local function gesture(name, fx, fy, extra)
     for k, v in pairs(extra or {}) do ges[k] = v end
     UI:sendEvent(Event:new("Gesture", ges))
 end
--- A tap in the book's bottom-right corner: with touch on it reaches its target (the rotation menu is pending).
-local function cornerTap() gesture("tap", 0.92, 0.92) end
+-- A tap in the book's bottom-right corner: with touch on it reaches its target. The target is the test's own,
+-- kept over the corner's (whose one tap turns the page since item 160), so that the taps below turn no page.
+local probe_hit = false
+local function probe()
+    local rui = require("apps/reader/readerui").instance
+    if not rui or rui._test_probe then return end
+    rui._test_probe = true
+    local over = {}
+    for _i, id in ipairs({ "crossplay_corner_actions", "crossplay_corner_footer", "readerfooter_tap", "tap_right_bottom_corner", "tap_forward", "tap_backward" }) do
+        if rui._zones and rui._zones[id] then over[#over + 1] = id end
+    end
+    rui:registerTouchZones({ {
+        id = "test_probe_tap", ges = "tap",
+        screen_zone = { ratio_x = 0.84, ratio_y = 0.84, ratio_w = 0.16, ratio_h = 0.16 },
+        overrides = over,
+        handler = function() probe_hit = true return true end,
+    } })
+end
+local function cornerTap() probe() gesture("tap", 0.92, 0.92) end
 local function reached()
-    local hit = Corner.pending ~= nil
+    local hit = probe_hit
+    probe_hit = false
     Corner.cancel()
     return hit
 end
@@ -162,7 +180,7 @@ end
 local function fingerDown(fx, fy, slot) putDown(fx, fy, slot); return report() end
 local function fingerUp(slot) putUp(slot); return report() end
 -- A fresh tap by a real finger in the book's bottom-right corner: "touch|tap".
-local function fingerTap() return fingerDown(0.92, 0.92) .. "|" .. fingerUp() end
+local function fingerTap() probe() return fingerDown(0.92, 0.92) .. "|" .. fingerUp() end
 
 -- 0. Open the book; the emulator is not a Verta ---------------------------------------------------------------
 step(1.5, function()
@@ -257,7 +275,7 @@ step(0.3, function()
         Core.wake_hold == hold and countLogged("ButtonShortcuts TOUCH wake guard: touch waits", log_from) == 1)
     check("the firmware panel is not switched for it", touch_on == true)
     cornerTap()
-    check("a tap is dropped: it reaches nothing", not reached() and logged("CrossPlay CORNER: rotation menu", log_from) == nil)
+    check("a tap is dropped: it reaches nothing", not reached())
     check("... counted", Core.wake_hold and Core.wake_hold.dropped == 1, tostring(Core.wake_hold and Core.wake_hold.dropped))
     local n = lastNotice()
     check("... and the reader is told what to press", #notices == 1 and n.text == "Press a page button to use the screen.", n and n.text)
@@ -359,7 +377,7 @@ step(0.3, function()
     made = fingerDown(0.5, 0.5, 1)
     check("a second finger beside the first does not end it", Core.wake_tail ~= nil and not reached(), made)
     made = fingerUp(0) .. "|" .. fingerUp(1)
-    check("... what the two of them make reaches nothing", not reached() and Corner.pending == nil, made)
+    check("... what the two of them make reaches nothing", not reached(), made)
     made = fingerTap()
     check("... and a finger that then comes down alone works", made == "touch|tap" and reached() and Core.wake_tail == nil, made)
 

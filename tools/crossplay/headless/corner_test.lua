@@ -1,10 +1,14 @@
--- Bottom-right corner shortcuts (crossplay_corner.lua), headless at the Verta's size.
+-- The bottom-right corner in a book (crossplay_corner.lua), headless at the Verta's size.
 -- Driven by tools/crossplay/corner/run_e2e.sh.
---   * one tap opens the three-action rotation menu where the finger is
---   * the right part of the status bar no longer cycles the status bar
+--   * one tap turns the page forward, at once, and opens no menu (Asir, Dec 26: "The thing with bottom right
+--     tap being used for rotating the screen? Let's get rid of that"); until then it waited 0.4 s and opened
+--     the rotation menu
+--   * the right part of the status bar does the same, and does not cycle the status bar
 --   * the rest of the status bar still cycles it
---   * two taps toggle night mode and open no menu
---   * both work in landscape, after a restart, and go away with the switch off
+--   * two taps toggle night mode, open no menu, and leave the page where it was before the first of them
+--   * two taps further apart than the limit are two page turns
+--   * all of it in landscape, and gone with the switch off
+--   * the rotation menu itself, which the library's top-right corner still opens: its rows, a turn, the ways out
 local UIManager = require("ui/uimanager")
 local Event = require("ui/event")
 local Geom = require("ui/geometry")
@@ -12,6 +16,25 @@ local Device = require("device")
 local ReaderUI = require("apps/reader/readerui")
 local InfoMessage = require("ui/widget/infomessage")
 local shots = os.getenv("KO_SHOTS")
+
+-- This module's log lines, as they are written.
+local logs = {}
+do
+    local logger = require("logger")
+    local real = logger.info
+    logger.info = function(...)
+        local first = ...
+        if type(first) == "string" and first:find("^CrossPlay CORNER") then logs[#logs + 1] = first end
+        return real(...)
+    end
+end
+local function logged(text)
+    local n = 0
+    for _i, line in ipairs(logs) do
+        if line:find(text, 1, true) then n = n + 1 end
+    end
+    return n
+end
 
 local failed = 0
 local function check(name, ok, extra)
@@ -65,10 +88,6 @@ local function rotationMenuOpen()
     end
     return has_row(w)
 end
-local function menu()
-    local w = top()
-    return w and w.buttontable and w
-end
 local function closeMenu()
     -- Our own rows dialog, not a ButtonDialog: close whatever is on top of the reader.
     local w = top()
@@ -76,6 +95,15 @@ local function closeMenu()
 end
 local function footer()
     return ReaderUI.instance.view.footer
+end
+local function pageNow()
+    return ReaderUI.instance.view.state.page
+end
+local function night()
+    return G_reader_settings:isTrue("night_mode")
+end
+local function onlyBook()
+    return top() == ReaderUI.instance
 end
 local function corner()
     local S = Device.screen
@@ -131,29 +159,201 @@ step(3, function()
                 if z.def.id == "crossplay_corner_actions" then return true end
             end
         end)())
+    check("the book has pages to turn", ReaderUI.instance.document:getPageCount() >= 16 and pageNow() < 3,
+        "page " .. tostring(pageNow()) .. " of " .. tostring(ReaderUI.instance.document:getPageCount()))
+    check("the log names the corner: one tap next page, two taps night mode",
+        logged("CrossPlay CORNER bottom right: one tap next page, two taps night mode") == 1, table.concat(logs, " / "))
 end)
 
 -- A real tap (XTest) goes through the gesture detector into the zone, not just a
 -- gesture event handed to the widget.
+local real_page
 step(0.3, function()
+    real_page = pageNow()
     local x, y = corner()
     os.execute("python3 " .. os.getenv("KO_CORNER_XTAP") .. " single " .. x .. " " .. y .. " &")
 end)
 step(0.9, function(last)
     -- The tap comes from a separate process through X: under load (the release gates run four suites at once) it
     -- can land after 0.9 s, so wait for it, up to 6 s more.
-    if not rotationMenuOpen() and not last then return "wait" end
-    check("real input: one tap opens the menu", rotationMenuOpen(), topName())
+    if pageNow() == real_page and onlyBook() and not last then return "wait" end
+    check("real input: one tap turns to the next page", pageNow() == real_page + 1, "page " .. (pageNow() - real_page))
+    check("real input: ... and opens no menu", onlyBook(), topName())
     closeMenu()
 end)
 
--- One tap in the corner: the rotation menu, not the status bar.
+-- One tap in the corner: the next page, at once. No menu, and not the status bar.
 local footer_mode, page
-step(0.3, function()
-    footer_mode, page = footer().mode, ReaderUI.instance.view.state.page
-    local x, y = corner()
-    tapAt(x, y)
+step(0.6, function()
+    footer_mode, page = footer().mode, pageNow()
+    tapAt(corner())
+    -- (in the same moment: the tap does not wait for a second one)
+    check("one tap in the corner turns to the next page at once", pageNow() == page + 1, "page " .. (pageNow() - page))
 end)
+step(0.7, function()
+    check("... and no menu comes after it", onlyBook() and not rotationMenuOpen(), topName())
+    check("... one page, not two", pageNow() == page + 1, "page " .. (pageNow() - page))
+    check("status bar not cycled", footer().mode == footer_mode, "mode " .. tostring(footer().mode))
+    shot("corner-one-tap")
+    closeMenu()
+end)
+
+-- The right part of the status bar: stock KOReader cycles the bar here.
+step(0.3, function()
+    footer_mode, page = footer().mode, pageNow()
+    tapAt(footer_right())
+end)
+step(0.7, function()
+    check("right part of the status bar: the next page", pageNow() == page + 1 and onlyBook(), "page " .. (pageNow() - page) .. ", " .. topName())
+    check("... and the bar is not cycled", footer().mode == footer_mode, "mode " .. tostring(footer().mode))
+    closeMenu()
+end)
+
+-- The rest of the status bar still cycles its content.
+local left_before
+step(0.3, function()
+    left_before = footer().mode
+    tapAt(footer_left())
+end)
+step(0.5, function()
+    check("rest of the status bar still cycles", not rotationMenuOpen() and footer().mode ~= left_before,
+        "mode " .. tostring(left_before) .. " -> " .. tostring(footer().mode))
+end)
+
+-- Two taps: night mode, no menu, and the page is where it was before the first of them.
+local night_page
+step(0.3, function()
+    night_page = pageNow()
+    tapAt(corner())
+end)
+step(0.12, function()
+    tapAt(corner())
+end)
+step(0.4, function()
+    check("two taps turn night mode on", night())
+    check("two taps open no menu", onlyBook(), topName())
+    check("two taps leave the page where it was", pageNow() == night_page, "page " .. (pageNow() - night_page))
+    shot("corner-night")
+end)
+step(0.2, function()
+    tapAt(corner())
+end)
+step(0.12, function()
+    tapAt(corner())
+end)
+step(0.4, function()
+    check("two taps turn night mode off", not night())
+    check("... the page where it was again", pageNow() == night_page, "page " .. (pageNow() - night_page))
+end)
+-- The status bar's part is one target with the corner: a tap on each is two taps.
+step(0.3, function()
+    tapAt(footer_right())
+end)
+step(0.12, function()
+    tapAt(corner())
+end)
+step(0.4, function()
+    check("a tap on the bar's right part and one in the corner are two taps: night mode on", night() and pageNow() == night_page,
+        "page " .. (pageNow() - night_page))
+    tapAt(corner())
+end)
+step(0.12, function()
+    tapAt(footer_right())
+end)
+step(0.4, function()
+    check("... and off", not night() and pageNow() == night_page and onlyBook(), "page " .. (pageNow() - night_page))
+end)
+
+-- Two taps further apart than the limit: two pages.
+local far_page
+step(0.3, function()
+    far_page = pageNow()
+    tapAt(corner())
+end)
+step(0.6, function()
+    tapAt(corner())
+end)
+step(0.5, function()
+    check("two taps 0.6 s apart are two page turns, not night mode", pageNow() == far_page + 2 and not night() and onlyBook(),
+        "page " .. (pageNow() - far_page) .. ", night " .. tostring(night()))
+end)
+-- Three quick taps: night mode on the second, a page turn on the third.
+step(0.3, function()
+    far_page = pageNow()
+    tapAt(corner())
+end)
+step(0.1, function()
+    tapAt(corner())
+end)
+step(0.1, function()
+    tapAt(corner())
+end)
+step(0.5, function()
+    check("three quick taps: night mode once, then a page turn", night() and pageNow() == far_page + 1, "page " .. (pageNow() - far_page))
+    tapAt(corner())
+end)
+step(0.1, function()
+    tapAt(corner())
+end)
+step(0.5, function()
+    check("... and off again", not night())
+end)
+
+-- Landscape.
+local land_page
+step(0.2, function()
+    Device.screen:setRotationMode(3)
+    UIManager:broadcastEvent(Event:new("ScreenResize", Device.screen:getSize()))
+    UIManager:onRotation()
+end)
+step(0.7, function()
+    land_page = pageNow()
+    tapAt(corner())
+    check("landscape: one tap turns to the next page at once", pageNow() == land_page + 1 and onlyBook(), "page " .. (pageNow() - land_page))
+end)
+step(0.7, function()
+    check("landscape: ... and no menu", onlyBook(), topName())
+    shot("corner-landscape")
+    land_page = pageNow()
+    tapAt(corner())
+end)
+step(0.12, function()
+    tapAt(corner())
+end)
+step(0.5, function()
+    check("landscape: two taps turn night mode on, the page where it was", night() and pageNow() == land_page, "page " .. (pageNow() - land_page))
+    tapAt(corner())
+end)
+step(0.12, function()
+    tapAt(corner())
+end)
+step(0.5, function()
+    check("landscape: ... and off", not night() and pageNow() == land_page)
+    Device.screen:setRotationMode(0)
+    UIManager:broadcastEvent(Event:new("ScreenResize", Device.screen:getSize()))
+    UIManager:onRotation()
+    check("none of those taps put the rotation menu up", logged("CrossPlay CORNER: rotation menu (") == 0,
+        tostring(logged("CrossPlay CORNER: rotation menu (")))
+    check("each pair of taps has its night mode line", logged("CrossPlay CORNER two taps: night mode") == 8,
+        tostring(logged("CrossPlay CORNER two taps: night mode")))
+end)
+
+-- The rotation menu itself. A tap in a book no longer opens it; the library's top-right corner does
+-- (library_corners_test.lua), and a held page button turns the screen. What follows is the menu's own
+-- behaviour, with the menu put up over the book by the test and turning the book the way the reader is turned.
+-- Picking a turn, or leaving the menu without one, leaves nothing over what is under it. 0.3.22 closed only
+-- the inner box: an invisible full-screen layer stayed on top, sized to the old orientation, took
+-- every tap and key (Back, Home, Menu, sleep and wake) and drew the menu again after each turn
+-- (Asir, Dec 13: "trapping me on the book ... never left the screen and moved around after I rotated").
+local function openMenu()
+    return require("crossplay_corner").rotationMenu(function(turn)
+        if turn == 2 then
+            UIManager:broadcastEvent(Event:new("InvertRotation"))
+        else
+            UIManager:broadcastEvent(Event:new("IterateRotation", turn < 0))
+        end
+    end)
+end
 local function rowsOf(w, out)
     out = out or {}
     if type(w) ~= "table" then return out end
@@ -171,90 +371,6 @@ local function textOf(row)
     walk(row)
     return t
 end
-step(0.7, function()
-    local rows = rowsOf(top())
-    check("one tap in the corner opens the menu", #rows == 4, tostring(#rows) .. " row(s)")
-    local labels = {}
-    for _i, row in ipairs(rows) do labels[#labels + 1] = textOf(row) end
-    local seen = table.concat(labels, "|")
-    -- The names say what happens to the screen, and each row carries its turn icon.
-    check("menu has the three rotations", seen:find("Rotate left", 1, true) ~= nil
-        and seen:find("Upside down", 1, true) ~= nil and seen:find("Rotate right", 1, true) ~= nil, seen)
-    check("status bar not cycled", footer().mode == footer_mode, "mode " .. tostring(footer().mode))
-    check("page did not change", ReaderUI.instance.view.state.page == page)
-    shot("corner-menu")
-    closeMenu()
-end)
-
--- The right part of the status bar: the old build cycled it here.
-step(0.3, function()
-    tapAt(footer_right())
-end)
-step(0.7, function()
-    check("right part of the status bar opens the menu", rotationMenuOpen(), topName())
-    closeMenu()
-end)
-
--- The rest of the status bar still cycles its content.
-local left_before
-step(0.3, function()
-    left_before = footer().mode
-    tapAt(footer_left())
-end)
-step(0.5, function()
-    check("rest of the status bar still cycles", not rotationMenuOpen() and footer().mode ~= left_before,
-        "mode " .. tostring(left_before) .. " -> " .. tostring(footer().mode))
-end)
-
--- Two taps: night mode, no menu.
-step(0.3, function()
-    local x, y = corner()
-    tapAt(x, y)
-end)
-step(0.12, function()
-    local x, y = corner()
-    tapAt(x, y)
-end)
-step(0.4, function()
-    check("two taps turn night mode on", G_reader_settings:isTrue("night_mode"))
-    check("two taps open no menu", not rotationMenuOpen(), topName())
-    shot("corner-night")
-end)
-step(0.2, function()
-    local x, y = corner()
-    tapAt(x, y)
-end)
-step(0.12, function()
-    local x, y = corner()
-    tapAt(x, y)
-end)
-step(0.4, function()
-    check("two taps turn night mode off", not G_reader_settings:isTrue("night_mode"))
-end)
-
--- Landscape.
-step(0.2, function()
-    Device.screen:setRotationMode(3)
-    UIManager:broadcastEvent(Event:new("ScreenResize", Device.screen:getSize()))
-    UIManager:onRotation()
-end)
-step(0.5, function()
-    local x, y = corner()
-    tapAt(x, y)
-end)
-step(0.7, function()
-    check("landscape: one tap opens the menu", rotationMenuOpen(), topName())
-    shot("corner-landscape")
-    closeMenu()
-    Device.screen:setRotationMode(0)
-    UIManager:broadcastEvent(Event:new("ScreenResize", Device.screen:getSize()))
-    UIManager:onRotation()
-end)
-
--- Picking a turn, or leaving the menu without one, leaves nothing over the book. 0.3.22 closed only
--- the inner box: an invisible full-screen layer stayed on top, sized to the old orientation, took
--- every tap and key (Back, Home, Menu, sleep and wake) and drew the menu again after each turn
--- (Asir, Dec 13: "trapping me on the book ... never left the screen and moved around after I rotated").
 local function rowNamed(label)
     local found
     local function walk(x, depth)
@@ -272,20 +388,26 @@ local function rowNamed(label)
     walk(top(), 0)
     return found
 end
-local function onlyBook()
-    return top() == ReaderUI.instance
-end
 local function key(name)
     local Key = require("device/key")
     UIManager:sendEvent(Event:new("KeyPress", Key:new(name, {})))
     UIManager:sendEvent(Event:new("KeyRelease", Key:new(name, {})))
 end
 local rot_before, page_before
-step(0.3, function()
+step(1.0, function()
     rot_before = Device.screen:getRotationMode()
-    tapAt(corner())
+    openMenu()
 end)
 step(0.7, function()
+    local rows = rowsOf(top())
+    check("menu: four rows", #rows == 4, tostring(#rows) .. " row(s)")
+    local labels = {}
+    for _i, row in ipairs(rows) do labels[#labels + 1] = textOf(row) end
+    local seen = table.concat(labels, "|")
+    -- The names say what happens to the screen, and each row carries its turn icon.
+    check("menu has the three rotations", seen:find("Rotate left", 1, true) ~= nil
+        and seen:find("Upside down", 1, true) ~= nil and seen:find("Rotate right", 1, true) ~= nil, seen)
+    shot("corner-menu")
     local row = rowNamed("Rotate left")
     check("turn: the menu has a Rotate left row", row ~= nil, topName())
     if row then
@@ -298,10 +420,10 @@ step(1.2, function()
         "rotation " .. Device.screen:getRotationMode())
     check("turn: nothing is left over the book", onlyBook(), topName())
     shot("corner-after-turn")
-    tapAt(corner())
+    openMenu()
 end)
 step(0.7, function()
-    check("turn: the corner works again in the new orientation", rotationMenuOpen(), topName())
+    check("turn: the menu opens again in the new orientation", rotationMenuOpen(), topName())
     local row = rowNamed("Rotate right")
     if row then
         local d = row.dimen
@@ -311,8 +433,8 @@ end)
 step(1.2, function()
     check("turn: back upright", Device.screen:getRotationMode() == rot_before, "rotation " .. Device.screen:getRotationMode())
     check("turn: nothing left after the second turn", onlyBook(), topName())
-    page_before = ReaderUI.instance.view.state.page
-    tapAt(corner())
+    page_before = pageNow()
+    openMenu()
 end)
 step(0.7, function()
     check("dismiss: menu open", rotationMenuOpen(), topName())
@@ -322,9 +444,8 @@ end)
 step(0.5, function()
     check("dismiss: a tap outside the box closes the menu", onlyBook(), topName())
     check("dismiss: ... without turning the screen", Device.screen:getRotationMode() == rot_before)
-    check("dismiss: ... or the page", ReaderUI.instance.view.state.page == page_before,
-        tostring(ReaderUI.instance.view.state.page) .. " vs " .. tostring(page_before))
-    tapAt(corner())
+    check("dismiss: ... or the page", pageNow() == page_before, tostring(pageNow()) .. " vs " .. tostring(page_before))
+    openMenu()
 end)
 step(0.7, function()
     check("hold: menu open", rotationMenuOpen(), topName())
@@ -333,8 +454,8 @@ step(0.7, function()
 end)
 step(0.5, function()
     check("hold: a slow press outside closes it too", onlyBook(), topName())
-    check("hold: ... without turning the page", ReaderUI.instance.view.state.page == page_before)
-    tapAt(corner())
+    check("hold: ... without turning the page", pageNow() == page_before)
+    openMenu()
 end)
 step(0.7, function()
     check("hold: menu open on the box", rotationMenuOpen(), topName())
@@ -348,7 +469,7 @@ step(0.4, function()
 end)
 step(0.6, function()
     check("hold: the tap after it closes", onlyBook(), topName())
-    tapAt(corner())
+    openMenu()
 end)
 step(0.7, function()
     check("dismiss: menu open again", rotationMenuOpen(), topName())
@@ -356,7 +477,7 @@ step(0.7, function()
 end)
 step(0.4, function()
     check("dismiss: Back closes the menu", onlyBook(), topName())
-    tapAt(corner())
+    openMenu()
 end)
 step(0.7, function()
     check("dismiss: menu open for Home", rotationMenuOpen(), topName())
@@ -365,7 +486,7 @@ end)
 step(0.6, function()
     -- The Verta has no Back key: ButtonShortcuts turns Home into Back over a window that takes Back.
     check("dismiss: Home closes the menu and stays in the book", onlyBook(), topName())
-    tapAt(corner())
+    openMenu()
 end)
 step(0.7, function()
     check("accelerometer: menu open", rotationMenuOpen(), topName())
@@ -391,7 +512,7 @@ step(0.3, function()
     check("installing twice keeps one pair of zones", n == 2, tostring(n))
 end)
 
--- Switch off: the corner goes back to the stock behaviour (status bar cycles).
+-- Switch off: the corner goes back to the stock behaviour (status bar cycles), and two taps are two taps.
 step(0.3, function()
     local cp = ReaderUI.instance.crossplay
     check("switch on by default", cp and cp.settings.corner_shortcuts ~= false)
@@ -403,17 +524,24 @@ step(0.3, function()
         if ok and tostring(t):find("Corner shortcuts") then found = item end
     end
     check("switch is in Tools > CrossPlay", found ~= nil)
+    check("its help says what the corner does now, and where the screen is turned",
+        found ~= nil and tostring(found.help_text):find("turns the page forward", 1, true) ~= nil
+        and tostring(found.help_text):find("night mode", 1, true) ~= nil
+        and tostring(found.help_text):find("opens the rotation menu", 1, true) == nil, found and tostring(found.help_text))
     if found then found.callback() end
     check("switch now off", cp.settings.corner_shortcuts == false)
 end)
 step(0.3, function()
     check("zones removed", ReaderUI.instance._crossplay_corner_installed == nil)
-    local x, y = corner()
-    tapAt(x, y)
+    tapAt(corner())
+end)
+step(0.12, function()
+    tapAt(corner())
 end)
 step(0.6, function()
-    check("off: corner no longer opens the menu", not rotationMenuOpen(), topName())
+    check("off: two taps in the corner no longer switch night mode, and no menu", not night() and not rotationMenuOpen(), topName())
     shot("corner-off")
+    closeMenu()
     -- and back on for the record
     ReaderUI.instance.crossplay.settings.corner_shortcuts = true
     require("crossplay_corner").install(ReaderUI.instance)

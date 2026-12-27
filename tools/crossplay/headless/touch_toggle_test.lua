@@ -299,10 +299,28 @@ step(1.35, function()
     Core.pair_last_ms = nil
 end)
 
--- B2c: with touch on, a tap in the book's bottom-right corner reaches the reader (the rotation menu); the same
--- tap is the control for the dropped gesture below.
+-- B2c: with touch on, a tap in the book's bottom-right corner reaches the reader; the same tap is the control for
+-- the dropped gesture below. The test keeps a target of its own there, over the corner's (whose one tap turns the
+-- page since item 160), so the taps here turn none.
 local Corner = require("crossplay_corner")
+local probe_hit = false
+local function probe()
+    local rui = require("apps/reader/readerui").instance
+    if not rui or rui._test_probe then return end
+    rui._test_probe = true
+    local over = {}
+    for _i, id in ipairs({ "crossplay_corner_actions", "crossplay_corner_footer", "readerfooter_tap", "tap_right_bottom_corner", "tap_forward", "tap_backward" }) do
+        if rui._zones and rui._zones[id] then over[#over + 1] = id end
+    end
+    rui:registerTouchZones({ {
+        id = "test_probe_tap", ges = "tap",
+        screen_zone = { ratio_x = 0.84, ratio_y = 0.84, ratio_w = 0.16, ratio_h = 0.16 },
+        overrides = over,
+        handler = function() probe_hit = true return true end,
+    } })
+end
 local function cornerTap()
+    probe()
     local x = math.floor(tonumber(Screen:getWidth()) * 0.92)
     local y = math.floor(tonumber(Screen:getHeight()) * 0.92)
     UI:sendEvent(Event:new("Gesture", { ges = "tap", pos = Geom:new{ x = x, y = y, w = 0, h = 0 }, time = require("ui/time").realtime() }))
@@ -310,8 +328,11 @@ end
 step(0.3, function()
     clear()
     Corner.cancel()
+    probe_hit = false
+    local before = page()
     cornerTap()
-    check("touch on: a tap in the bottom-right corner reaches its target (rotation menu pending)", Corner.pending ~= nil)
+    check("touch on: a tap in the bottom-right corner reaches its target", probe_hit == true and page() == before)
+    probe_hit = false
     Corner.cancel()
 end)
 
@@ -348,10 +369,9 @@ step(0.6, function()
     check("... nor a gesture the keys synthesise for focus navigation",
         Core.stageTouch(Event:new("Gesture", { ges = "tap", from_focus_navigation = true }), "onGesture") == false)
     Corner.cancel()
-    local from = #logs + 1
+    probe_hit = false
     cornerTap()
-    check("touch off: a tap in the bottom-right corner reaches nothing (no rotation menu)", Corner.pending == nil
-        and logged("CrossPlay CORNER: rotation menu", from) == nil)
+    check("touch off: a tap in the bottom-right corner reaches nothing", probe_hit == false and Corner.first == nil and Corner.pending == nil)
 end)
 step(4.6, function()
     local n = lastNotice()

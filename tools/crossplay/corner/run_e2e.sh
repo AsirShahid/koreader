@@ -1,6 +1,6 @@
 #!/bin/sh
-# Bottom-right corner shortcuts (rotation menu and night mode) in headless
-# KOReader at the Verta's size.
+# The bottom-right corner in a book (one tap turns the page, two taps night mode; no rotation menu since
+# item 160) and the rotation menu's own behaviour, in headless KOReader at the Verta's size.
 #   tools/crossplay/corner/run_e2e.sh [SHOTS]
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
