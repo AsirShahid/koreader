@@ -2,7 +2,7 @@
 # Pure-logic tests for a stroke across the page (crossplay_swipes.lua), under KOReader's own LuaJIT (the cached
 # linux nightly), with stand-ins for KOReader's modules.
 #   tools/crossplay/swipes/run_test.sh
-# SWIPES_MUTANT=noflick|noslant|noslow|anyfinger|silent runs the same checks on the code with that part taken out;
+# SWIPES_MUTANT=noflick|noslant|noslow|anyfinger|silent|noleft runs the same checks on the code with that part taken out;
 # each must fail.
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)

@@ -3,8 +3,9 @@
 -- when a swipe goes back. Run:
 --   tools/crossplay/swipes/run_test.sh
 -- SWIPES_MUTANT=noflick (a short stroke stays a tap), noslant (a slanted swipe stays diagonal), noslow (a slow
--- stroke stays a pan), anyfinger (a second finger is not told apart), silent (going back says nothing): the same
--- checks on the code with that part taken out; each must fail.
+-- stroke stays a pan), anyfinger (a second finger is not told apart), silent (going back says nothing), noleft (a
+-- tap whose finger went left turns back as before): the same checks on the code with that part taken out; each
+-- must fail.
 local MUTANT = os.getenv("SWIPES_MUTANT") or ""
 local logs, shown, settings = {}, {}, {}
 package.loaded["logger"] = {
@@ -20,9 +21,10 @@ package.loaded["ffi/util"] = { template = function(s, ...)
     local args = { ... }
     return (s:gsub("%%(%d)", function(n) return tostring(args[tonumber(n)]) end))
 end }
--- The Verta: 300 dpi, KOReader's own swipe length 35 dp = 66 px.
+-- The Verta: 300 dpi, 1072 x 1448, KOReader's own swipe length 35 dp = 66 px.
 package.loaded["device"] = {
-    screen = { scaleByDPI = function(_self, dp) return math.ceil(dp * 300 / 160) end },
+    screen = { scaleByDPI = function(_self, dp) return math.ceil(dp * 300 / 160) end,
+        getWidth = function() return 1072 end, getHeight = function() return 1448 end },
     input = { gesture_detector = { PAN_THRESHOLD = 66 } },
 }
 package.loaded["crossplay_place"] = { here = function(ui) return { label = ui.page_label, page = ui.page } end }
@@ -42,6 +44,8 @@ elseif MUTANT == "noslow" then
     S.SLOW_MS = 900
 elseif MUTANT == "silent" then
     package.loaded["ui/uimanager"].show = function() end
+elseif MUTANT == "noleft" then
+    S.AGAINST_DP = 100000
 elseif MUTANT == "anyfinger" then
     local real = S.adjust
     S.adjust = function(ui, ges)
@@ -241,7 +245,7 @@ do
         if ges.direction == "east" and #self.location_stack > 0 then table.remove(self.location_stack) self.ui_ref.page_label = "212" return true end
         return false
     end }
-    local ui = setmetatable({ document = {}, rolling = {}, view = { view_mode = "page" }, link = link, page_label = "255", page = 255 }, Class)
+    local ui = setmetatable({ document = {}, rolling = { onGotoViewRel = function() return true end }, view = { view_mode = "page" }, link = link, page_label = "255", page = 255 }, Class)
     link.ui_ref = ui
     check(S.install(ui) == true and ui._crossplay_swipes ~= nil and rawget(ui, "onGesture") ~= nil, "it goes on an open book")
     check(S.install(ui) == false, "... once")
@@ -298,7 +302,140 @@ do
     -- Something that is not an open book.
     check(S.install(nil) == false and S.install({ onGesture = function() end }) == false, "nothing to put it on: left alone")
     local bare = setmetatable({ document = {} }, Class)
+    logs = {}
     check(S.install(bare) == true, "a book without a link module still gets the strokes")
+    local said = false
+    for _i, line in ipairs(logs) do if line:find("^WARN CrossPlay SWIPES: the book has no page turn to watch here") then said = true end end
+    check(said, "... and when it has no page turn to watch either, the log says so")
+end
+
+-- A tap whose finger went left does not turn the page back ------------------------------------------------------------
+do
+    local E = { against = 12 } -- (6 dp at 300 dpi)
+    -- (taps the Verta's log has: -17 x 0 in 28 ms, -20 x 0 in 0 ms, -14 x 6 in 53 ms, -25 x -16 in 79 ms, -20 x -15 in 611 ms)
+    check(S.wentLeft(-17, 0, 28, E) and S.wentLeft(-20, 0, 0, E) and S.wentLeft(-14, 6, 53, E) and S.wentLeft(-25, -16, 79, E)
+        and S.wentLeft(-20, -15, 611, E), "a finger that went a millimetre or more to the left, and no further up or down, went left")
+    check(S.wentLeft(-12, 12, 30, E) and not S.wentLeft(-11, 0, 30, E) and not S.wentLeft(-12, 13, 30, E), "... from 6 dp, and as far sideways as up or down")
+    check(not S.wentLeft(0, 0, 80, E) and not S.wentLeft(-3, 1, 80, E), "a finger that did not move did not")
+    check(not S.wentLeft(-17, 33, 22, E) and not S.wentLeft(-14, -44, 536, E) and not S.wentLeft(-9, 55, 207, E), "one that went further up or down than left did not")
+    check(not S.wentLeft(17, 0, 28, E) and not S.wentLeft(34, 17, 28, E) and not S.wentLeft(20, 2, 0, E), "one that went right did not")
+    check(not S.wentLeft(-17, 0, nil, E) and not S.wentLeft(-17, 0, S.TAP_MS + 1, E) and not S.wentLeft(-17, 0, -1, E),
+        "a tap whose touch is not known, or is too old to be its own, is not looked at")
+    check(not S.wentLeft("x", 0, 10, E) and not S.wentLeft(-17, nil, 10, E) and not S.wentLeft(-17, 0, 10, nil) and not S.wentLeft(-17, 0, 10, {}),
+        "nothing to go by: not")
+
+    -- A book that reads a stroke the way the Verta's does: a tap turns back in the left quarter and forward right of
+    -- it, opens a menu in the middle band; a swipe west turns forward, east back.
+    fresh()
+    local turns, menus = {}, 0
+    local Class = {}
+    Class.__index = Class
+    Class.onGesture = function(self, ges)
+        if ges.ges == "tap" then
+            if ges.pos.y < 300 then menus = menus + 1 return true end
+            if ges.pos.y > 1300 then return self:handleEvent("GotoViewRel", ges.pos.x < 268 and -1 or 1) end -- (as Kinda's bottom strip does)
+            return self.rolling:onGotoViewRel(ges.pos.x < 268 and -1 or 1)
+        elseif ges.ges == "swipe" then
+            return self.rolling:onGotoViewRel(ges.direction == "west" and 1 or -1)
+        end
+        return false
+    end
+    Class.handleEvent = function(self, name, arg) return self.rolling["on" .. name](self.rolling, arg) end
+    local function newBook(over)
+        local rolling = { onGotoViewRel = function(_self, diff, extra) turns[#turns + 1] = diff .. (extra and (" " .. extra) or "") return true end }
+        local ui = setmetatable({ document = {}, rolling = rolling, view = { view_mode = "page" } }, Class)
+        for k, v in pairs(over or {}) do ui[k] = v end
+        S.install(ui)
+        return ui
+    end
+    local ui = newBook()
+    local clock = 100000
+    local function tapped(on, x0, y0, x1, y1, ms)
+        turns, logs = {}, {}
+        clock = clock + 10000
+        on:onGesture({ ges = "touch", pos = pos(x0, y0), time = clock })
+        on:onGesture({ ges = "tap", pos = pos(x1, y1), time = clock + ms })
+        return table.concat(turns, ",")
+    end
+    local got = tapped(ui, 214, 700, 197, 700, 28)
+    check(got == "1", "a tap in the left quarter whose finger went 17 px to the left turns the page FORWARD", got)
+    check(#logs == 1 and logs[1] == "CrossPlay SWIPES: tap that went -17 x 0 px in 28 ms: about to turn the page back (lifted 18% across); the finger went left, so it turns forward",
+        "... with a line that says what it was about to do, and where", logs[1])
+    check(ui._crossplay_swipes.count.left == 1 and ui._crossplay_swipes.dispatch == nil and ui._crossplay_swipes.stroke == nil, "... counted, and nothing kept of the stroke")
+    got = tapped(ui, 290, 700, 260, 720, 60)
+    check(got == "1" and ui._crossplay_swipes.count.left == 2, "one that began right of the quarter line and lifted left of it, slanting: forward", got)
+    got = tapped(ui, 150, 1400, 130, 1400, 0)
+    check(got == "1" and ui._crossplay_swipes.count.left == 3, "in the bottom strip, where the turn is sent as an event: forward", got)
+    got = tapped(ui, 100, 700, 100, 700, 80)
+    check(got == "-1" and logs[1] == "CrossPlay SWIPES: tap that went 0 x 0 px in 80 ms: the page went back (lifted 9% across, 48% down)",
+        "a tap in the left quarter that did not move turns back, as it did, with a line", got .. " / " .. tostring(logs[1]))
+    got = tapped(ui, 100, 700, 92, 700, 80)
+    check(got == "-1", "one that slid less than a millimetre to the left turns back", got)
+    got = tapped(ui, 100, 700, 85, 740, 80)
+    check(got == "-1", "one that slid further down than left turns back", got)
+    got = tapped(ui, 100, 700, 120, 700, 80)
+    check(got == "-1" and logs[1] == "CrossPlay SWIPES: tap that went 20 x 0 px in 80 ms: left as it was"
+        and logs[2] == "CrossPlay SWIPES: tap that went 20 x 0 px in 80 ms: the page went back (lifted 11% across, 48% down)",
+        "one that slid to the right turns back", got .. " / " .. tostring(logs[2]))
+    check(ui._crossplay_swipes.count.left == 3, "... and none of those was counted")
+    got = tapped(ui, 900, 700, 880, 706, 40)
+    check(got == "1" and ui._crossplay_swipes.count.left == 3 and #logs == 1 and logs[1] == "CrossPlay SWIPES: tap that went -20 x 6 px in 40 ms: left as it was",
+        "a tap that turns forward anyway is left as it was, the finger going left or not", got .. " / " .. tostring(logs[1]))
+    got = tapped(ui, 600, 200, 580, 200, 40)
+    check(got == "" and menus == 1 and ui._crossplay_swipes.count.left == 3, "a tap that turns no page (the menu's part of the page) is what it was", got)
+
+    -- Swipes, the buttons, a second finger.
+    turns, logs = {}, {}
+    ui:onGesture({ ges = "touch", pos = pos(330, 700), time = 300000 })
+    ui:onGesture({ ges = "swipe", direction = "east", pos = pos(330, 700), end_pos = pos(542, 709), distance = 212, time = 300140 })
+    check(turns[1] == "-1" and #logs == 1 and logs[1] == "CrossPlay SWIPES: swipe east that went 212 x 9 px in 140 ms: the page went back (began 31% across, 48% down)",
+        "a swipe to the right turns back, as it did, with a line", tostring(turns[1]) .. " / " .. tostring(logs[1]))
+    turns, logs = {}, {}
+    ui:onGesture({ ges = "touch", pos = pos(700, 700), time = 310000 })
+    ui:onGesture({ ges = "swipe", direction = "west", pos = pos(700, 700), end_pos = pos(400, 700), distance = 300, time = 310140 })
+    check(turns[1] == "1" and #logs == 0, "a swipe to the left turns forward, and no line")
+    turns, logs = {}, {}
+    ui.rolling:onGotoViewRel(-1, "far")
+    ui:handleEvent("GotoViewRel", -1)
+    check(turns[1] == "-1 far" and turns[2] == "-1" and #logs == 0, "a page turned back by anything but a stroke (the buttons) is not looked at, and gets no line", table.concat(turns, ","))
+    turns, logs = {}, {}
+    ui:onGesture({ ges = "touch", pos = pos(214, 700), time = 320000 })
+    ui:onGesture({ ges = "touch", pos = pos(800, 700), time = 320010 })
+    ui:onGesture({ ges = "tap", pos = pos(197, 700), time = 320040 })
+    check(turns[1] == "-1" and logs[1] == "CrossPlay SWIPES: tap: the page went back (lifted 18% across, 48% down, a second finger was down)",
+        "with a second finger down a tap is left alone, and the line says so", tostring(turns[1]) .. " / " .. tostring(logs[1]))
+
+    -- The book fails while it deals with a stroke: the failure goes on up, and nothing of the stroke is kept.
+    local own = Class.onGesture
+    Class.onGesture = function(_self, ges) if ges.ges == "tap" then error("the book broke") end return false end
+    ui:onGesture({ ges = "touch", pos = pos(214, 700), time = 330000 })
+    local okc, errc = pcall(ui.onGesture, ui, { ges = "tap", pos = pos(197, 700), time = 330028 })
+    Class.onGesture = own
+    turns = {}
+    ui.rolling:onGotoViewRel(-1)
+    check(okc == false and tostring(errc):find("the book broke", 1, true) ~= nil and ui._crossplay_swipes.dispatch == nil and turns[1] == "-1",
+        "when the book fails on a stroke the failure goes on up, and the next button press turns back as it should", tostring(errc):sub(1, 60))
+
+    -- Switched off, KOReader's swipes off, a book read right to left, a PDF.
+    settings[S.SETTING] = false
+    got = tapped(ui, 214, 700, 197, 700, 28)
+    check(got == "-1" and #logs == 0, "switched off: the tap turns back, and no line", got)
+    settings[S.SETTING] = nil
+    settings.page_turns_disable_swipe = true
+    got = tapped(ui, 214, 700, 197, 700, 28)
+    check(got == "-1" and #logs == 0, "KOReader's page turns \"With swipes\" off: the tap turns back", got)
+    settings.page_turns_disable_swipe = nil
+    local rtl = newBook({ view = { view_mode = "page", inverse_reading_order = true } })
+    got = tapped(rtl, 214, 700, 197, 700, 28)
+    check(got == "-1" and (rtl._crossplay_swipes.count.left or 0) == 0, "in a book read right to left, where left is back, the tap is left alone", got)
+    turns = {}
+    local paged = { onGotoViewRel = function(_self, diff) turns[#turns + 1] = "pdf " .. diff return true end }
+    local PdfClass = { onGesture = function(self, ges) if ges.ges == "tap" then return self.paging:onGotoViewRel(ges.pos.x < 268 and -1 or 1) end return false end }
+    PdfClass.__index = PdfClass
+    local pdf = setmetatable({ document = {}, paging = paged, view = {} }, PdfClass)
+    S.install(pdf)
+    got = tapped(pdf, 214, 700, 197, 700, 28)
+    check(got == "pdf 1" and pdf._crossplay_swipes.count.left == 1, "in a PDF the same tap turns forward", got)
 end
 
 print(string.format("%d checks, %d failed", checks, failed))

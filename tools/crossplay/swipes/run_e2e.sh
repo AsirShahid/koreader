@@ -1,12 +1,13 @@
 #!/bin/sh
 # A stroke across the page turns the page (crossplay_swipes.lua): a short flick, a slanted swipe and a slow one are
-# swipes, taps stay taps, and a swipe to the right that goes back to an earlier place says where it went.
+# swipes, taps stay taps, a tap whose finger went left does not turn the page back, and a swipe to the right that
+# goes back to an earlier place says where it went.
 #   tools/crossplay/swipes/run_e2e.sh [SHOTS]
 # One headless KOReader start at the Verta's size and dpi with Bookshelf + Kinda's reading menus, as on the Verta
 # (tools/crossplay/headless/swipes_flow_test.lua). Every stroke is fed as the PocketBook driver feeds KOReader:
 # pointer down, moves and a lift without a position, through KOReader's own gesture detector. A reflowable book
 # (EPUB), landscape, then a fixed-layout one (PDF).
-# SWIPES_MUTANT=off|noflick|noslant|noslow|silent runs the same checks on the code with that part taken out; each
+# SWIPES_MUTANT=off|noflick|noslant|noslow|silent|noleft runs the same checks on the code with that part taken out; each
 # must fail. What a stroke is, and the bookkeeping from touch to lift, have checks of their own without KOReader:
 # tools/crossplay/swipes/run_test.sh.
 set -u

@@ -12,10 +12,16 @@
 --     slower than 2.5 s, a hold that is dragged, two fingers and a stroke that doubles back are left alone
 --   * never over a window: with Kinda's reading menu up, a flick is not touched
 --   * a swipe to the right that goes back to an earlier place says where it went; so does a flick
+--   * a tap that would turn the page back, made by a finger that went a millimetre or more to the left, turns it
+--     forward (strokes as the Verta's log has them: 1.2 to 3 mm, level and slanting, on the left of the page, in
+--     the bottom strip, across the quarter line); a tap that did not move, one that slid less, down, or to the
+--     right turns back as before; in the middle it is still the reading menu
 --   * the row in Settings > Taps and gestures, landscape (a flick turns the way a long swipe does), a PDF
---   * the log: a line for a stroke taken as a swipe and for one that came close
--- SWIPES_MUTANT=off (the switch off from the start), noflick, noslant, noslow, silent (going back says nothing):
--- each must fail. Prints CHECK lines and "SWIPES PASS" / "SWIPES FAIL n of m".
+--   * the log: a line for a stroke taken as a swipe, for one that came close, for a tap kept from turning back and
+--     for every page a touch turned back
+-- SWIPES_MUTANT=off (the switch off from the start), noflick, noslant, noslow, silent (going back says nothing),
+-- noleft (a tap whose finger went left turns back as before): each must fail. Prints CHECK lines and
+-- "SWIPES PASS" / "SWIPES FAIL n of m".
 local UIManager = require("ui/uimanager")
 local Event = require("ui/event")
 local Device = require("device")
@@ -189,6 +195,11 @@ local function counts()
     local c = rui._crossplay_swipes and rui._crossplay_swipes.count or {}
     return (c.flick or 0) + (c.slant or 0) + (c.slow or 0)
 end
+-- Taps kept from turning back because the finger went left.
+local function lefts()
+    local c = rui._crossplay_swipes and rui._crossplay_swipes.count or {}
+    return c.left or 0
+end
 
 local steps = {}
 local function step(delay, fn) steps[#steps + 1] = { delay, fn } end
@@ -204,9 +215,10 @@ local function run()
 end
 -- One stroke on the page and what it must do. want: "next", "previous", "same" (no page turned), or a function.
 -- opts: dt, keep (the page and the location history stay as they are), also (a further check, given the outcome).
+-- A function is given: the outcome, what is on top, strokes taken as swipes, pages turned, taps kept from turning back.
 local function stroke_must(name, want, make, opts)
     opts = opts or {}
-    local before, n0
+    local before, n0, l0
     step(0.7, function()
         settle()
         if not opts.keep then
@@ -216,22 +228,22 @@ local function stroke_must(name, want, make, opts)
         end
     end)
     step(0.5, function()
-        before, n0 = page(), counts()
+        before, n0, l0 = page(), counts(), lefts()
         contact(make(), opts.dt)
     end)
     step(0.8, function()
         local d = page() - before
         local got = d == 0 and "same" or (d == 1 and "next" or (d == -1 and "previous" or string.format("%+d pages", d)))
         local on = topName()
-        local detail = string.format("KOReader read: %s; page %s; on top: %s; taken as swipes: %d", #seen > 0 and table.concat(seen, ", ") or "nothing",
-            got, on, counts() - n0)
+        local detail = string.format("KOReader read: %s; page %s; on top: %s; taken as swipes: %d; kept from turning back: %d",
+            #seen > 0 and table.concat(seen, ", ") or "nothing", got, on, counts() - n0, lefts() - l0)
         local ok
         if type(want) == "function" then
-            ok = want(got, on, counts() - n0, d)
+            ok = want(got, on, counts() - n0, d, lefts() - l0)
         else
             ok = got == want and on == "book"
         end
-        if ok and opts.also then ok = opts.also(got, on, counts() - n0, d) end
+        if ok and opts.also then ok = opts.also(got, on, counts() - n0, d, lefts() - l0) end
         check(name, ok, detail)
         if opts.shot then shot(opts.shot) end
     end)
@@ -283,6 +295,9 @@ UIManager:scheduleIn(2, function()
         stroke_must("[control] off: a 3 mm flick to the left on the left side turns to the PREVIOUS page",
             function(got, on, n) return got == "previous" and on == "book" and n == 0 end,
             function() return { { W * 0.2, mid }, { W * 0.2 - 36, mid + 9 } } end)
+        stroke_must("[control] off: a finger that goes 1.4 mm to the left on the left side (-17 x 0, as the Verta's log has it) turns to the PREVIOUS page",
+            function(got, on, n, _d, l) return got == "previous" and on == "book" and n == 0 and l == 0 and seen[1] == "tap" end,
+            function() return { { W * 0.2, mid }, { W * 0.2 - 17, mid } } end, { shot = "control-2-a-short-stroke-left-turns-back" })
         stroke_must("[control] off: a swipe slanting 35 degrees turns no page", function(got, _on, n) return got == "same" and n == 0 end,
             function() return stroke(W * 0.7, mid, -205, -143, 10) end)
         stroke_must("[control] off: a swipe that takes 1.3 s turns no page", function(got, _on, n) return got == "same" and n == 0 and seen[1] == "pan_release" end,
@@ -299,6 +314,8 @@ UIManager:scheduleIn(2, function()
                 S.SLOW_MS = 900
             elseif MUTANT == "silent" then
                 rui.link.onSwipe = nil -- (the link module's own swipe again)
+            elseif MUTANT == "noleft" then
+                S.AGAINST_DP = 100000
             end
             lines = {}
         end)
@@ -338,12 +355,49 @@ UIManager:scheduleIn(2, function()
         stroke_must("[tap] low on the page, right of the left quarter: the next page", "next", function() return { { W * 0.6, H * 0.9 } } end, { also = untouched })
         stroke_must("[tap] on the right side, the finger sliding 2 mm to the left: still a tap, the next page", "next",
             function() return { { W * 0.85, mid }, { W * 0.85 - 20, mid + 6 } } end, { also = untouched })
-        stroke_must("[tap] on the left side, sliding just under 3 mm to the left: still a tap, the previous page", "previous",
-            function() return { { W * 0.15, mid }, { W * 0.15 - 35, mid } } end, { also = untouched })
         stroke_must("[tap] on the right side, sliding 5 mm down: still a tap, the next page", "next",
             function() return stroke(W * 0.85, mid, -13, 60, 2) end, { also = untouched })
         stroke_must("[tap] on the left side, sliding 4 mm across and 3 mm down: still a tap, the previous page", "previous",
             function() return stroke(W * 0.15, mid, 45, 30, 3) end, { also = untouched })
+
+        -- A tap whose finger went left does not turn the page back -----------------------------------------------------------
+        local function kept(_g, _o, n, _d, l) return n == 0 and l == 1 and seen[1] == "tap" end
+        local function as_it_was(_g, _o, n, _d, l) return n == 0 and l == 0 and seen[1] == "tap" end
+        stroke_must("[left] on the left side, a finger that goes 1.4 mm to the left (-17 x 0, as the Verta's log has it): the NEXT page", "next",
+            function() return { { W * 0.2, mid }, { W * 0.2 - 17, mid } } end, { also = kept, shot = "now-3-a-short-stroke-left-turns-forward" })
+        stroke_must("[left] sliding just under 3 mm to the left: the next page", "next",
+            function() return { { W * 0.15, mid }, { W * 0.15 - 35, mid } } end, { also = kept })
+        stroke_must("[left] 2.5 mm to the left and 1.7 mm down, from right of the quarter line to left of it: the next page", "next",
+            function() return { { W * 0.25 + 22, mid }, { W * 0.25 - 8, mid + 20 } } end, { also = kept })
+        stroke_must("[left] 1.7 mm to the left and 1.3 mm up: the next page", "next",
+            function() return { { W * 0.2, mid }, { W * 0.2 - 20, mid - 15 } } end, { also = kept })
+        stroke_must("[left] in the bottom strip, where Kinda turns the page: the next page", "next",
+            function() return { { W * 0.2, H * 0.9 }, { W * 0.2 - 20, H * 0.9 } } end, { also = kept })
+        stroke_must("[left] on the left side, sliding 0.7 mm to the left: the previous page, as it was", "previous",
+            function() return { { W * 0.1, mid }, { W * 0.1 - 8, mid } } end, { also = as_it_was })
+        stroke_must("[left] sliding 1.3 mm to the left and 3 mm down: the previous page", "previous",
+            function() return { { W * 0.15, mid }, { W * 0.15 - 15, mid + 36 } } end, { also = as_it_was })
+        -- (right of the bottom left corner, which has a tap of its own)
+        stroke_must("[left] in the bottom strip, the finger not moving: the previous page", "previous",
+            function() return { { W * 0.18, H * 0.9 } } end, { also = as_it_was })
+        stroke_must("[left] in that corner, a finger that goes 1.4 mm to the left: the corner's own tap, no page turned",
+            function(got, _on, n, _d, l) return got == "same" and n == 0 and l == 0 and seen[1] == "tap" end,
+            function() return { { W * 0.1, H * 0.94 }, { W * 0.1 - 17, H * 0.94 } } end)
+        stroke_must("[left] in the middle, a finger that goes 1.4 mm to the left: Kinda's reading menu, as it was",
+            function(got, on, n, _d, l) return got == "same" and on == "kinda_toolbar" and n == 0 and l == 0 end,
+            function() return { { W * 0.5, mid }, { W * 0.5 - 17, mid } } end)
+        do
+            local before_key, l_key, lines_key
+            step(0.7, function() settle() rui:handleEvent(Event:new("GotoPage", P0)) end)
+            step(0.5, function()
+                before_key, l_key, lines_key = page(), lefts(), #lines
+                rui:handleEvent(Event:new("GotoViewRel", -1)) -- (what a page button sends)
+            end)
+            step(0.8, function()
+                check("[left] a page turned back by a button is turned back: nothing looked at, no line", page() == before_key - 1 and lefts() == l_key
+                    and #lines == lines_key, "page " .. (page() - before_key) .. "; kept from turning back: " .. (lefts() - l_key) .. "; lines: " .. (#lines - lines_key))
+            end)
+        end
 
         -- Slanted and slow --------------------------------------------------------------------------------------------------
         stroke_must("[slant] a 21 mm swipe to the left, 35 degrees off level: the next page", "next",
@@ -472,6 +526,18 @@ UIManager:scheduleIn(2, function()
             check("[log] a line for each stroke taken as a swipe, with how far it went and how long it took", took >= 12 and flick_line, tostring(took))
             check("[log] a line for a stroke that came close and was left alone (a tap that slid, a diagonal, a stroke that doubled back)", left >= 5, tostring(left))
             check("[log] a line when a swipe went back", back >= 2, tostring(back))
+            local kept_line, tap_back, swipe_back, turned_back = false, false, false, 0
+            for _i, line in ipairs(lines) do
+                if line == "CrossPlay SWIPES: tap that went -17 x 0 px in 20 ms: about to turn the page back (lifted 18% across); the finger went left, so it turns forward" then
+                    kept_line = true
+                end
+                if line:find("the page went back (", 1, true) then turned_back = turned_back + 1 end
+                if line:find("^CrossPlay SWIPES: tap that went 0 x 0 px in %d+ ms: the page went back %(lifted 10%% across, 50%% down%)$") then tap_back = true end
+                if line:find("^CrossPlay SWIPES: swipe east that went 300 x 0 px in %d+ ms: the page went back %(began 30%% across, 50%% down%)$") then swipe_back = true end
+            end
+            check("[log] a line for a tap kept from turning back: how far the finger went, and where it lifted", kept_line)
+            check("[log] a line for every page a touch turned back, a tap's with where it lifted, a swipe's with where it began",
+                turned_back >= 8 and tap_back and swipe_back, turned_back .. " lines; a tap's: " .. tostring(tap_back) .. "; a swipe's: " .. tostring(swipe_back))
         end)
 
         -- Landscape: a flick turns the way a long swipe does ---------------------------------------------------------------------------
@@ -494,6 +560,25 @@ UIManager:scheduleIn(2, function()
         step(0.5, function()
             check("[landscape] the two ways turn opposite pages", turned_by[1] ~= nil and turned_by[-1] ~= nil and turned_by[1] ~= turned_by[-1],
                 tostring(turned_by[1]) .. "/" .. tostring(turned_by[-1]))
+        end)
+        -- (which end of the panel's long side is the page's left is KOReader's to say: the end where a tap turns back)
+        local left_end
+        for _i, at in ipairs({ 0.08, 0.92 }) do
+            stroke_must("[landscape] a tap near " .. (at < 0.5 and "one" or "the other") .. " end of the panel's long side turns a page",
+                function(got)
+                    if got == "previous" then left_end = at end
+                    return got == "next" or got == "previous"
+                end,
+                function() return { { 1072 * 0.5, 1448 * at } } end)
+        end
+        stroke_must("[landscape] at the end where a tap turns back, a finger that goes 1.4 mm the way a swipe turns forward: the next page",
+            function(got, on, n, _d, l) return left_end ~= nil and got == "next" and on == "book" and n == 0 and l == 1 end,
+            function()
+                local fwd = turned_by[1] == "next" and 1 or -1
+                local y = 1448 * (left_end or 0.08)
+                return { { 1072 * 0.5, y }, { 1072 * 0.5, y + fwd * 17 } }
+            end)
+        step(0.5, function()
             settle()
             rui:handleEvent(Event:new("SetRotationMode", 0))
         end)
@@ -520,6 +605,8 @@ UIManager:scheduleIn(2, function()
         -- (from the page that flick went to: right after a "go to page" a PDF's first turn back is KOReader's own business)
         stroke_must("[pdf] then a 4 mm flick to the right on the right side: the previous page", "previous", function() return stroke(W * 0.8, mid, 48, 0, 2) end,
             { keep = true, also = function(_g, _o, n) return n == 1 end })
+        stroke_must("[pdf] on the left side, a finger that goes 1.4 mm to the left: the next page", "next",
+            function() return { { W * 0.2, mid }, { W * 0.2 - 17, mid } } end, { keep = true, also = function(_g, _o, n, _d, l) return n == 0 and l == 1 end })
         stroke_must("[pdf] a slow stroke stays a pan (a pan moves a PDF's page): nothing taken as a swipe", function(_got, _on, n) return n == 0 end,
             function() return stroke(W * 0.7, mid, -300, 0, 12) end, { dt = 100 })
         run()
