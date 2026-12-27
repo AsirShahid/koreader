@@ -90,6 +90,56 @@ end
 local function stackIndex(pred)
     for k, e in ipairs(UIManager._window_stack) do if pred(e.widget) then return k end end
 end
+-- What is drawn between a tap on Open and the new book (Asir, Dec 26: "Opening a book from the stats page first goes
+-- to the home screen?"): every paint of a window that was under Reading Stats at the tap (Bookshelf's home, the file
+-- browser, the book being read). Reading Stats itself, KOReader's "Opening file" message and the new book do not
+-- count. `shot`: also a screenshot of what is on the screen while the new book loads, taken right after the repaint
+-- KOReader does before it starts on the book (ReaderUI:showReaderCoroutine).
+local drawn, unwatch = nil, {}
+local function watchPaints(shot)
+    drawn = {}
+    local s = live()
+    for _i, e in ipairs(UIManager._window_stack) do
+        local w = e.widget
+        if type(w) == "table" and w ~= s and not unwatch[w] then
+            local name = (w == ReaderUI.instance and "the book being read") or (w == FM.instance and "the file browser")
+                or (w.name == "bookshelf" and "Bookshelf's home") or tostring(w.name or "a window")
+            local own, paint = rawget(w, "paintTo"), w.paintTo
+            w.paintTo = function(self, ...)
+                if drawn then drawn[#drawn + 1] = name end
+                return paint(self, ...)
+            end
+            unwatch[w] = function() rawset(w, "paintTo", own) end
+        end
+    end
+    if shot then
+        local orig = ReaderUI.showReaderCoroutine
+        ReaderUI.showReaderCoroutine = function(self, ...)
+            ReaderUI.showReaderCoroutine = orig
+            local force = UIManager.forceRePaint
+            UIManager.forceRePaint = function(um, ...)
+                UIManager.forceRePaint = force
+                force(um, ...)
+                pcall(function() require("device").screen:shot(H.out .. "/" .. shot .. ".png") end)
+            end
+            local ok, err = pcall(orig, self, ...)
+            UIManager.forceRePaint = force
+            if not ok then error(err, 0) end
+        end
+    end
+end
+--- Ends the watch: how many paints there were, and of what (each name once, in order).
+local function stopWatch()
+    local got = drawn or {}
+    drawn = nil
+    for _w, undo in pairs(unwatch) do undo() end
+    unwatch = {}
+    local seen, names = {}, {}
+    for _i, n in ipairs(got) do
+        if not seen[n] then seen[n] = true names[#names + 1] = n end
+    end
+    return #got, #names > 0 and table.concat(names, ", ") or "nothing"
+end
 
 local steps = {}
 local function add(delay, fn) steps[#steps + 1] = { delay, fn } end
@@ -126,15 +176,19 @@ if PHASE == "seed" then
         H.check("library: its button says Open book", s and s:openLabel(s:book()) == "Open book" and s:hitRect("open:button") ~= nil
             and s:hitRect("open:title") ~= nil)
         H.shot("so-open-01-library-book")
+        watchPaints("so-open-01b-library-while-b-opens")
         tapHit("open:button")
     end)
     add(1.5, function()
         if readerFile() ~= B then return "wait" end
     end)
     add(0.5, function()
+        local n, what = stopWatch()
         local lo = Screen.last_open or {}
         H.check("[open] library: Open book opens B in the reader", readerFile() == B, readerFile())
         H.check("[open] library: Reading Stats is closed", live() == nil)
+        H.check("[open] library: ... under the new book, and the file browser was not drawn on the way", readerFile() == B
+            and n == 0 and lo.closed == "under the new book", n .. " paint(s): " .. what .. "; closed " .. tostring(lo.closed))
         H.check("[open] library: found in the history, opened the file browser's way", lo.where == "history" and lo.how == "library",
             tostring(lo.where) .. " / " .. tostring(lo.how))
         closeStats()
@@ -173,15 +227,19 @@ else
         H.check("Reading Stats shows A inside Books", s == live() and onBook("Open Fixture A"))
         H.check("its button says Open book", s and s:openLabel(s:book()) == "Open book" and s:hitRect("open:button") ~= nil)
         H.shot("so-open-02-bookshelf-book")
+        watchPaints("so-open-02b-bookshelf-while-a-opens")
         tapHit("open:button")
     end)
     add(2.0, function()
         if readerFile() ~= A then return "wait" end
     end)
     add(1.0, function()
+        local n, what = stopWatch()
         H.dismissInfo()
         local lo = Screen.last_open or {}
         H.check("[open] Bookshelf: Open book opens A (the retitled copy, found by its sidecar md5)", readerFile() == A, readerFile())
+        H.check("[open] ... and Bookshelf's home was not drawn on the way (Reading Stats closed under the book)",
+            readerFile() == A and n == 0 and lo.closed == "under the new book", n .. " paint(s): " .. what .. "; closed " .. tostring(lo.closed))
         H.check("[open] ... found in the history and opened through Bookshelf", lo.where == "history" and lo.how == "bookshelf",
             tostring(lo.where) .. " / " .. tostring(lo.how))
         H.check("[open] ... Reading Stats is closed and the book is in front", live() == nil and Files.front() == "reader", (Files.front()))
@@ -208,15 +266,19 @@ else
         UIManager:forceRePaint()
         H.check("in A, B's page says Open book", onBook("Open Fixture B") and s:openLabel(s:book()) == "Open book")
         H.shot("so-open-04-other-book-in-reader")
+        watchPaints("so-open-04b-in-a-while-b-opens")
         tapHit("open:title")
     end)
     add(2.0, function()
         if readerFile() ~= B then return "wait" end
     end)
     add(1.0, function()
+        local n, what = stopWatch()
         H.dismissInfo()
         local lo = Screen.last_open or {}
         H.check("[open] a tap on B's title in A switches the reader to B", readerFile() == B, readerFile())
+        H.check("[open] ... and neither A nor Bookshelf's home was drawn on the way", readerFile() == B and n == 0
+            and lo.closed == "under the new book", n .. " paint(s): " .. what .. "; closed " .. tostring(lo.closed))
         H.check("[open] ... B was found by the folder walk (it is not in the history)", lo.where == "folder" and Files.walked >= 1,
             tostring(lo.where) .. ", " .. tostring(Files.walked) .. " sidecars read")
         H.check("[open] ... and opened as a switch of book", lo.how == "reader", tostring(lo.how))

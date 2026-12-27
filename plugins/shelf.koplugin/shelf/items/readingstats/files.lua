@@ -15,6 +15,7 @@ Opening it, the way the screen under Reading Stats opens books:
   * a book in front: KOReader's own switch to another book (filemanagerutil.openFile, as History does), or nothing
     when it is that book;
   * the file browser: KOReader's own open.
+Reading Stats stays up until the new reader is made, and closes under it (Stats:openInReader).
 ]]
 
 local lfs = require("libs/libkoreader-lfs")
@@ -160,21 +161,25 @@ function Files.front()
 end
 
 --- Opens `path` the way the screen in front opens books. Returns how: "bookshelf", "reader", "same", "library".
-function Files.open(path)
+--- `after_open` (optional) runs once the reader for `path` is made, just before KOReader shows it
+--- (ReaderUI's after_open_callback, which Bookshelf and the file browser hand on); never for "same".
+function Files.open(path, after_open)
     local how, w = Files.front()
     local futil = require("apps/filemanager/filemanagerutil")
     if how == "bookshelf" then
-        w:_openBook({ filepath = path })
+        -- no_effect: Bookshelf's squeeze of the tapped cover starts with a repaint of what is dirty, and that is
+        -- Bookshelf itself when the screen over it has closed; there is no cover of Bookshelf's under the tap anyway.
+        w:_openBook({ filepath = path }, after_open, { no_effect = true })
     elseif how == "reader" then
         if w.document.file == path then
             how = "same"
         else
-            futil.openFile(w, path, nil, true)
+            futil.openFile(w, path, nil, true, after_open)
         end
     elseif w then
-        futil.openFile(w, path, nil, true)
+        futil.openFile(w, path, nil, true, after_open)
     else
-        require("apps/reader/readerui"):showReader(path)
+        require("apps/reader/readerui"):showReader(path, nil, nil, nil, after_open)
     end
     logger.info("Reading Stats: open " .. how .. ": " .. tostring(path))
     return how

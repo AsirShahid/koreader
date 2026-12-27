@@ -398,9 +398,10 @@ end
 
 --- The book in the reader (Asir, Dec 18: "I should be able to open a book from the stats app"). The book the
 --- reader under this screen has open: close the screen. Any other: find its file by the statistics' md5
---- (readingstats/files.lua), close the screen and the Apps lists, and open it the way the screen in front does
---- (Bookshelf's own open, a switch of book, or the file browser's). Not on this reader: say so, nothing else.
---- Returns false when the screen is gone (nothing left to redraw).
+--- (readingstats/files.lua) and open it the way the screen in front does (Bookshelf's own open, a switch of book,
+--- or the file browser's); this screen and the Apps lists close under the new book. Not on this reader: say so,
+--- nothing else.
+--- Returns false when the screen is gone or going (nothing left to redraw).
 function Stats:openInReader(b)
     b = b or self:book()
     if not b then return false end
@@ -425,11 +426,63 @@ function Stats:openInReader(b)
     end
     logger.info("Reading Stats: open " .. tostring(b.title) .. " (found by its md5 in " .. tostring(where) .. ")")
     Stats.last_open = { path = path, where = where }
-    leave()
+    -- The book opens with this screen still up, and the screen and the Apps lists close once the new reader is made,
+    -- just before KOReader shows it over them (its after_open_callback). When they closed first, what lay under
+    -- them, the home screen or the book being read, was drawn and stayed for as long as the new book took
+    -- to open (Asir, Dec 26: "Opening a book from the stats page first goes to the home screen?"). Bookshelf's own
+    -- full-screen modules open books this way (its lib/bookshelf_module_open.lua). Up to 0.5.14 the screen closed
+    -- first, and what lay under it was drawn.
+    local closed = false
+    local function closeUnder(why)
+        if closed then return end
+        closed = true
+        if Stats.last_open and Stats.last_open.path == path then Stats.last_open.closed = why end
+        -- No refresh of its own: the reader goes over it with its own (full) refresh.
+        UIManager:close(self)
+        if self.shelf and self.shelf.closeFolders then pcall(self.shelf.closeFolders, self.shelf) end
+    end
+    local function opened()
+        local R = package.loaded["apps/reader/readerui"]
+        local ui = R and R.instance
+        return ui ~= nil and ui.document ~= nil and ui.document.file == path
+    end
     UIManager:nextTick(function()
-        local ok, how = pcall(Files.open, path)
+        local ok, how = pcall(Files.open, path, function() closeUnder("under the new book") end)
         if Stats.last_open and Stats.last_open.path == path then Stats.last_open.how = ok and how or ("failed: " .. tostring(how)) end
-        if not ok then logger.warn("Reading Stats: could not open", path, how) end
+        if not ok then
+            logger.warn("Reading Stats: could not open", path, how)
+            if not closed then closed = true leave() end
+            return
+        end
+        if how == "same" then
+            if not closed then closed = true leave() end
+            return
+        end
+        -- A way of opening that does not call back (a book Bookshelf kept open reopening, say), or a book that fails
+        -- to open (KOReader then shows its message and the home screen): once something full-screen is over this
+        -- screen, close it under that all the same. While nothing is, it stays up, under KOReader's message.
+        local function coveredBy()
+            local stack = UIManager._window_stack or {}
+            for k = #stack, 1, -1 do
+                local w = stack[k].widget
+                if w == self then return nil end
+                if type(w) == "table" and w.covers_fullscreen then return w end
+            end
+            return nil
+        end
+        local tries = 0
+        local function watch()
+            if closed or Stats.live ~= self then return end
+            local over = coveredBy()
+            if over then
+                logger.info("Reading Stats: " .. (opened() and "the book opened" or "the book did not open")
+                    .. " without calling back; closing under " .. tostring(over.name or "what came up"))
+                return closeUnder(opened() and "after the book opened" or "under what came up instead")
+            end
+            tries = tries + 1
+            if tries < 40 then UIManager:scheduleIn(0.5, watch) end
+        end
+        UIManager:scheduleIn(0.5, watch)
     end)
     return false
 end
