@@ -1522,6 +1522,13 @@ function Core.onKey(handler, event)
                 st.swallowed = true
                 st.bs_modal, st.bs_dir = w, dir
                 return true
+            elseif w and type(w.crossplay_page_key) == "function" then
+                -- A window that takes the page buttons itself: Kinda's Before you go page at the end of a book,
+                -- with CrossPlay's hook (crossplay_books.lua: forward marks the book finished, then closes it;
+                -- back undoes the mark). On release, so both buttons together are still the full refresh.
+                st.swallowed = true
+                st.own_keys, st.own_dir = w, dir
+                return true
             end
         end
 
@@ -1609,6 +1616,13 @@ function Core.onKey(handler, event)
                         if m.onGotoPrevPage then m:onGotoPrevPage()
                         elseif m.onPrevPage then m:onPrevPage() end
                     end
+                end)
+            elseif st.own_keys and not st.discard and not st.combo then
+                local w, dir = st.own_keys, st.own_dir
+                UIManager:nextTick(function()
+                    if topWidget() ~= w then return end -- it closed while the button was down
+                    local okk, err = pcall(w.crossplay_page_key, w, dir)
+                    if not okk then logger.warn("ButtonShortcuts NAV page button over " .. tostring(w.name) .. " failed:", err) end
                 end)
             elseif st.hold and not st.fired and not st.discard then
                 if st.hold_home and getConf().nav_keys then

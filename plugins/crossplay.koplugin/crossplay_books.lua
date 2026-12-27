@@ -24,6 +24,20 @@ Books only in "recently read", and Before you go's X after a book is finished.
    home screen, as Kinda's own "‹ Home" does. A book not marked finished still comes back to its last page,
    so an accidental turn past the end costs nothing, and "Read now" under Up next still opens that book.
 
+3. The page buttons at the end of a book or an AMBOSS article (Asir, Dec 26: "If I finish a book/article and
+   press the next page button it should mark at finished. If I press page back it should undo that. If it's
+   marked as finished and I press page next then it should close the book"). Until then the end took a press, a
+   tap on Mark as finished and a tap on the X, and the page buttons did nothing on the page.
+     * The forward button on the last page brings up Before you go, as before, and now marks the book finished
+       with that same press. A tap or a swipe past the end brings the page up unmarked, as it did.
+     * On the page, forward marks the book finished when it is not, and closes the book when it is (what the X
+       does on a finished book: the home screen).
+     * Back undoes a mark made while the page is up, by a button or by a tap, and the book gets the status it
+       had (reading, or on hold). Otherwise back closes the page and the reader is on the last page again; a
+       book that was finished before stays finished.
+   The buttons act when they are let go (buttonshortcuts Core.onKey, like its other windows), so both together
+   are still the full refresh. News posts have no Before you go page and are as they were.
+
 Plain functions, no widgets of its own; tested in tools/crossplay/books/.
 ]]
 
@@ -212,7 +226,7 @@ function Books.finishedGoesHome(page, ui)
         local finished = false
         pcall(function() finished = self:summary().status == "complete" end)
         close(self, ...)
-        if finished and not self.crossplay_opening_next and not self.crossplay_went_home
+        if finished and not self.crossplay_stay and not self.crossplay_opening_next and not self.crossplay_went_home
                 and ui and ui.document and type(ui.onHome) == "function" then
             self.crossplay_went_home = true
             logger.info("CrossPlay BOOKS Before you go closed on a finished book: home screen")
@@ -221,6 +235,88 @@ function Books.finishedGoesHome(page, ui)
             end)
         end
     end
+    return true
+end
+
+-- The page buttons at the end of a book -----------------------------------------------------------------
+
+--- The status of the book a Before you go page is for: "complete", "reading", "abandoned" (on hold) or nil.
+local function statusOf(page)
+    local ok, s = pcall(page.summary, page)
+    return ok and type(s) == "table" and s.status or nil
+end
+
+--- True while a short press of a page-forward button is being dealt with (crossplay_input.lua: Input.current):
+-- the press itself, or its release when ButtonShortcuts held the press back to see whether it becomes a hold and
+-- then replayed it. A repeat of a button held down is not a press.
+function Books.byPageButton()
+    local oki, Input = pcall(require, "crossplay_input")
+    local ev = oki and type(Input) == "table" and Input.current or nil
+    if type(ev) ~= "table" or (ev.handler ~= "onKeyPress" and ev.handler ~= "onKeyRelease") then return false end
+    local key = ev.args and ev.args[1]
+    local name = type(key) == "table" and key.key or nil
+    if type(name) ~= "string" then return false end
+    local okd, Device = pcall(require, "device")
+    local group = okd and Device.input and Device.input.group and Device.input.group.PgFwd
+    for _i, n in ipairs(type(group) == "table" and group or {}) do
+        if n == name then return true end
+    end
+    return false
+end
+
+--- Marks the page's book finished the way a tap on "Mark as finished" does. False when it already was.
+local function markFinished(page, why)
+    if statusOf(page) == "complete" then return false end
+    page:toggle_finished()
+    if statusOf(page) ~= "complete" then return false end
+    logger.info("CrossPlay BOOKS end of the book: marked as finished (" .. why .. ")")
+    return true
+end
+
+--- Takes back a mark made while the page is up: the book has the status it had when the page came up.
+local function unmark(page)
+    local before = page.crossplay_before
+    page:toggle_finished() -- Kinda's own: complete -> reading
+    if before and before ~= "complete" and statusOf(page) ~= before then
+        local s = page:summary()
+        s.status = before -- it was on hold
+        local okb, BookList = pcall(require, "ui/widget/booklist")
+        if okb and BookList.setBookInfoCacheProperty then pcall(BookList.setBookInfoCacheProperty, page.file, "status", before) end
+        if type(page.changed) == "function" then pcall(page.changed, page) end
+    end
+    logger.info("CrossPlay BOOKS end of the book: no longer marked as finished (page back): " .. tostring(statusOf(page)))
+    return true
+end
+
+--- Gives one just-shown "Before you go" page its page buttons (the header, 3). `by_button`: the page came up
+-- because a page button turned past the last page, so that press marks the book finished.
+-- ButtonShortcuts calls `page:crossplay_page_key("fwd" | "back")` when a page button is let go over the page.
+function Books.endButtons(page, by_button)
+    if not page or page.crossplay_page_key then return false end
+    for _i, need in ipairs({ "summary", "toggle_finished", "close" }) do
+        if type(page[need]) ~= "function" then return false end
+    end
+    page.crossplay_before = statusOf(page)
+    page.crossplay_page_key = function(self, dir)
+        local finished = statusOf(self) == "complete"
+        if dir == "fwd" then
+            if finished then
+                logger.info("CrossPlay BOOKS end of the book: page forward on a finished book, closing it")
+                self:close()
+            else
+                markFinished(self, "page forward on Before you go")
+            end
+        elseif finished and self.crossplay_before ~= "complete" then
+            unmark(self)
+        else
+            logger.info("CrossPlay BOOKS end of the book: page back, on the last page again"
+                .. (finished and " (the book was finished before and stays so)" or ""))
+            self.crossplay_stay = true
+            self:close()
+        end
+        return true
+    end
+    if by_button then markFinished(page, "the page button that turned past the last page") end
     return true
 end
 
@@ -240,7 +336,11 @@ function Books.installBeforeYouGo()
         end
         local shown = show(ui, ...)
         if shown then
-            local okp, err = pcall(function() Books.finishedGoesHome(topPage(), ui) end)
+            local okp, err = pcall(function()
+                local page = topPage()
+                Books.finishedGoesHome(page, ui)
+                Books.endButtons(page, Books.byPageButton())
+            end)
             if not okp then logger.warn("CrossPlay BOOKS Before you go hook failed:", err) end
         end
         return shown

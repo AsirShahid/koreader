@@ -253,4 +253,59 @@ step(0.3, function()
     Input.orig = orig
 end)
 
+-- 5. Input.current: the event being dealt with, for code that asks what set it off (crossplay_books.lua: was the
+-- page turned past the end of the book by a page button?).
+step(0.3, function()
+    local orig = Input.orig
+    check("between events nothing is current", Input.current == nil)
+    local ev = Event:new("Dummy")
+    local seen, inner_seen, after_inner
+    Input.orig = function(self, event)
+        if event == ev then
+            seen = Input.current
+            UI:sendEvent(Event:new("Inner"))
+            after_inner = Input.current
+        else
+            inner_seen = Input.current
+        end
+        return orig(self, event)
+    end
+    UI:sendEvent(ev)
+    Input.orig = orig
+    check("while KOReader deals with an event, it is the current one", seen == ev)
+    check("an event sent from inside another has its own turn", inner_seen ~= nil and inner_seen ~= ev and inner_seen.handler == "onInner",
+        tostring(inner_seen and inner_seen.handler))
+    check("... and gives the outer one back", after_inner == ev)
+    check("after the event nothing is current", Input.current == nil)
+    local keys = Input.stages.keys
+    local in_stage = {}
+    Input.stages.keys = function(event, handler)
+        in_stage[#in_stage + 1] = (Input.current == event) and handler or "not current"
+        return keys(event, handler)
+    end
+    UI:sendEvent(key("LPgFwd", "KeyPress"))
+    UI:sendEvent(key("LPgFwd", "KeyRelease"))
+    Input.stages.keys = keys
+    check("a stage sees its event as the current one", table.concat(in_stage, ",") == "onKeyPress,onKeyRelease", table.concat(in_stage, ","))
+    -- A failure in KOReader's own handling goes on up as it did; the event does not stay current.
+    local errs = {}
+    local logger = require("logger")
+    local real_err = logger.err
+    logger.err = function(...) errs[#errs + 1] = tostring((...)); return real_err(...) end
+    local boom = { "boom" }
+    Input.orig = function() error(boom) end
+    local ok, err = pcall(UI.sendEvent, UI, Event:new("Dummy"))
+    logger.err = real_err
+    Input.orig = orig
+    check("a failure in KOReader's handling goes on up, with the same error value", ok == false and err == boom, tostring(err))
+    check("... nothing stays current after it", Input.current == nil)
+    check("... and where it failed is logged", #errs == 1 and errs[1]:find("failed in KOReader's handling", 1, true) ~= nil
+        and errs[1]:find("stack traceback", 1, true) ~= nil, tostring(errs[1]))
+    seen = nil
+    Input.orig = function(self, event) seen = Input.current; return orig(self, event) end
+    UI:sendEvent(ev)
+    Input.orig = orig
+    check("the event after a failure is dealt with as usual", seen == ev and Input.current == nil)
+end)
+
 run(1)

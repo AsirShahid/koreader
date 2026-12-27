@@ -41,7 +41,7 @@ Hooks.SPECS = {
     ["kinda.settings_row"] = { plugin = "kinda", module = "kinda/settings_page", needs = { "show", "is_shown" },
         text = { "kinda_settings", "header_h", "row_h", "rows" } },
     ["kinda.before_you_go"] = { plugin = "kinda", module = "kinda/before_you_go", needs = { "show" },
-        text = { "kinda_before_you_go", "read_next", "summary" } },
+        text = { "kinda_before_you_go", "read_next", "summary", "toggle_finished" } },
     ["kinda.lock_screen"] = { plugin = "kinda", module = "kinda/settings", needs = { "get", "DEFAULTS.lock_screen:any" } },
     ["kinda.settings_keys"] = { plugin = "kinda", module = "kinda/settings",
         needs = { "DEFAULTS.home:any", "DEFAULTS.navbar:any", "DEFAULTS.library_header:any", "DEFAULTS.ui_size:any",

@@ -44,6 +44,7 @@ For readers whose only keys are Home, the page buttons and power (the Verta):
 | Where | Home | Page forward | Page back |
 | --- | --- | --- | --- |
 | In a book | close it, go to the home screen (stock) | next page; hold: rotate right (the right-hand button of portrait) | previous page; hold: rotate left (the left-hand button of portrait) |
+| The end of a book (Kinda's Before you go page, with CrossPlay) | closes the page; the home screen when the book is finished | on the book's last page: the page comes up and the book is marked finished with that press. On the page: marks the book finished, or closes it when it is finished | undoes a mark made while the page is up; otherwise back to the book's last page |
 | Menu, dialog, contents, Kinda toolbar or Settings on top | its own Home if it has one (Games and apps: back to the library); otherwise Back: up one menu level or close it, the book stays open | that window's own paging | same |
 | Kinda Home | stays | open the book being read | open the Library |
 | Library (file browser) | the home screen: Kinda Home (Kinda's hook on KOReader's Home) or Bookshelf's top shelf | next page | previous page |

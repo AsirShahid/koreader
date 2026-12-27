@@ -22,6 +22,9 @@ same order whatever the load order was:
 A stage is fn(event, handler) and returns true to consume the event. Observers (Input.observe) see every event
 after the lock stage has let it through and before the other stages; they never consume. A stage that raises an
 error is logged and counts as "not consumed", except the lock, which fails closed in its own function.
+
+`Input.current` is the event being dealt with right now (nil between events), for code that needs to know what
+set it off: see Input.dispatch.
 ]]
 
 local logger = require("logger")
@@ -65,7 +68,7 @@ local function runObservers(event, handler)
 end
 
 --- Walks the stages in ORDER. Returns true when one consumed the event, otherwise calls the original once.
-function Input.dispatch(self, event)
+local function walk(self, event)
     if Input.chain_pending then
         Input.chain_pending = false
         logger.info("CrossPlay INPUT chain: " .. Input.describe())
@@ -84,6 +87,31 @@ function Input.dispatch(self, event)
         if name == "lock" then runObservers(event, handler) end
     end
     return Input.orig(self, event)
+end
+
+local failed_at -- where the last failure in KOReader's handling was (set by the handler below, read once)
+local function onFailure(err)
+    failed_at = debug.traceback(tostring(err), 2)
+    return err
+end
+
+--- What `walk` does, with `Input.current` set to the event for as long as it is being dealt with: through the
+-- stages, a short press that a stage replays, and everything KOReader does with it. It is nil between events, and
+-- an event sent from inside another has its own turn and gives the outer one back. So code far down a handler can
+-- ask what set it off (crossplay_books.lua: was the page turned past the end of the book by a page button?).
+-- A failure in KOReader's own handling goes on up as it did, with the same error value; what is added is that the
+-- event is no longer current, and one log line that has where it failed (the re-raise would hide it).
+function Input.dispatch(self, event)
+    local outer = Input.current
+    Input.current = event
+    local ok, res = xpcall(walk, onFailure, self, event)
+    Input.current = outer
+    if not ok then
+        logger.err("CrossPlay INPUT: " .. tostring(event and event.handler) .. " failed in KOReader's handling:\n" .. tostring(failed_at))
+        failed_at = nil
+        error(res, 0)
+    end
+    return res
 end
 
 local function install()
@@ -133,6 +161,7 @@ function Input.reset()
     end
     Input.stages, Input.observers, Input.errors_logged = {}, {}, {}
     Input.orig, Input.wrapper, Input.installed, Input.chain_pending = nil, nil, false, false
+    Input.current = nil
 end
 
 return Input

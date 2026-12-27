@@ -1,6 +1,7 @@
 #!/bin/sh
-# Recently read lists books only, and Before you go's X after a finished book (headless KOReader at the
-# Verta's size, Kinda installed): tools/crossplay/headless/books_test.lua, two starts on one KO_HOME.
+# Recently read lists books only, Before you go's X after a finished book, and the page buttons at the end of a
+# book (headless KOReader at the Verta's size, Kinda installed): tools/crossplay/headless/books_test.lua, three
+# starts on one KO_HOME.
 #   tools/crossplay/books/run_e2e.sh [SHOTS_DIR]
 # BOOKS_OLD_PLUGINS="<dir>/crossplay.koplugin <dir>/shelf.koplugin": use those instead (0.3.10's: the test
 # then expects the old behaviour, so a passing run with them shows the checks can tell old from new).
@@ -43,7 +44,7 @@ EXTRA="$TP/kinda.koplugin $TP/bookshelf.koplugin ${BOOKS_OLD_PLUGINS:-}"
 OLD=0; [ -n "${BOOKS_OLD_PLUGINS:-}" ] && OLD=1
 D0=${BOOKS_DISPLAY:-$(( 600 + $$ % 300 ))}
 rc=0
-for ph in history byg; do
+for ph in history byg keys; do
     KO_EXTRA_PLUGINS="$EXTRA" BOOKS_PHASE=$ph BOOKS_OLD=$OLD BOOKS_DIR="$H/books" BOOKS_NEWS="$H/news" \
         KO_DISPLAY=":$D0" KO_HOME_DIR="$H" \
         "$ROOT/tools/crossplay/headless/run.sh" "$ROOT/tools/crossplay/headless/books_test.lua" "$SHOTS" 150 > "$SHOTS/phase-$ph.log" 2>&1

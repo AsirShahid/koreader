@@ -321,6 +321,52 @@ step(4, function()
         tostring(two and two.status) .. " " .. tostring(two and two.book_pct))
     local _p, st = sidecar(ONE)
     check("X on a book that was finished already leaves it finished", st == "complete", tostring(st))
+    openFromList(TWO)
+end)
+
+-- 5. Article two finished with the page buttons alone (item 161; Asir, Dec 26: "If I finish a book/article and
+-- press the next page button it should mark at finished ... If it's marked as finished and I press page next then
+-- it should close the book"). The presses go the way the Verta's do, and the end of the article is found by
+-- KOReader itself: the last page before the hidden glossary.
+local Key = require("device/key")
+local function press(name)
+    clearNotices()
+    UIManager:sendEvent(Event:new("KeyPress", Key:new(name, {})))
+    UIManager:sendEvent(Event:new("KeyRelease", Key:new(name, {})))
+end
+step(8, function()
+    clearNotices()
+    local ui = ReaderUI.instance
+    check("[buttons] article two is open again", ui and ui.document and ui.document.file == pathOf(TWO), topName())
+    local pages = articlePages(ui.document)
+    ui:handleEvent(Event:new("GotoPage", pages[#pages]))
+end)
+step(2, function()
+    local _p, st = sidecar(TWO)
+    check("[buttons] ... on its last page, not finished", st ~= "complete", tostring(st))
+    redraws = 0
+    press("RPgFwd")
+end)
+step(2.5, function()
+    check("[buttons] forward on the article's last page: Before you go", page() ~= nil, topName())
+    local ds = ReaderUI.instance and ReaderUI.instance.doc_settings
+    local s = ds and ds:readSetting("summary")
+    check("[buttons] ... and the article is marked finished by that press", type(s) == "table" and s.status == "complete",
+        tostring(type(s) == "table" and s.status))
+    shot("05-forward-marked-the-article-finished")
+    press("RPgFwd")
+end)
+step(4, function()
+    if not backOnList("[buttons] forward again", true) then return end
+    shot("06-forward-closed-the-article")
+    local two = itemNamed(shelf, TWO)
+    check("[buttons] the list says article two is finished, at 100%", two ~= nil and two.status == "finished"
+        and (tonumber(two.book_pct) or 0) >= 0.98, tostring(two and two.status) .. " " .. tostring(two and two.book_pct))
+    local q = queued(TWO)
+    check("[buttons] what is queued for the server says finished, 100%", q ~= nil and q.status == "finished"
+        and (tonumber(q.percent_read) or 0) >= 0.98, tostring(q and q.status) .. " " .. tostring(q and q.percent_read))
+    local one = itemNamed(shelf, ONE)
+    check("[buttons] article one is as it was: finished", one ~= nil and one.status == "finished", tostring(one and one.status))
 end)
 
 run(1)

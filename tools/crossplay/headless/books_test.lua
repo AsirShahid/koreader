@@ -6,6 +6,10 @@
 --   BOOKS_PHASE=byg      Kinda's Before you go: X on an unfinished book comes back to the book, X after
 --                        Mark as finished goes home, finished then unfinished comes back, "Read now" opens
 --                        the next book instead of going home
+--   BOOKS_PHASE=keys     the page buttons at the end of a book (item 161): forward on the last page marks the
+--                        book finished, back undoes it, forward on a finished book closes it; a tap past the
+--                        end marks nothing; a book finished before stays finished; a book on hold goes back
+--                        on hold; both buttons are the full refresh; a held button's repeats close nothing
 -- BOOKS_OLD=1 skips the new hooks the way 0.3.10 lacked them (the mutation run). Prints CHECK lines and
 -- "BOOKS <phase> PASS" / "BOOKS <phase> FAIL n".
 local UIManager = require("ui/uimanager")
@@ -184,6 +188,266 @@ if phase == "history" then
         if old then return end
         check("second post leaves the history too", not has(histFiles(), HOOPS), files(histFiles()))
         check("lastfile still Book C", G_reader_settings:readSetting("lastfile") == C)
+    end)
+elseif phase == "keys" then
+    local Event = require("ui/event")
+    local Key = require("device/key")
+    local Geom = require("ui/geometry")
+    local Device = require("device")
+    -- This module's log lines, as they are written.
+    local logs = {}
+    do
+        local logger = require("logger")
+        local real = logger.info
+        logger.info = function(...)
+            local first = ...
+            if type(first) == "string" and first:find("^CrossPlay BOOKS") then logs[#logs + 1] = first end
+            return real(...)
+        end
+    end
+    local function logged(text)
+        local n = 0
+        for _i, line in ipairs(logs) do
+            if line:find(text, 1, true) then n = n + 1 end
+        end
+        return n
+    end
+    local fulls = 0
+    local orig_setDirty = UIManager.setDirty
+    UIManager.setDirty = function(self, w, refreshtype, ...)
+        if refreshtype == "full" then fulls = fulls + 1 end
+        return orig_setDirty(self, w, refreshtype, ...)
+    end
+    local function send(kind, name) UIManager:sendEvent(Event:new(kind, Key:new(name, {}))) end
+    -- A short press of a page button, as the Verta sends it: down, then up.
+    local function press(name) clearNotices(); send("KeyPress", name); send("KeyRelease", name) end
+    local function status(file)
+        local ui = ReaderUI.instance
+        local s
+        if ui and ui.document and ui.document.file == file then
+            s = ui.doc_settings:readSetting("summary")
+        else
+            s = DocSettings:open(file):readSetting("summary")
+        end
+        return s and s.status or "none"
+    end
+    local function pageNow() return ReaderUI.instance.document:getCurrentPage() end
+    local function pages() return ReaderUI.instance.document:getPageCount() end
+    local function lastPage()
+        clearNotices()
+        ReaderUI.instance:handleEvent(Event:new("GotoPage", pages()))
+    end
+    local function onLastPage(file)
+        return topName() == "reader" and ReaderUI.instance.document.file == file and pageNow() == pages()
+    end
+    -- A tap on the right of the page, through the same door as the Verta's: what turns forward by touch.
+    local function tapForward()
+        clearNotices()
+        local S = Device.screen
+        UIManager:sendEvent(Event:new("Gesture", {
+            ges = "tap", pos = Geom:new{ x = math.floor(S:getWidth() * 0.9), y = math.floor(S:getHeight() * 0.5), w = 0, h = 0 },
+            time = require("ui/time").realtime(),
+        }))
+    end
+    local function conf()
+        local bs = (ReaderUI.instance and ReaderUI.instance.buttonshortcuts) or (FM.instance and FM.instance.buttonshortcuts)
+        return bs.Core.getConf()
+    end
+    local function closed() return ReaderUI.instance == nil or ReaderUI.instance.document == nil end
+    -- The phase before this one left books finished: each starts here as a book being read.
+    local function reading()
+        local ds = ReaderUI.instance.doc_settings
+        local s = ds:readSetting("summary") or {}
+        s.status = "reading"
+        ds:saveSetting("summary", s)
+    end
+
+    step(2, function()
+        check("Before you go hook installed", require("kinda/before_you_go").crossplay_wrapped == true)
+        ReaderUI:showReader(A)
+    end)
+    -- 0. In the middle of the book a press is a page turn and nothing else.
+    local mid
+    step(5, function()
+        clearNotices()
+        reading()
+        check("book A open, not finished", topName() == "reader" and status(A) ~= "complete", topName() .. " " .. status(A))
+        check("the book has pages", pages() >= 10, tostring(pages()))
+        ReaderUI.instance:handleEvent(Event:new("GotoPage", 3))
+        mid = pageNow()
+        press("RPgFwd")
+    end)
+    step(0.8, function()
+        check("[middle] forward turns one page, marks nothing, shows no page", pageNow() == mid + 1 and status(A) ~= "complete"
+            and topName() == "reader", "page " .. (pageNow() - mid) .. ", " .. status(A) .. ", " .. topName())
+        lastPage()
+    end)
+    -- 1. A tap past the end: Before you go as it was, nothing marked. Back comes back to the last page.
+    step(0.8, function()
+        check("on the last page", onLastPage(A), tostring(pageNow()) .. " of " .. tostring(pages()))
+        tapForward()
+    end)
+    step(1.5, function()
+        check("[tap] a tap past the end shows Before you go", page() ~= nil, topName())
+        check("[tap] ... and marks nothing", status(A) ~= "complete", status(A))
+        press("LPgBack")
+    end)
+    step(1.2, function()
+        check("[tap] back on an unmarked page: on the last page again, the book open", onLastPage(A), topName())
+        check("[tap] ... still not finished", status(A) ~= "complete", status(A))
+        -- 2. The forward button past the end: finished with that one press.
+        press("RPgFwd")
+    end)
+    step(1.5, function()
+        check("[button] forward on the last page shows Before you go", page() ~= nil, topName())
+        check("[button] ... and the book is marked finished by that press", status(A) == "complete", status(A))
+        check("[button] ... logged", logged("marked as finished (the page button that turned past the last page)") == 1, table.concat(logs, " / "))
+        shot("keys-1-forward-marked-finished")
+        -- 3. Back undoes it; the page stays.
+        press("LPgBack")
+    end)
+    step(1.2, function()
+        check("[undo] back takes the mark off", status(A) ~= "complete", status(A))
+        check("[undo] ... the status is what it was", status(A) == "reading" or status(A) == "none", status(A))
+        check("[undo] ... and Before you go is still up", page() ~= nil, topName())
+        check("[undo] ... logged", logged("no longer marked as finished (page back)") == 1)
+        shot("keys-2-back-undid-it")
+        press("LPgBack")
+    end)
+    step(1.2, function()
+        check("[undo] back again: on the last page, the book open and not finished", onLastPage(A) and status(A) ~= "complete",
+            topName() .. " " .. status(A))
+        -- 4. Forward, forward: finished, then closed.
+        press("RPgFwd")
+    end)
+    step(1.5, function()
+        check("[close] forward again: Before you go, finished", page() ~= nil and status(A) == "complete", topName() .. " " .. status(A))
+        press("RPgFwd")
+    end)
+    step(3, function()
+        check("[close] forward on the finished book closes it", closed(), topName())
+        check("[close] ... the home screen is on top", topName() == "kinda_home", topName())
+        check("[close] ... the book is finished on disk", status(A) == "complete", status(A))
+        check("[close] ... logged", logged("page forward on a finished book, closing it") == 1)
+        shot("keys-3-forward-closed-the-book")
+        ReaderUI:showReader(A)
+    end)
+    -- 5. A book finished before: back leaves the mark alone.
+    step(5, function()
+        clearNotices()
+        check("[finished before] book A open again, still finished", topName() == "reader" and status(A) == "complete", status(A))
+        lastPage()
+    end)
+    step(0.8, function() press("RPgFwd") end)
+    step(1.5, function()
+        check("[finished before] forward on the last page shows Before you go", page() ~= nil and status(A) == "complete", topName())
+        press("LPgBack")
+    end)
+    step(1.5, function()
+        check("[finished before] back: on the last page, the book open", onLastPage(A), topName())
+        check("[finished before] ... and it stays finished", status(A) == "complete", status(A))
+        press("RPgFwd")
+    end)
+    step(1.5, function()
+        check("[finished before] forward: Before you go", page() ~= nil, topName())
+        press("RPgFwd")
+    end)
+    step(3, function()
+        check("[finished before] forward again closes the book", closed() and topName() == "kinda_home", topName())
+        ReaderUI:showReader(B)
+    end)
+    -- 6. A tap brings the page up, the buttons do the rest; a mark made by a tap is undone by back too.
+    step(5, function()
+        clearNotices()
+        reading()
+        lastPage()
+    end)
+    step(0.8, function() tapForward() end)
+    step(1.5, function()
+        local p = page()
+        check("[tap then buttons] Before you go, not finished", p ~= nil and status(B) ~= "complete", topName() .. " " .. status(B))
+        if p then tapOn(p, "finished") end
+    end)
+    step(0.8, function()
+        check("[tap then buttons] a tap on Mark as finished marks it", status(B) == "complete", status(B))
+        press("LPgBack")
+    end)
+    step(1.2, function()
+        check("[tap then buttons] back undoes a mark made by a tap", status(B) ~= "complete" and page() ~= nil, status(B) .. " " .. topName())
+        press("RPgFwd")
+    end)
+    step(1.2, function()
+        check("[tap then buttons] forward on the page marks it finished", status(B) == "complete" and page() ~= nil, status(B) .. " " .. topName())
+        check("[tap then buttons] ... logged", logged("marked as finished (page forward on Before you go)") == 1)
+        -- 7. Both buttons together are the full refresh, and do nothing else.
+        fulls = 0
+        send("KeyPress", "RPgFwd")
+        send("KeyPress", "LPgBack")
+        send("KeyRelease", "LPgBack")
+        send("KeyRelease", "RPgFwd")
+    end)
+    step(1.5, function()
+        check("[both] both buttons on the page: a full refresh", fulls > 0, "fulls=" .. fulls)
+        check("[both] ... the page stays and the mark stays", page() ~= nil and status(B) == "complete", topName() .. " " .. status(B))
+        press("RPgFwd")
+    end)
+    step(3, function()
+        check("[tap then buttons] forward closes the finished book", closed() and topName() == "kinda_home", topName())
+        ReaderUI:showReader(C)
+    end)
+    -- 8. A book on hold goes back on hold. And with page turns on the press (Tools > Button shortcuts > Instant page
+    -- turns), a button held down past the end marks once and its repeats close nothing.
+    step(5, function()
+        clearNotices()
+        local s = ReaderUI.instance.doc_settings:readSetting("summary") or {}
+        s.status = "abandoned"
+        ReaderUI.instance.doc_settings:saveSetting("summary", s)
+        conf().instant_page_turn = true
+        lastPage()
+    end)
+    step(0.8, function()
+        check("[on hold] book C on its last page, on hold", onLastPage(C) and status(C) == "abandoned", topName() .. " " .. status(C))
+        clearNotices()
+        send("KeyPress", "RPgFwd")
+        check("[held] with turns on the press: Before you go at once, finished", page() ~= nil and status(C) == "complete",
+            topName() .. " " .. status(C))
+        send("KeyRepeat", "RPgFwd")
+        send("KeyRepeat", "RPgFwd")
+        send("KeyRepeat", "RPgFwd")
+    end)
+    step(0.6, function()
+        send("KeyRepeat", "RPgFwd")
+        send("KeyRelease", "RPgFwd")
+    end)
+    step(1.2, function()
+        check("[held] the repeats and the release do nothing more: the page is up, the book open and finished",
+            page() ~= nil and not closed() and status(C) == "complete", topName() .. " " .. status(C))
+        conf().instant_page_turn = false
+        press("LPgBack")
+    end)
+    step(1.2, function()
+        check("[on hold] back: the book is on hold again, not just unfinished", status(C) == "abandoned", status(C))
+        check("[on hold] ... and Before you go is still up", page() ~= nil, topName())
+        press("LPgBack")
+    end)
+    step(1.2, function()
+        check("[on hold] back again: on the last page", onLastPage(C) and status(C) == "abandoned", topName() .. " " .. status(C))
+        -- 9. With "Home and page buttons navigate" off, the page's buttons are as they were: nothing.
+        conf().nav_keys = false
+        tapForward()
+    end)
+    step(1.5, function()
+        check("[switch off] Before you go by a tap", page() ~= nil and status(C) == "abandoned", topName() .. " " .. status(C))
+        press("RPgFwd")
+    end)
+    step(1.2, function()
+        check("[switch off] forward on the page does nothing", page() ~= nil and status(C) == "abandoned", topName() .. " " .. status(C))
+        conf().nav_keys = true
+        local n = 0
+        for _i, line in ipairs(logs) do
+            if line:find("end of the book", 1, true) then n = n + 1 end
+        end
+        check("the log has a line for each thing the buttons did at the end", n == 14, tostring(n) .. ": " .. table.concat(logs, " / "))
     end)
 else
     local BYG
