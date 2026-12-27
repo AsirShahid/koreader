@@ -10,7 +10,8 @@ arrive and how it ended. Two things come of it.
   2. Each request leaves lines in KOReader's log (crash.log, which crossplay_devlog sends to the server)
      with what tells a slow link from a slow server from a busy reader: time to the answer and to the
      first byte, connect time, reconnects, gaps in the body, Wi-Fi signal at each end, free memory, and the
-     time spent in the caller's own sink.
+     time spent in the caller's own sink. Where crossplay_names.lua is in place, a line says what the
+     connect time was: the name lookup (asked for, or kept), TCP to the address, and TLS.
 
 It hooks LuaSocket's http module at the places every socket.http request (http and https) passes through:
 http.open (once per connection) and the handle's receivestatusline, receiveheaders and receivebody. The
@@ -322,6 +323,13 @@ function Tracker:answered(code)
     if not self.answer_at then self.answer_at = Meter.clock() end
 end
 
+--- What the first connection's "connect" was made of, from crossplay_names.lua: how long the name took and whether
+-- it was asked for or kept, how long TCP took to the address that connected, and the rest of the open (TLS).
+function Tracker:noteNames(s)
+    if self.names or type(s) ~= "table" then return end
+    self.names = s
+end
+
 --- Response headers: the size, for a 2xx answer, unless the caller already knew it.
 function Tracker:sawHeaders(h)
     if type(h) ~= "table" or self.total_from_caller then return end
@@ -403,6 +411,19 @@ function Tracker:finish(outcome, status)
         ms(self.longest_gap), self.long_gaps, rssi, w and w.level and tostring(w.level) or "?",
         self.mem_start and tostring(math.floor(self.mem_start / 1024)) or "?",
         mem_end and tostring(math.floor(mem_end / 1024)) or "?"))
+    -- What that connect was: the name (asked for, or kept from an earlier request), TCP, and for https TLS.
+    local n = self.names
+    if n then
+        local how = n.no_address and "no address" or (n.again and "kept address failed, asked again") or (n.kept and "kept") or "asked"
+        local line = string.format("CrossPlay NET   connect: name lookup %s (%s)", ms(n.lookup_ms or 0), how)
+        if n.used then
+            line = line .. string.format(", TCP %s to %s", ms(n.tcp_ms or 0), tostring(n.used))
+            if self.https and n.rest_ms then line = line .. ", TLS " .. ms(n.rest_ms) end
+        elseif not n.no_address then
+            line = line .. string.format(", TCP %s, no address connected", ms(n.tcp_ms or 0))
+        end
+        Meter.log(line)
+    end
     -- The rest of the time was the socket: the link, the TLS layer or the server.
     Meter.log(string.format("CrossPlay NET   reader busy %s in the sink (longest %s)", ms(self.busy_ms), ms(self.busy_max)))
 end

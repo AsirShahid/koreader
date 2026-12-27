@@ -42,6 +42,7 @@ local WifiSaver = require("crossplay_wifisaver")
 local DevLog = require("crossplay_devlog")
 local Light = require("crossplay_light")
 local Meter = require("crossplay_meter")
+local Names = require("crossplay_names")
 local MeterUI = require("crossplay_meterui")
 local News = require("crossplay_news")
 local Setup = require("crossplay_setup")
@@ -210,6 +211,14 @@ function CrossPlay:init()
     -- PocketBook's own Wi-Fi menu is not a sleep and not a turn of the reader (crossplay_nativewifi.lua).
     NativeWifi.install(require("device"), NetworkMgr)
     pcall(WifiSaver.install, require("device"), NetworkMgr)
+    -- Every request: a server's name is looked up once while Wi-Fi is up and its address kept, an address that
+    -- answers is tried before one that does not, and a name question that gets no answer is repeated after 1 s
+    -- instead of 5 (crossplay_names.lua; small requests took 4 to 12 s for their connection).
+    Names.enabled = self.settings.fast_connect ~= false
+    if Names.enabled then
+        local okn, errn = pcall(Names.install)
+        if not okn then logger.warn("CrossPlay DNS: could not be put in place:", errn) end
+    end
     pcall(Power.installAutoStandby, require("device"))
     pcall(Power.installAudiobookOnDemand, require("device"), self.path)
     -- PocketBook's own control panel, light settings and Bluetooth from CrossPlay, under the same rules
@@ -889,6 +898,8 @@ function CrossPlay:onNetworkConnected()
         CrossPlay.last_link_log = os.time()
         logger.info("CrossPlay WIFI connected: " .. Meter.describeLink())
     end
+    -- The addresses kept for the network that was are dropped, and the resolver's state goes in the log.
+    pcall(Names.onNetwork, "up")
     if self.settings.wifi_saver ~= false and WifiSaver.applies(require("device")) then pcall(WifiSaver.startChecks) end
     -- Sync everything was tapped and turned Wi-Fi on: it does all of this itself, once.
     if SyncAll.busy() then
@@ -1338,6 +1349,7 @@ end
 function CrossPlay:onNetworkDisconnected()
     checkpoint(self, false)
     pcall(WifiSaver.stopChecks)
+    pcall(Names.onNetwork, "down")
 end
 function CrossPlay:onResume()
     if NativeWifi.active() then return end -- the firmware's Wi-Fi menu closing, not a wake
@@ -2069,6 +2081,17 @@ function CrossPlay:addToMainMenu(menu_items)
                             if touchmenu_instance then touchmenu_instance:updateItems() end
                         end,
                         keep_menu_open = true,
+                    },
+                    {
+                        text = _("Faster connections"),
+                        help_text = _("While Wi-Fi is on, a server's address is looked up once and remembered for ten minutes, an address that answers is tried before one that does not, and a lookup that gets no answer is repeated after one second instead of five. Turn this off to get KOReader's own behaviour back."),
+                        checked_func = function() return self.settings.fast_connect ~= false end,
+                        callback = function()
+                            self.settings.fast_connect = self.settings.fast_connect == false
+                            Names.enabled = self.settings.fast_connect ~= false
+                            if Names.enabled then pcall(Names.install) else pcall(Names.forgetAll) end
+                            self:save()
+                        end,
                     },
                     {
                         text = _("Deep sleep while locked (2 h)"),

@@ -191,6 +191,48 @@ do
     t = Meter.new("BOOK", "https://s/x", { total = 999 })
     t:answered(200); t:sawHeaders({ ["content-length"] = "12" })
     eq(t.total, 999, "caller's size kept")
+
+    -- What the connect was made of, where crossplay_names.lua reported it: a line of its own before the last.
+    -- (The Verta, Dec 26 10:42: 83 B in 7836 ms, connect 6042 ms.)
+    logged = {}
+    now = 0
+    t = Meter.new("WIKIPEDIA", "https://packs.ma-r-s.com/wikipedia/languages.json")
+    t:attempt()
+    t:noteNames({ lookup_ms = 5012, tcp_ms = 31, rest_ms = 999, used = "104.21.2.163", kept = false })
+    now = 6042; t:connected(6042); now = 7835; t:answered(200); t:onBytes(83); now = 7836
+    t:finish("complete")
+    eq(#logged, 4, "a slow request with the split of its connect is four lines")
+    check(logged[2]:find("connect 6042 ms (tcp+tls)", 1, true), "split: line 2 is as it was: " .. tostring(logged[2]))
+    eq(logged[3], "CrossPlay NET   connect: name lookup 5012 ms (asked), TCP 31 ms to 104.21.2.163, TLS 999 ms", "split line, asked")
+    check(logged[4]:find("reader busy", 1, true), "split: the last line is still the sink's: " .. tostring(logged[4]))
+    local function splitLine(url, names, connected)
+        logged = {}
+        now = 0
+        local tr = Meter.new("X", url)
+        tr:attempt()
+        for _i, n in ipairs(names) do tr:noteNames(n) end
+        if connected then now = connected; tr:connected(connected) end
+        now = 9000
+        tr:finish("failed")
+        for _i, l in ipairs(logged) do if l:find("CrossPlay NET   connect: ", 1, true) then return l end end
+    end
+    eq(splitLine("https://h.example/a", { { lookup_ms = 0, tcp_ms = 40, rest_ms = 800, used = "10.0.0.1", kept = true } }, 840),
+        "CrossPlay NET   connect: name lookup 0 ms (kept), TCP 40 ms to 10.0.0.1, TLS 800 ms", "split line, kept")
+    eq(splitLine("http://h.example/a", { { lookup_ms = 12, tcp_ms = 40, rest_ms = 1, used = "10.0.0.1", kept = false } }, 52),
+        "CrossPlay NET   connect: name lookup 12 ms (asked), TCP 40 ms to 10.0.0.1", "split line, plain http has no TLS")
+    eq(splitLine("https://h.example/a", { { lookup_ms = 7004, tcp_ms = 0, rest_ms = 0, no_address = true, err = "temporary failure in name resolution" } }),
+        "CrossPlay NET   connect: name lookup 7004 ms (no address)", "split line, the lookup failed")
+    eq(splitLine("https://h.example/a", { { lookup_ms = 30, tcp_ms = 5, rest_ms = 365, used = "10.0.0.2", kept = true, again = true } }, 400),
+        "CrossPlay NET   connect: name lookup 30 ms (kept address failed, asked again), TCP 5 ms to 10.0.0.2, TLS 365 ms", "split line, asked again")
+    eq(splitLine("https://h.example/a", { { lookup_ms = 30, tcp_ms = 3000, rest_ms = 2, kept = false } }),
+        "CrossPlay NET   connect: name lookup 30 ms (asked), TCP 3000 ms, no address connected", "split line, nothing connected")
+    eq(splitLine("https://h.example/a", { { lookup_ms = 1, tcp_ms = 2, rest_ms = 97, used = "10.0.0.1", kept = true },
+        { lookup_ms = 900, tcp_ms = 900, rest_ms = 900, used = "10.0.0.9", kept = false } }, 100),
+        "CrossPlay NET   connect: name lookup 1 ms (kept), TCP 2 ms to 10.0.0.1, TLS 97 ms", "split line is the first connection's, as connect is")
+    -- TLS is what crossplay_names.lua measured, not connect less the rest: the two hooks may sit either way round.
+    eq(splitLine("https://h.example/a", { { lookup_ms = 5000, tcp_ms = 30, rest_ms = 700, used = "10.0.0.1", kept = false } }, 730),
+        "CrossPlay NET   connect: name lookup 5000 ms (asked), TCP 30 ms to 10.0.0.1, TLS 700 ms", "split line, a connect that leaves the name out")
+    check(splitLine("https://h.example/a", {}, 100) == nil, "no split reported: no such line")
 end
 
 -- outcomeOf

@@ -119,6 +119,20 @@ outcome, bytes, time and body speed; then answer and first-byte times, connectio
 longest gap, Wi-Fi signal (`/proc/net/wireless`) at both ends and free memory; then the time spent in the
 caller's own sink. Query strings and logins never reach the log.
 
+`crossplay_names.lua` shortens the connection itself, for every http and https request KOReader makes
+(switch: Tools > CrossPlay > Wi-Fi and battery > Faster connections, on). It wraps `http.open` and, for the
+length of that open, the `connect` of LuaSocket's TCP class. A server's name is looked up once, with the call
+LuaSocket uses, and the addresses that connected are kept for 10 minutes in `cache/crossplay/names` (a file,
+since each stage of a sync is its own subprocess; dropped at the start and when Wi-Fi comes up or goes down).
+IPv4 addresses are tried before IPv6 ones, where LuaSocket tries them in the order they come, each for the
+whole timeout. A kept address that fails at once is forgotten and the name asked for again, once. TLS still
+gets the name, so the certificate is checked as before. glibc's resolver is set to repeat a name question
+after 1 s, 3 times a server, one question at a time (it waits 5 s as it comes); the log says what is in
+force at the start and at each Wi-Fi connection. Log lines `CrossPlay DNS ...` appear only for a lookup of
+1 s or more, a lookup that failed, or an address that did not connect; a slow request's `CrossPlay NET`
+lines gain one with the split of its connect time (`connect: name lookup 5012 ms (asked), TCP 31 ms to
+104.21.2.163, TLS 999 ms`).
+
 `crossplay_meterui.lua` draws the box. `MeterUI.run(task, opts)` runs the task in a Trapper subprocess,
 which writes a small progress file (`cache/crossplay-meter-*.txt`) that the box reads each second. When the
 box ends the subprocess (Skip, Stop, Cancel, a budget), it writes the request's log lines from that file
@@ -137,6 +151,10 @@ If News downloader no longer has `processFeedSource`, the refresh falls back to 
 Tests: `tools/crossplay/meter/run_test.sh` (pure logic, mutation-checked) and `tools/crossplay/meter/run_e2e.sh
 [SHOTS]` (headless KOReader against `slow_server.py`: Sync Books with Skip, a news refresh with a trickling
 feed cut at the budget, nothing due, a shelf request behind the box, a stall cancelled from the box).
+`tools/crossplay/dns/run_test.sh` (real sockets against `standin.py`, whose IPv6 side never takes a
+connection, and real lookups through glibc against `lostdns.py`, a name server that loses the first question
+for a name: 5 s as glibc comes, 1 s as set here) and `headless/names_test.lua` (the start, Wi-Fi events and
+the switch in a running KOReader).
 
 ## Device log
 
