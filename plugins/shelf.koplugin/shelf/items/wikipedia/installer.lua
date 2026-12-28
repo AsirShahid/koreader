@@ -31,6 +31,19 @@ Installer.__index = Installer
 Installer.HOST = "https://packs.ma-r-s.com/wikipedia/"
 Installer.CHUNK = 2 * 1024 * 1024
 Installer.HASH_SLICE = 8 * 1024 * 1024
+-- A slice that fails on the way (a timeout, a connection that dropped, a host that says it is busy) is tried again
+-- after each of these waits, in seconds: six tries over about two minutes, then the copy stops as it always did.
+-- Before 0.5.17 the first failed slice ended the whole copy (Asir, Dec 27: "I keep having it like stop while its
+-- downloading").
+Installer.RETRY_WAITS = { 2, 5, 10, 20, 30, 60 }
+-- A slice is never smaller than this when a retry shrinks it (see Job:retryLater).
+Installer.MIN_CHUNK = 256 * 1024
+
+local function log(...)
+    local ok, logger = pcall(require, "logger")
+    if ok and type(logger) == "table" and logger.info then logger.info("wikipedia:", ...) end
+end
+Installer.log = log
 Installer.MARKER_FILE = "copied.json"
 Installer.USER_AGENT = "KOReader-CrossPlay-Wikipedia"
 
@@ -43,6 +56,9 @@ function Installer.new(opts)
         root = opts.root,
         chunk = opts.chunk or Installer.CHUNK,
         timeout = opts.timeout or { 15, 60 },
+        retry_waits = opts.retry_waits or Installer.RETRY_WAITS,
+        min_chunk = opts.min_chunk or Installer.MIN_CHUNK,
+        now = opts.now or os.time,
     }, Installer)
 end
 
@@ -520,7 +536,9 @@ function Installer:start(m, tier_name, dir)
         inst = self, m = m, folder = folder, dir = dir, plan = plan, markers = markers,
         idx = 1, status = "working", message = "", done_bytes = 0, attempt = 0, part_size = 0,
         bytes_total = plan.bytes_total, started = os.time(), transferred = 0,
+        chunk = self.chunk, failures = 0, ok_run = 0,
     }, Job)
+    log("install started:", tier_name, string.format("%d files, %d of %d bytes to copy", #plan.steps, plan.bytes_to_copy, plan.bytes_total))
     -- Room for what is still to copy (a .part already on the card counts as copied), and what must stay free.
     local need = Installer.bytesNeeded(m, tier_name, folder) or plan.bytes_to_copy
     local keep = Installer.keepFree(tier_name)
@@ -556,11 +574,46 @@ function Job:partName() local s = self:current() return s and partName(s, self) 
 function Job:fail(message)
     self.status = "error"
     self.message = message
+    self.wait_until, self.retrying = nil, nil
+    local step = self.plan.steps[self.idx]
+    log("install ended with an error on", step and step.file or "-", string.format("(%d of %d bytes done):", self:bytesDone(), self.bytes_total), message)
     return "error"
 end
 
 function Job:stop()
     self.stop_requested = true
+end
+
+--- Seconds the screen should wait before the next step: what is left of a retry's wait, else 0.
+function Job:delay()
+    if not self.wait_until then return 0 end
+    return math.max(0, self.wait_until - self.inst.now())
+end
+
+--- Can a second try of the same slice help? A timeout, a connection that dropped, a host that is busy or
+-- overloaded: yes. A host that answers 404 or 403 or does not do ranges: no.
+local function transient(code)
+    if type(code) == "number" then return code == 408 or code == 425 or code == 429 or (code >= 500 and code <= 599) end
+    return not tostring(code):find("too much data", 1, true)
+end
+Installer.transient = transient
+
+--- A slice failed on the way: wait, then try again from where the part file ends, with a smaller slice (one that
+-- cannot finish inside the 60 s a request is given is never kept, so on a slow link a smaller one is what gets
+-- through; it grows back after a few good ones). Returns false when the tries are used up.
+function Job:retryLater(step, code)
+    self.failures = self.failures + 1
+    local waits = self.inst.retry_waits
+    local wait = waits[self.failures]
+    if not wait then return false end
+    self.chunk = math.max(math.min(self.inst.min_chunk, self.inst.chunk), math.floor(self.chunk / 2))
+    self.ok_run = 0
+    if wait > 0 then self.wait_until = self.inst.now() + wait end
+    self.retrying = { file = step.file, try = self.failures, of = #waits, wait = wait }
+    self.changed = true   -- the screen repaints at once to say so, not at its next second
+    self.message = string.format("The connection dropped. Trying again in %d s (%d of %d).", wait, self.failures, #waits)
+    log("install:", tostring(code), "on", step.file, string.format("at %d of %d bytes; try %d of %d in %d s, slice %d bytes", Pack.fileSize(self.folder .. "/" .. step.file .. ".part") or 0, step.bytes, self.failures, #waits, wait, self.chunk))
+    return true
 end
 
 function Job:finishFile(step)
@@ -600,9 +653,17 @@ function Job:step()
     if self.status ~= "working" then return self.status end
     if self.stop_requested then
         self.stop_requested = nil
+        self.wait_until, self.retrying = nil, nil
         self.status = "stopped"
         self.message = "Stopped. What was copied is kept; start again to continue."
+        log("install stopped by Stop at", string.format("%d of %d bytes", self:bytesDone(), self.bytes_total))
         return "stopped"
+    end
+    -- Waiting before a retry: nothing to do until the time is up (the screen asks Job:delay for how long).
+    if self.wait_until then
+        if self.inst.now() < self.wait_until then return "working" end
+        self.wait_until, self.retrying, self.message = nil, nil, ""
+        self.changed = true
     end
     local inst = self.inst
     local step = self.plan.steps[self.idx]
@@ -615,6 +676,7 @@ function Job:step()
         pcall(Installer.dropOtherBuilds, self.folder, Pack.fetchedKeyOf(self.m))
         self.status = "done"
         self.message = "Wikipedia is ready."
+        log("install done:", string.format("%d bytes", self.bytes_total))
         return "done"
     end
     local path = self.folder .. "/" .. step.file
@@ -649,7 +711,7 @@ function Job:step()
     self.part_size = math.min(have, step.bytes)
     if have < step.bytes then
         local first = have
-        local last = math.min(have + inst.chunk, step.bytes) - 1
+        local last = math.min(have + self.chunk, step.bytes) - 1
         mkdirs(dirname(path))
         -- The body is held in memory (one chunk) and written only once the status says it is the piece we asked
         -- for: an error page must never land in the part file. A host that ignores Range and starts sending the
@@ -680,13 +742,15 @@ function Job:step()
             return "working"
         end
         if code ~= 206 and code ~= 200 then
-            if type(code) == "number" then
-                return self:fail("The pack's host answered " .. code .. " for " .. step.file .. ".")
-            end
             if tostring(code):find("too much data", 1, true) then
                 return self:fail("The pack's host does not support partial downloads, so " .. step.file .. " cannot be copied here.")
             end
-            return self:fail("The connection dropped while copying " .. step.file .. ". What arrived is kept; start again to continue.")
+            -- A timeout, a dropped connection or a busy host: wait and try the same slice again before giving up.
+            if transient(code) and self:retryLater(step, code) then return "working" end
+            if type(code) == "number" then
+                return self:fail("The pack's host answered " .. code .. " for " .. step.file .. ".")
+            end
+            return self:fail("The connection dropped while copying " .. step.file .. ", and " .. self.failures .. " tries did not get through. What arrived is kept; start again to continue.")
         end
         local data = table.concat(body)
         local written = #data
@@ -702,6 +766,13 @@ function Job:step()
         end
         self.transferred = self.transferred + written
         self.part_size = Pack.fileSize(part) or 0
+        -- A good slice: the tries start over, and a slice that was made smaller grows back after a few in a row.
+        self.failures = 0
+        self.ok_run = self.ok_run + 1
+        if self.ok_run >= 6 and self.chunk < inst.chunk then
+            self.chunk = math.min(inst.chunk, self.chunk * 2)
+            self.ok_run = 0
+        end
         return "working"
     end
 

@@ -8,12 +8,14 @@ with HTTP Range support, and test controls.
     GET /test/log               the log, as a JSON list
     GET /test/corrupt?path=P&times=N   flip one byte in the first N answers for P (a part arriving damaged)
     GET /test/delay?prefix=P&seconds=S  answer every request for a path containing P S seconds late (0: no more)
+    GET /test/drop?prefix=P&times=N     close the connection without an answer to the next N requests for a path containing P
     GET /test/quit              stop
 Exits by itself after 10 minutes.
 """
 import json
 import os
 import re
+import socket
 import sys
 import threading
 import time
@@ -25,6 +27,7 @@ ROOT = os.path.abspath(sys.argv[2])
 LOG = []
 CORRUPT = {}
 DELAY = {}
+DROP = {}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -56,6 +59,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "test/delay":
             DELAY[q["prefix"][0]] = float(q.get("seconds", ["0"])[0])
             return self.reply(200, b"ok")
+        if path == "test/drop":
+            DROP[q["prefix"][0]] = int(q.get("times", ["1"])[0])
+            return self.reply(200, b"ok")
         if path == "test/quit":
             self.reply(200, b"bye")
             threading.Thread(target=lambda: os._exit(0)).start()
@@ -64,6 +70,16 @@ class Handler(BaseHTTPRequestHandler):
         if not full.startswith(ROOT + os.sep) or not os.path.isfile(full):
             LOG.append("%s 404" % path)
             return self.reply(404, b"not found", "text/plain")
+        for p in [p for p, n in DROP.items() if p in path and n > 0]:
+            # A connection that dies without an answer, as a Wi-Fi that dropped does.
+            DROP[p] -= 1
+            LOG.append("%s dropped" % path)
+            self.close_connection = True
+            try:
+                self.request.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            return
         with open(full, "rb") as f:
             data = f.read()
         late = max([s for p, s in DELAY.items() if p in path] or [0])

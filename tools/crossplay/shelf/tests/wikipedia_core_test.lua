@@ -181,7 +181,9 @@ local CARD = TMP .. "/card"
 sh("rm -rf '" .. CARD .. "' && mkdir -p '" .. CARD .. "'")
 
 local function fakeInstaller(opts)
-    local inst = I.new{ root = CARD .. "/wikipedia", host = "http://host.test/wikipedia/", chunk = opts and opts.chunk or 40000 }
+    opts = opts or {}
+    local inst = I.new{ root = CARD .. "/wikipedia", host = "http://host.test/wikipedia/", chunk = opts.chunk or 40000,
+        retry_waits = opts.retry_waits or { 0, 0, 0 }, min_chunk = opts.min_chunk, now = opts.now }
     inst.requests = {}
     inst.corrupt = {}
     function inst:fetchText(url)
@@ -193,6 +195,13 @@ local function fakeInstaller(opts)
         local rng = req.headers and req.headers.Range
         self.requests[#self.requests + 1] = path .. " " .. (rng or "")
         if self.down then return "connection refused" end
+        -- A part's request that fails on the way: `faults` is a list taken one a request (a code, or a sentence such
+        -- as "timeout"), `fault_fn(n, path)` decides by the request's number.
+        if path:find("shards/", 1, true) then
+            if self.faults and #self.faults > 0 then return table.remove(self.faults, 1) end
+            local f = self.fault_fn and self.fault_fn(#self.requests, path)
+            if f then return f end
+        end
         local f = io.open(HOST .. "/" .. path, "rb")
         if not f then return 404 end
         local data = f:read("*a")
@@ -373,12 +382,14 @@ do
     T.eq(P.fileSize(CARD .. "/wikipedia/shards/001.blk"), nil, "a bad file is not kept")
     T.eq(P.fileSize(CARD .. "/wikipedia/manifest.json"), nil, "and no manifest is written")
 
-    -- Network down: a sentence, not a crash.
+    -- Network down: a sentence, not a crash. A failed slice is tried again after each wait, then the copy stops.
     inst = fakeInstaller()
     inst.down = true
     job = assert(inst:start(m, "all", ""))
     T.eq(run(job), "error", "a lost connection is an error")
     T.ok(job.message:find("connection dropped", 1, true) ~= nil, "it says the connection dropped: " .. job.message)
+    T.eq(#inst.requests, 4, "the first slice was asked for once and tried again after each of the three waits")
+    T.ok(job.message:find("4 tries", 1, true) ~= nil, "it says how many tries did not get through: " .. job.message)
 
     -- Room: anything bigger than the essentials keeps 1 GB free for books; the essentials only need to fit.
     local real_free = I.freeBytes
@@ -416,6 +427,87 @@ do
     local s = run(job)
     T.eq(s, "error", "a missing file is an error")
     T.ok(job.message:find("404", 1, true) ~= nil, "it names the host's answer: " .. job.message)
+end
+
+-- A slice that fails on the way is tried again, smaller, and the copy goes on (Asir, Dec 27: "I keep having it like
+-- stop while its downloading"; before, the first failed slice ended the whole copy) ---------------------------------------
+do
+    local m = assert(I.parseManifest(P.readWhole(HOST .. "/en/manifest.json")))
+    m.url = "http://host.test/wikipedia/en/manifest.json"
+    local function fresh() sh("rm -rf '" .. CARD .. "/wikipedia'") end
+    local function shardRequests(inst)
+        local n = 0
+        for _i, r in ipairs(inst.requests) do if r:find("shards/000.blk", 1, true) then n = n + 1 end end
+        return n
+    end
+
+    T.ok(I.transient("timeout") and I.transient("closed") and I.transient("connection refused"), "a timeout or a dropped connection is worth another try")
+    T.ok(I.transient(503) and I.transient(429) and I.transient(408) and I.transient(502), "so is a host that is busy")
+    T.ok(not I.transient(404) and not I.transient(403) and not I.transient("too much data"), "a host that says no, or ignores ranges, is not asked again")
+
+    -- Three slices in a row fail: the copy waits, asks again from where the part file ends, and finishes.
+    fresh()
+    local inst = fakeInstaller({ chunk = 4000, min_chunk = 1000 })
+    inst.faults = { "timeout", "closed", 503 }
+    local job = assert(inst:start(m, "essentials", ""))
+    T.eq(run(job, 3000), "done", "slices that failed on the way are tried again and the copy finishes (" .. tostring(job.message) .. ")")
+    T.ok(P.fileSize(CARD .. "/wikipedia/shards/000.blk") == m.shards[1].bytes and P.fileSize(CARD .. "/wikipedia/manifest.json") == #m.text,
+        "the part is whole (its checksum matched) and the manifest is written")
+    T.ok(shardRequests(inst) >= math.ceil(m.shards[1].bytes / 4000) + 3, "the part took its slices and three more for the three failures")
+    T.eq(job.failures, 0, "the tries start over after a good slice")
+    T.eq(job.chunk, 4000, "the slice the failures made smaller grew back after good ones")
+
+    -- A host that says 404 is not asked again.
+    fresh()
+    inst = fakeInstaller({ chunk = 4000 })
+    inst.faults = { 404 }
+    job = assert(inst:start(m, "essentials", ""))
+    T.eq(run(job, 3000), "error", "a 404 ends the copy")
+    T.ok(job.message:find("answered 404", 1, true) ~= nil, "and says so: " .. job.message)
+    T.eq(shardRequests(inst), 1, "the part was asked for once")
+
+    -- A host that stays busy: the tries run out and it says what the host answered.
+    fresh()
+    inst = fakeInstaller({ chunk = 4000 })
+    inst.faults = { 503, 503, 503, 503, 503 }
+    job = assert(inst:start(m, "essentials", ""))
+    T.eq(run(job, 3000), "error", "a host that stays busy ends the copy after the tries")
+    T.ok(job.message:find("answered 503", 1, true) ~= nil, "and says what it answered: " .. job.message)
+    T.eq(shardRequests(inst), 4, "the first ask and three tries")
+
+    -- A failure now and then, never more than one in a row, does not add up: the tries start over after each good slice.
+    fresh()
+    inst = fakeInstaller({ chunk = 4000, retry_waits = { 0 } })
+    local k = 0
+    inst.fault_fn = function() k = k + 1 if k % 2 == 1 then return "timeout" end end
+    job = assert(inst:start(m, "essentials", ""))
+    T.eq(run(job, 3000), "done", "one failure in every two slices never adds up to giving up (" .. tostring(job.message) .. ")")
+
+    -- The wait is real: nothing is asked until it is over, the screen can see it, and Stop answers during it.
+    fresh()
+    local now = 1000
+    inst = fakeInstaller({ chunk = 4000, retry_waits = { 5 }, now = function() return now end })
+    inst.faults = { "timeout" }
+    job = assert(inst:start(m, "essentials", ""))
+    local guard = 0
+    while not job.retrying and guard < 500 do job:step() guard = guard + 1 end
+    T.ok(job.retrying and job.retrying.file == "shards/000.blk" and job.retrying.wait == 5 and job.retrying.try == 1, "the screen can see a retry is waiting")
+    T.ok(job.message:find("Trying again in 5 s (1 of 1)", 1, true) ~= nil, "and what to say about it: " .. job.message)
+    T.eq(job:delay(), 5, "five seconds to wait")
+    local asked = #inst.requests
+    T.eq(job:step(), "working", "waiting is still working")
+    T.eq(#inst.requests, asked, "nothing is asked during the wait")
+    now = 1003
+    T.eq(job:delay(), 2, "two seconds left")
+    T.eq(job:step(), "working", "still waiting")
+    T.eq(#inst.requests, asked, "still nothing asked")
+    job:stop()
+    T.eq(job:step(), "stopped", "Stop answers during the wait")
+    T.eq(job:delay(), 0, "and the wait is gone")
+    -- A new copy continues from the part file once the connection is back.
+    inst = fakeInstaller({ chunk = 4000 })
+    job = assert(inst:start(m, "essentials", ""))
+    T.eq(run(job, 3000), "done", "starting again finishes (" .. tostring(job.message) .. ")")
 end
 
 -- Open the full pack now (both shards) and read like the app does --------------------------------------------------------------

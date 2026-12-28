@@ -55,7 +55,18 @@ local Installer = require("shelf/items/wikipedia/installer")
 local Event = require("ui/event")
 local UIManager = require("ui/uimanager")
 local Device = require("device")
+local SleepStatus = require("shelf/lib/sleepstatus")
 local real_middle
+
+-- CrossPlay's Wi-Fi saver: a copy holds it (as Sync everything does) so Wi-Fi is not switched off under it. The real
+-- one when the harness has it, else a stand-in with the same hold and release; either way `holds` says who holds.
+local okws, WIFISAVER = pcall(require, "crossplay_wifisaver")
+if not okws or type(WIFISAVER) ~= "table" or not WIFISAVER.hold then
+    WIFISAVER = { holds = {} }
+    function WIFISAVER.hold(k) WIFISAVER.holds[k] = (WIFISAVER.holds[k] or 0) + 1 end
+    function WIFISAVER.release(k) local n = (WIFISAVER.holds[k] or 0) - 1 WIFISAVER.holds[k] = n > 0 and n or nil end
+    package.loaded["crossplay_wifisaver"] = WIFISAVER
+end
 
 -- The Verta's Wi-Fi, for an article fetched when it is opened (items 164 and 165, Dec 27): on a reader with
 -- PocketBook's own Wi-Fi menu, crossplay_nativewifi asks "Turn on Wi-Fi?" first, as for Sync & update. The emulator
@@ -206,12 +217,31 @@ H.run({
         local job = S.inst.job
         if not (job.idx == 1 and (job.part_size or 0) >= 32000) then return "wait" end
         H.shot("wk-03-copying")
+        -- While a copy runs the reader is held awake and Wi-Fi on (Asir, Dec 27: "I keep having it like stop while its
+        -- downloading": the idle lock slept it after ten minutes and Wi-Fi went off with the sleep).
+        H.check("a copy holds the reader awake", SleepStatus.awake() == true)
+        H.check("and holds Wi-Fi on", WIFISAVER.holds.wikipedia_install == 1, tostring(WIFISAVER.holds.wikipedia_install))
+        -- The connection dies on the next two slices: the copy waits and tries again instead of ending.
+        curl("/test/drop?prefix=dict.zst&times=2")
         S.tick_delay = nil
+    end },
+    { 0.3, function()
+        if not (S.inst.stage == "copy" and S.inst.job.retrying) then return "wait" end
+        local job = S.inst.job
+        H.check("a dropped connection is waited out, not an end", S.inst.stage == "copy" and job.status == "working")
+        H.check("the screen says it is trying again", job.message:find("Trying again in 2 s (1 of 6)", 1, true) ~= nil, job.message)
+        H.check("the copy still holds the reader and Wi-Fi", SleepStatus.awake() == true and WIFISAVER.holds.wikipedia_install == 1)
+        H.shot("wk-03b-trying-again")
+        -- Stop answers during the wait.
         H.press("Stop")
     end },
     { 0.5, function()
         if S.inst.stage ~= "failed" then return "wait" end
         H.check("Stop leaves a stopped copy", S.inst.job.status == "stopped" and S.inst.message:find("Stopped", 1, true) ~= nil, S.inst.message)
+        H.check("the dropped slice was asked for", logCount("dict.zst dropped") >= 1)
+        H.check("a stopped copy lets the reader sleep again", SleepStatus.awake() == false)
+        H.check("and lets go of Wi-Fi", WIFISAVER.holds.wikipedia_install == nil, tostring(WIFISAVER.holds.wikipedia_install))
+        curl("/test/drop?prefix=dict.zst&times=0")
         local part = Pack.fileSize(CARD .. "/dict.zst.part")
         H.check("what arrived is kept as a part file", part ~= nil and part >= 32000 and part < 110000, part)
         H.check("no manifest yet", Pack.fileSize(CARD .. "/manifest.json") == nil)
@@ -221,6 +251,14 @@ H.run({
     { 0.5, function()
         if S.inst.stage ~= "done" then return "wait" end
         H.check("the essentials install finished", S.inst.job.status == "done", S.inst.message)
+        H.check("a finished copy lets the reader sleep again and lets go of Wi-Fi", SleepStatus.awake() == false and WIFISAVER.holds.wikipedia_install == nil)
+        -- The hold is balanced: letting go twice, or holding twice, is one hold.
+        S:installHold(true)
+        S:installHold(true)
+        H.check("holding twice is one hold", WIFISAVER.holds.wikipedia_install == 1 and SleepStatus.awake() == true)
+        S:installHold(false)
+        S:installHold(false)
+        H.check("letting go twice leaves none", WIFISAVER.holds.wikipedia_install == nil and SleepStatus.awake() == false)
         H.check("the resumed copy asked for the rest by range", logCount("dict.zst bytes=[1-9]") >= 1)
         H.check("the manifest is on the card", Pack.fileSize(CARD .. "/manifest.json") ~= nil)
         H.check("the second tier was not downloaded", logCount("shards/001") == 0)

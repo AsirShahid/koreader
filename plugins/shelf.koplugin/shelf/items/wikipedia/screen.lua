@@ -782,6 +782,7 @@ end
 
 function Wikipedia:enterInstall(want)
     if self.pack then self:saveState() end
+    self:installHold(false)
     self.packs = Pack.discover(self.root)
     self.inst = { stage = "langs", langs = nil, want = want }
     self:go("install")
@@ -905,26 +906,62 @@ function Wikipedia:installRun(tier_name)
     end
     inst.job, inst.tier, inst.stage, inst.message = job, tier_name, "copy", ""
     inst.painted_at = 0
+    self:installHold(true)
     self:go("install")
     self:installTick()
+end
+
+--- Keeps the reader from sleeping while a copy runs, and Wi-Fi from being switched off under it (Asir, Dec 27: "I
+-- keep having it like stop while its downloading"). A copy takes hours at the speeds of a phone hotspot, and
+-- nothing in it is a touch: the reader's idle lock (10 minutes) put it to sleep, Wi-Fi went off with the sleep, and
+-- the next slice failed. Held through SleepStatus (the idle lock and KOReader's auto-suspend both read it, as for a
+-- running Pomodoro) and CrossPlay's Wi-Fi saver (as Sync everything does); let go when the copy ends, the install
+-- screen is left or this screen closes. Safe to call twice either way.
+function Wikipedia:installHold(on)
+    local inst = self.inst
+    if not inst then return end
+    if on and not inst.held then
+        inst.held = true
+        pcall(function() require("shelf/lib/sleepstatus").set("wikipedia-install", { awake = true }) end)
+        local ok, WifiSaver = pcall(require, "crossplay_wifisaver")
+        if ok and type(WifiSaver) == "table" and WifiSaver.hold then pcall(WifiSaver.hold, "wikipedia_install") end
+        Installer.log("install: holding the reader awake and Wi-Fi on until it ends")
+    elseif not on and inst.held then
+        inst.held = nil
+        pcall(function() require("shelf/lib/sleepstatus").clear("wikipedia-install") end)
+        local ok, WifiSaver = pcall(require, "crossplay_wifisaver")
+        if ok and type(WifiSaver) == "table" and WifiSaver.release then pcall(WifiSaver.release, "wikipedia_install") end
+        Installer.log("install: the reader may sleep again")
+    end
+end
+
+function Wikipedia:onCloseWidget()
+    self:installHold(false)
+    return GameScreen.onCloseWidget(self)
 end
 
 function Wikipedia:installTick()
     local inst = self.inst
     if not inst or inst.stage ~= "copy" or not inst.job then return end
-    inst.timer = self:later(self.tick_delay or 0.02, function()
+    -- Waiting before a retry: look again once a second (Stop answers then), not every 20 ms.
+    local wait = inst.job.delay and inst.job:delay() or 0
+    inst.timer = self:later(wait > 0 and math.min(1, wait) or (self.tick_delay or 0.02), function()
         inst.timer = nil
         if inst.stage ~= "copy" or not inst.job then return end
         local job = inst.job
         local status = job:step()
         local now = os.time()
         if status == "working" then
-            if now ~= inst.painted_at then
+            -- Once a second, and at once when a retry starts or ends (the line under the bar changes).
+            local changed = job.changed
+            job.changed = nil
+            if now ~= inst.painted_at or changed then
                 inst.painted_at = now
                 self:refreshBody()
             end
             self:installTick()
         else
+            self:installHold(false)
             inst.stage = status == "done" and "done" or "failed"
             inst.message = job.message
             self:go("install")
@@ -1084,6 +1121,10 @@ function Wikipedia:paintInstall(bb, x, y, w, h)
                 left < 90 and string.format(_("%d seconds"), math.ceil(left)) or string.format(_("%d minutes"), math.ceil(left / 60)))
         end
         centered(bb, line, cx, bar_y + bar_h + Draw.S(16), w - Draw.S(60), { size = Draw.px2size(36), color = Draw.DARK })
+        if job.retrying then
+            -- The connection dropped and a retry is waiting: say so, so a pause is not read as a stall.
+            centered(bb, job.message, cx, bar_y + bar_h + Draw.S(70), w - Draw.S(60), { size = Draw.px2size(36), bold = true })
+        end
         centered(bb, _("Keep Wi-Fi on. Stop keeps what has arrived; start again to continue."), cx, y + h - Draw.S(110), w - Draw.S(60),
             { size = Draw.px2size(34), face = "serif", color = Draw.DARK })
     elseif inst.stage == "done" or inst.stage == "failed" then
