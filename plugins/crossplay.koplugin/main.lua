@@ -1290,6 +1290,13 @@ function CrossPlay:onFrontlightStateChanged()
     checkpoint(self, false)
 end
 
+-- A book's own saved "partial rendering: on" is turned off once when the reader's default is off (item 179,
+-- crossplay_reader_ux.lua). ReadSettings reaches this plugin after the reader's own modules and before ReaderReady,
+-- which is where KOReader would turn partial rendering on.
+function CrossPlay:onReadSettings(config)
+    pcall(ReaderUX.bookPartial, self.ui, config)
+end
+
 -- On PocketBook these also come when KOReader goes to the background (Home), so "sleep" covers both.
 -- Automatic Progress sync without "Connecting to Wi-Fi…" (crossplay_quietsync.lua). Installed when the book is
 -- ready: Progress sync loads after CrossPlay, and its own ReaderReady pull waits for the next tick.

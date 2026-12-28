@@ -68,4 +68,34 @@ function ReaderUX.install(Device)
     return true
 end
 
+--- Books read before the default existed keep partial rendering on (item 179).
+--- KOReader saves `partial_rerendering` in every book's own settings when the book closes, and a book's own
+--- value wins over the reader's default (readerrolling.lua onReadSettings). So rev 1's default (off, Dec 15)
+--- reached only books first opened after it. A book first opened before (The MVP Machine on Dec 11, A Court of
+--- Thorns and Roses on Dec 13, The Hot Hand on Dec 14) still read "on": a turn of the screen showed a rough
+--- first layout, then KOReader rendered the whole book in the background and, once he had been idle for 5 s,
+--- reloaded it "seamlessly", and the text moved under him (Asir, Dec 28: "the text shifted all of a sudden a few
+--- seconds after I stopped ... and started reading"; his log has the book opening again 10 to 28 s after every
+--- turn made inside those books, none inside Immune, first opened Dec 17).
+--- Once per book, when its settings are read: if the reader's default is off and the book says on, turn it off in
+--- the book (KOReader then saves that) and mark the book, so that the menu's "Enable partial renderings" later
+--- is his own choice and stays. The default itself is left alone when it is on (his own choice) or unset.
+function ReaderUX.bookPartial(ui, config, Device)
+    Device = Device or require("device")
+    if not Caps.has("pocketbook", Device) then return false end
+    local rolling = ui and ui.rolling
+    if not (rolling and type(config) == "table" and type(config.readSetting) == "function") then return false end
+    if G_reader_settings:readSetting("cre_partial_rerendering") ~= false then return false end
+    if config:readSetting("crossplay_partial_rev") ~= nil then return false end
+    config:saveSetting("crossplay_partial_rev", 1)
+    if not rolling.partial_rerendering then return false end
+    -- Only the flag: KOReader turns partial rendering on in the document at ReaderReady, from this flag. Asking the
+    -- document to switch it off now, while the book is still being read in, crashed crengine (headless: segfault).
+    rolling.partial_rerendering = false
+    local doc = ui.document
+    logger.info(string.format("CrossPlay READER UX: partial rendering was on in this book's own settings (saved before the default was off): now off, %s",
+        tostring(doc and doc.file or "?")))
+    return true
+end
+
 return ReaderUX

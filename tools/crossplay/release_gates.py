@@ -68,6 +68,12 @@ def jobs():
     # laid out again after the turn (its release is lost), and a hold kept down for a second turn.
     out.append(("headless hold_rotate_cases_test", [str(RUN), str(T / "headless/hold_rotate_cases_test.lua"), str(W / "hold_rotate_cases"), "260"],
                 {"KO_EXTRA_PLUGINS": str(TP / "bookshelf.koplugin")}))
+    # A book first opened before the Dec 15 default keeps partial rendering on in its own settings, and a turn of the
+    # screen then starts KOReader's background rendering and the seamless reload that moves the text (item 179). The
+    # control run shows the fixture does that with the step switched off; the other run is the step as shipped.
+    out.append(("headless partial_book_test control", [str(RUN), str(T / "headless/partial_book_test.lua"), str(W / "partial_book_control"), "240"],
+                {"PARTIAL_PHASE": "control"}))
+    out.append(("headless partial_book_test", [str(RUN), str(T / "headless/partial_book_test.lua"), str(W / "partial_book"), "240"], {}))
     out.append(("headless shelf_tweaks_test", [str(RUN), str(T / "headless/shelf_tweaks_test.lua"), str(W / "shelf_tweaks"), "90"],
                 {"KO_EXTRA_PLUGINS": str(TP / "bookshelf.koplugin")}))
     # HOOPS after a post lands back over what it was opened from (Bookshelf, the file browser's folder).
