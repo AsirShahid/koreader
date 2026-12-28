@@ -230,9 +230,9 @@ function Books.finishedGoesHome(page, ui)
                 and ui and ui.document and type(ui.onHome) == "function" then
             self.crossplay_went_home = true
             logger.info("CrossPlay BOOKS Before you go closed on a finished book: home screen")
-            UIManager:nextTick(function()
-                if ui.document then ui:onHome() end
-            end)
+            -- Close both windows in this paint cycle. Deferring Home exposes the last
+            -- page for a full e-ink refresh between Before you go and the shelf.
+            ui:onHome()
         end
     end
     return true

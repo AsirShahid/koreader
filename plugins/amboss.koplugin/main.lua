@@ -60,6 +60,54 @@ local function parseAmbossUrl(url)
     return eid, title
 end
 
+-- Each article is a separate EPUB. Share only the reading controls the user
+-- changes, never an article's place, annotations, medical CSS or image settings.
+local layoutKey = "amboss_article_layout_v1"
+local typeKeys = {
+    "font_size", "font_base_weight", "line_spacing", "h_page_margins",
+    "t_page_margin", "b_page_margin", "sync_t_b_page_margins", "render_dpi",
+    "word_spacing", "word_expansion", "font_kerning", "font_hinting", "font_gamma",
+}
+local alignmentKeys = {
+    "text_align_most_left", "text_align_all_left", "text_align_most_justify", "text_align_all_justify",
+}
+
+local function articleLayout(ui)
+    local config = ui.config.configurable
+    local layout = { font_face = ui.font.font_face, hyphenation = ui.typography.hyphenation, alignment = {} }
+    for _, key in ipairs(typeKeys) do layout["copt_" .. key] = config[key] end
+    local tweaks = ui.styletweak.doc_tweaks or {}
+    for _, id in ipairs(alignmentKeys) do layout.alignment[id] = tweaks[id] end
+    return util.tableDeepCopy(layout)
+end
+
+local function restoreLayout(ds, layout)
+    for _, key in ipairs(typeKeys) do
+        local name = "copt_" .. key
+        if layout[name] ~= nil then ds:saveSetting(name, util.tableDeepCopy(layout[name])) end
+    end
+    if layout.font_face then ds:saveSetting("font_face", layout.font_face) end
+    if layout.hyphenation ~= nil then ds:saveSetting("hyphenation", layout.hyphenation) end
+    if layout.alignment then
+        local tweaks = util.tableDeepCopy(ds:readSetting("style_tweaks") or {})
+        for _, id in ipairs(alignmentKeys) do tweaks[id] = layout.alignment[id] end
+        ds:saveSetting("style_tweaks", tweaks)
+    end
+end
+
+function Amboss:onSaveSettings()
+    if not self.article_layout_start then return end
+    local now = articleLayout(self.ui)
+    local shared = G_reader_settings:readSetting(layoutKey) or {}
+    for key, value in pairs(now) do
+        if not util.tableEquals(value, self.article_layout_start[key]) then
+            shared[key] = util.tableDeepCopy(value)
+            G_reader_settings:saveSetting(layoutKey, shared)
+        end
+    end
+    self.article_layout_start = now
+end
+
 function Amboss:init()
     pcall(Store.applyOneTimeDefaults)
     self:onDispatcherRegisterActions()
@@ -67,6 +115,23 @@ function Amboss:init()
         self.ui.menu:registerToMainMenu(self)
     end
 
+    local ui = self.ui
+    if ui and ui.document and ui.rolling and ui.config and ui.font and ui.styletweak and ui.typography
+            and Store.isAmbossPath(ui.document.file) then
+        self.article_layout = true
+        local layout = G_reader_settings:readSetting(layoutKey)
+        if type(layout) == "table" then
+            -- DocSettingTweak replaces new articles' settings during DocSettingsLoad.
+            -- Apply afterwards, before ReaderConfig and the first layout pass. This
+            -- hook belongs to this reader instance only, and runs just once.
+            local read = ui.config.onReadSettings
+            ui.config.onReadSettings = function(config, ds, ...)
+                config.onReadSettings = read
+                restoreLayout(ds, layout)
+                return read(config, ds, ...)
+            end
+        end
+    end
     -- Reader hooks (guarded because plugins also load in FileManager / Bookshelf)
     if self.ui and self.ui.link then
         self:installLinkHook()
@@ -135,6 +200,7 @@ function Amboss:onReaderReady()
     if not (self.ui and self.ui.document and Store.isAmbossPath(self.ui.document.file)) then
         return
     end
+    if self.article_layout then self.article_layout_start = articleLayout(self.ui) end
     if self.ui.doc_settings and self.ui.doc_settings:readSetting("copt_nightmode_images") ~= 0 then
         self.ui.doc_settings:saveSetting("copt_nightmode_images", 0)
     end

@@ -95,6 +95,16 @@ local GROUP = "BMD · Unit 1"
 local ONE, TWO = "Fixture article one", "Fixture article two"
 local MARKED = "the afternoon light moved slowly"
 local BS, Store, shelf
+local chosenSize, chosenSpacing, originalDefault
+local exposed = 0
+local function watchExit()
+    local ui = ReaderUI.instance
+    local paint = ui.paintTo
+    ui.paintTo = function(self, ...)
+        if top() == self then exposed = exposed + 1 end
+        return paint(self, ...)
+    end
+end
 local redraws = 0
 local function pathOf(title) return Store.booksDir() .. "/AMBOSS/BMD/Unit 1/" .. title .. "--r1.epub" end
 local function sidecar(title)
@@ -211,6 +221,17 @@ step(8, function()
     local ui = ReaderUI.instance
     check("article one is open", ui and ui.document and ui.document.file == pathOf(ONE), topName())
     local doc = ui.document
+    originalDefault = G_reader_settings:readSetting("copt_font_size")
+    chosenSize = doc.configurable.font_size == 26 and 25 or 26
+    chosenSpacing = doc.configurable.line_spacing == 120 and 115 or 120
+    ui:handleEvent(Event:new("SetFontSize", chosenSize))
+    ui:handleEvent(Event:new("SetLineSpace", chosenSpacing))
+    doc.configurable.h_page_margins = { 17, 17 }
+    ui:handleEvent(Event:new("SetPageHorizMargins", { 17, 17 }))
+    ui:handleEvent(Event:new("SetFontBaseWeight", 1))
+    ui.styletweak:onToggleStyleTweak({ "text_align_most_left", true }, nil, true)
+    check("article type changed in the reader", doc.configurable.font_size == chosenSize
+        and doc.configurable.line_spacing == chosenSpacing)
     check("... with its glossary hidden, as AMBOSS books are set up", doc:hasHiddenFlows() == true)
     local pages = articlePages(doc)
     info(string.format("article one: %d pages in the file, %d of them the article", doc:getPageCount(), #pages))
@@ -237,10 +258,13 @@ step(2.5, function()
 end)
 step(1.5, function()
     local p = page()
+    if p then watchExit() end
     if p then tapOn(p, "close") end
 end)
 step(4, function()
     if not backOnList("finished", true) then return end
+    check("[X] no last page exposed on exit", exposed == 0, tostring(exposed))
+    exposed = 0
     shot("02-after-finishing")
     local pct, st = sidecar(ONE)
     info(string.format("article one's settings: percent_finished %.3f, status %s; the shelf draws: %s; the list was drawn again %d time(s)",
@@ -273,6 +297,13 @@ step(8, function()
     check("article two is open", ui and ui.document and ui.document.file == pathOf(TWO), topName())
     local doc = ui.document
     local pages = articlePages(doc)
+    check("article type carried to the next article", doc.configurable.font_size == chosenSize
+        and doc.configurable.line_spacing == chosenSpacing,
+        tostring(doc.configurable.font_size) .. " / " .. tostring(doc.configurable.line_spacing))
+    check("article margins, weight and alignment follow too", doc.configurable.h_page_margins[1] == 17
+        and doc.configurable.font_base_weight == 1 and ui.styletweak:isTweakEnabled("text_align_most_left"))
+    check("medical images stay uninverted", doc.configurable.nightmode_images == 0)
+    check("the global font setting for books is unchanged", G_reader_settings:readSetting("copt_font_size") == originalDefault)
     local at = math.max(2, math.floor(#pages / 2))
     half = at / #pages
     info(string.format("article two: %d pages in the file, %d of them the article; going to its page %d = %.0f%%",
@@ -299,6 +330,7 @@ step(8, function()
     clearNotices()
     local ui = ReaderUI.instance
     check("article one is open, at its last page", ui and ui.document and ui.document.file == pathOf(ONE), topName())
+    check("same type when reopening an article", ui.document.configurable.font_size == chosenSize)
     local q = queued(TWO)
     check("article two is queued as it was left: reading, 50%", q ~= nil and q.status == "reading" and near(q.percent_read, half),
         tostring(q and q.status) .. " " .. tostring(q and q.percent_read))
@@ -354,10 +386,12 @@ step(2.5, function()
     check("[buttons] ... and the article is marked finished by that press", type(s) == "table" and s.status == "complete",
         tostring(type(s) == "table" and s.status))
     shot("05-forward-marked-the-article-finished")
+    watchExit()
     press("RPgFwd")
 end)
 step(4, function()
     if not backOnList("[buttons] forward again", true) then return end
+    check("[buttons] no last page exposed between Before you go and shelf", exposed == 0, tostring(exposed))
     shot("06-forward-closed-the-article")
     local two = itemNamed(shelf, TWO)
     check("[buttons] the list says article two is finished, at 100%", two ~= nil and two.status == "finished"
