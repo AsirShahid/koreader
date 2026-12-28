@@ -262,6 +262,46 @@ function Store.applyOneTimeDefaults()
         G_reader_settings:saveSetting("style_tweaks_in_dispatcher", disp)
     end
 
+    -- Room for two-digit numbers in the Contents list of an AMBOSS book (Asir, Dec 23 and Dec 27: "10." and "11."
+    -- lose their first digit at the left edge of the Verta). The book's own stylesheet gives every list 1.25em on
+    -- the left, and crengine draws the number outside the list, in that room; "10." does not fit, and with a small
+    -- page margin its first digit falls off the screen. A style tweak, so no book is rebuilt or sent again: its
+    -- selector is the Contents heading of the AMBOSS builds (h2#visible-contents) and the list right after it, so a
+    -- book from anywhere else is not touched even though the tweak is on for all books. Ours: written again when it
+    -- differs. Switched on once; if it is switched off in the menu later, it stays off.
+    local ok_ln, err_ln = pcall(function()
+        local LIST_FIX = "List_numbers_room.css"
+        local list_css = table.concat({
+            "/* AMBOSS: room for two-digit numbers in the Contents list (the book's own 1.25em fits one digit). */",
+            "h2#visible-contents + ol { margin-left: 2.2em !important; }",
+        }, "\n") .. "\n"
+        local lp = st_dir .. "/" .. LIST_FIX
+        local cur = io.open(lp, "rb")
+        local have = cur and cur:read("*a")
+        if cur then cur:close() end
+        if have ~= list_css then
+            local fh = assert(io.open(lp, "wb"))
+            fh:write(list_css)
+            fh:close()
+            changed = true
+        end
+        if not G_reader_settings:readSetting("amboss_defaults_v3") then
+            local gt = G_reader_settings:readSetting("style_tweaks")
+            if type(gt) ~= "table" then
+                -- KOReader's own defaults stand in until a book has been closed once and saved its table.
+                local okc, CssTweaks = pcall(require, "ui/data/css_tweaks")
+                gt = util.tableDeepCopy(okc and type(CssTweaks) == "table" and CssTweaks.DEFAULT_GLOBAL_STYLE_TWEAKS or {})
+            end
+            if gt[LIST_FIX] == nil then gt[LIST_FIX] = true end
+            G_reader_settings:saveSetting("style_tweaks", gt)
+            G_reader_settings:saveSetting("amboss_defaults_v3", true)
+            changed = true
+        end
+    end)
+    if not ok_ln then
+        require("logger").warn("AMBOSS: the Contents list tweak could not be set up:", tostring(err_ln))
+    end
+
     if already_v1 and G_reader_settings:readSetting("amboss_defaults_v2") then
         if changed then G_reader_settings:flush() end
         return changed
