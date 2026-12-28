@@ -297,6 +297,8 @@ function Amboss:installLinkHook()
                     end
                 end
             end
+            -- study_reader marks this link while its related-article popup is up.
+            link_self._study_link = type(link) == "table" and link or nil
             return orig_onGotoLink(link_self, link, neglect_current_location, allow_footnote_popup)
         end
     end

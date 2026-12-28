@@ -340,6 +340,23 @@ H.run({
         H.shot("rs-10b-books-filtered")
         H.check("filter Reading leaves only The Current Read (and 1 short)", tapHit("bfilter:reading") and S.rows_cache.listed == 1 and S:bookRows()[1].id == CURRENT, S.rows_cache.listed)
         H.check("filter Finished shows the 14 finished titles", tapHit("bfilter:finished") and S.rows_cache.listed == 14 and #S:bookRows() == 14, S.rows_cache.listed)
+        H.check("filter Articles shows only the two articles", tapHit("bfilter:articles") and S.rows_cache.listed == 2
+            and S:bookRows()[1].article and S:bookRows()[2].article, S.rows_cache.listed)
+        H.shot("rs-10d-books-articles")
+        local split = S:kindsRight({ { secs = 3900 }, { secs = 2400, article = true } }, 2000, "Read this day")
+        H.check("a list's heading says the time in books and in articles", split == "1h 5m books · 40m articles", split)
+        -- Today with a book and an article: the Today card says how the time split (a narrow card takes the short form).
+        local saved_today = S.period_cache.today
+        S.period_cache.today = { books = { { secs = 3900 }, { secs = 2400, article = true } } }
+        S:goTo({ tab = "overview" })
+        H.shot("rs-10e-overview-split")
+        local Dr = require("shelf/lib/draw")
+        local narrow_w = Dr.textSize("incl. 40m articles", { size = Dr.px2size(Dr.S(15)) }) + 2 * Dr.S(9) + 4
+        local wide_sub, narrow_sub = S:kindsSub("today", 2000), S:kindsSub("today", narrow_w)
+        H.check("the Today card splits books and articles, short when narrow", wide_sub == "1h 5m books · 40m articles"
+            and narrow_sub == "incl. 40m articles", tostring(wide_sub) .. " / " .. tostring(narrow_sub))
+        S.period_cache.today = saved_today
+        S:goTo({ tab = "books" })
         H.check("sort Most time orders longest first (Dune 50m before Moby-Dick 30m)", tapHit("bfilter:all") and tapHit("bsort:time") and S:bookRows()[1].id == CURRENT
             and S:bookRows()[2].id == 1 and S:bookRows()[15].id == 2, S:bookRows()[2].title)
         H.shot("rs-10c-books-sorted-time")

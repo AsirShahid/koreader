@@ -321,10 +321,41 @@ end
 --- statistics write as "N/A"; a book names who wrote it. Reading an article to its last page is not finishing a
 --- book (Asir, Dec 17, of "6 books finished": "I'd say they were mostly articles"). An article that does name
 --- its writer is taken for a book: the statistics hold nothing else to tell them apart by (page counts change
---- with the font).
+--- with the font). A Rads lesson names Radiology Objectives (Asir, Dec 28: "The stats page has rads articles as
+--- books?").
+local ARTICLE_AUTHORS = { [""] = true, ["n/a"] = true, ["amboss"] = true, ["radiology objectives"] = true }
 function Core.isArticle(authors)
     local a = type(authors) == "string" and cleaned(authors):lower() or ""
-    return a == "" or a == "n/a" or a == "amboss"
+    return ARTICLE_AUTHORS[a] == true
+end
+
+--- Rows holding `secs` and `article`, added up apart: { book_secs, article_secs, books, articles }.
+function Core.kinds(list)
+    local k = { book_secs = 0, article_secs = 0, books = 0, articles = 0 }
+    for _i, b in ipairs(list or {}) do
+        if b.article then
+            k.article_secs, k.articles = k.article_secs + (b.secs or 0), k.articles + 1
+        else
+            k.book_secs, k.books = k.book_secs + (b.secs or 0), k.books + 1
+        end
+    end
+    return k
+end
+
+--- "1h 5m books · 40m articles" when both had a minute or more, else nil (Asir, Dec 28: "it should be easier to
+--- differentiate between article and book stats"). `short`: "incl. 40m articles", for a narrow card.
+function Core.kindsTime(k, short)
+    if not k or k.book_secs < 60 or k.article_secs < 60 then return nil end
+    if short then return string.format("incl. %s articles", Core.shortDuration(k.article_secs)) end
+    return string.format("%s books · %s articles", Core.shortDuration(k.book_secs), Core.shortDuration(k.article_secs))
+end
+
+--- "3 books · 2 articles", "1 book", "4 articles"; nil for none.
+function Core.kindsCount(k)
+    local parts = {}
+    if k.books > 0 then parts[#parts + 1] = k.books == 1 and "1 book" or string.format("%d books", k.books) end
+    if k.articles > 0 then parts[#parts + 1] = k.articles == 1 and "1 article" or string.format("%d articles", k.articles) end
+    return #parts > 0 and table.concat(parts, " · ") or nil
 end
 
 --- "2 books finished", "5 articles finished", "1 book, 5 articles finished"; nil when both are 0. `short`: where

@@ -83,18 +83,27 @@ local function test()
         end
         shot("front")
         local pos=ui.document:getXPointer()
-        local function preview(url,name)
-            ui.link:onGotoLink({xpointer=url},false,true)
+        local FW=require("ui/widget/footnotewidget")
+        local function preview(url,name,hint)
+            ui.link:onGotoLink({xpointer=url,from_xpointer=pos},false,true)
             local w=U._window_stack[#U._window_stack].widget
             U:forceRePaint()
-            check(name.." bottom sheet",w.name=="study_preview" and math.abs(w.frame.dimen.y-Screen:getHeight()/2)<20)
+            local dm=w.container and w.container.dimen
+            check(name.." footnote popup",getmetatable(w)==FW and w.name=="study_preview")
+            check(name.." at the bottom, a third at most",dm~=nil and dm.y+dm.h==Screen:getHeight() and dm.h<=math.ceil(Screen:getHeight()/3)+2)
+            check(name.." link mark taken",ui.link._study_link==nil)
+            if hint then check(name.." says what a swipe does",w.html~=nil and w.html:find(hint,1,true)~=nil)
+            else check(name.." offers nothing to open",w.follow_callback==nil) end
             if w.name=="study_preview" then shot(name);w:onClose() elseif w~=ui then U:close(w) end
             check(name.." kept place", Reader.instance==ui and ui.document:getXPointer()==pos)
         end
         preview("https://radiology.asir.dev/#l01","rads")
-        preview("amboss://article/A1?title=Example","study")
+        preview("amboss://article/A1?title=Example","study","Swipe left to open the article")
         preview("https://example.org/source","reference")
-        preview("amboss://article/A2?title=Missing","context")
+        preview("amboss://article/A2?title=Missing","context","Swipe left to ask for it at the next sync")
+        local SR=require("study_reader")
+        local html=SR.popupHtml("A<b>","x & y\n\nz",nil,nil)
+        check("popup text escaped, a paragraph each",html:find("A&lt;b&gt;",1,true)~=nil and html:find("<p>x &amp; y</p><p>z</p>",1,true)~=nil)
         local defs=ui.dictionary:startSdcv("shadow", nil, false)
         check("radiology definition first",defs and defs[1] and defs[1].dict=="Radiology")
         local d=ui.dictionary
@@ -103,9 +112,13 @@ local function test()
         check("native popup without StarDict",win and win.results[1].dict=="Radiology")
         if win then shot("dictionary");win:onClose() end
         ui.link:onGoToExternalLink("amboss://article/A1?title=Example")
+        local tapped=U._window_stack[#U._window_stack].widget
+        local okt=pcall(tapped.onTapClose,tapped,nil,{ges="tap",pos=require("ui/geometry"):new{x=math.floor(Screen:getWidth()/2),y=20,w=0,h=0}})
+        check("a tap above it closes it",okt and U._window_stack[#U._window_stack].widget~=tapped and Reader.instance==ui)
+        ui.link:onGoToExternalLink("amboss://article/A1?title=Example")
         local sheet=U._window_stack[#U._window_stack].widget
-        check("open action",sheet.buttons_table[1][2].text=="Open article")
-        sheet.buttons_table[1][2].callback()
+        check("open action",sheet.follow_callback~=nil)
+        sheet:onSwipeFollow(nil,{direction="west"})
         U:scheduleIn(3, function()
             check("explicit open",Reader.instance.document.file==root.."/AMBOSS/Class/a.epub")
             shot("class")

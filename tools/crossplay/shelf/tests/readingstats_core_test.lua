@@ -554,6 +554,14 @@ do
     -- Books and articles.
     T.ok(Core.isArticle("AMBOSS") and Core.isArticle(" amboss ") and Core.isArticle("N/A") and Core.isArticle("") and Core.isArticle(nil),
         "an article: AMBOSS wrote it, or nobody is named")
+    T.ok(Core.isArticle("Radiology Objectives") and Core.isArticle(" radiology objectives "), "a Rads lesson (Radiology Objectives) is an article")
+    local kk = Core.kinds({ { secs = 3900, article = false }, { secs = 2400, article = true }, { secs = 30, article = true } })
+    T.eq({ kk.book_secs, kk.article_secs, kk.books, kk.articles }, { 3900, 2430, 1, 2 }, "kinds adds up books and articles apart")
+    T.eq(Core.kindsTime(kk), "1h 5m books · 40m articles", "kindsTime: both")
+    T.eq(Core.kindsTime(kk, true), "incl. 40m articles", "kindsTime: short")
+    T.eq(Core.kindsCount(kk), "1 book · 2 articles", "kindsCount")
+    T.eq(Core.kindsTime(Core.kinds({ { secs = 600, article = true } })), nil, "only articles: no split")
+    T.eq(Core.kindsCount(Core.kinds({})), nil, "nothing: no count")
     T.ok(not Core.isArticle("Ben Cohen") and not Core.isArticle("Maas, Sarah J.") and not Core.isArticle("Amboss Verlag"),
         "a book names who wrote it")
     T.eq(Core.finishedText(0, 0), nil, "nothing finished: no text")

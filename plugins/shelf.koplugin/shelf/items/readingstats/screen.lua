@@ -47,11 +47,11 @@ local Stats = GameScreen:extend{
     start = nil, -- { tab = "overview" | "calendar" | "day" | "books" | "book" | "totals", day = n, book = id }
     rules = _([[Reading Stats is the one place for your reading numbers. They come from KOReader's Statistics plugin, so only reading done with Statistics turned on is counted. Time your X4 Pro sent to the sync server is counted too once it has been brought in.
 
-Overview: today, this week (Sunday through today) and your streak, the minutes read each day for the last two weeks (black bars are this week, grey bars last week, dashed line the daily average), the book you are reading with the time left at your own pace in it, and this month, this year and all time. Tap any card to open its breakdown.
+Overview: today, this week (Sunday through today) and your streak, the minutes read each day for the last two weeks (black bars are this week, grey bars last week, dashed line the daily average), the book you are reading with the time left at your own pace in it, and this month, this year and all time. When you read both books and articles, Today and This week say how the time split between them, and so does the heading over what you read in a day or a period. Tap any card to open its breakdown.
 
 Calendar: a month at a time. The darker a day, the longer you read. Tap the arrows to change month (and Today to jump back to this month), and a day to see its hours and what you read, the longest read first. When a list does not all fit, its last line shows the rest: tap it.
 
-Books: everything with reading time, books and articles alike. Filter by All, Books, Reading or Finished, and sort by Recent or Most time. An article is anything from AMBOSS or News, or with no author named; articles are marked Article and are counted apart from books when they are finished. Tap a book to see it in full: progress, time read and left, your pace, and its own reading timeline (the last two weeks for recent reads, or the days or months you read it for older ones). Open book (or a tap on its title) opens it in the reader; for the book you are reading it says Back to reading. All books goes back to the list, and the arrows beside it go to the next and the previous book. Things read for under a minute are added up in one row at the end of the list.
+Books: everything with reading time, books and articles alike. Filter by All, Books, Articles, Reading or Finished, and sort by Recent or Most time. An article is anything from AMBOSS, Rads or News, or with no author named; articles are marked Article and are counted apart from books when they are finished. Tap a book to see it in full: progress, time read and left, your pace, and its own reading timeline (the last two weeks for recent reads, or the days or months you read it for older ones). Open book (or a tap on its title) opens it in the reader; for the book you are reading it says Back to reading. All books goes back to the list, and the arrows beside it go to the next and the previous book. Things read for under a minute are added up in one row at the end of the list.
 
 Totals: every period side by side, your records (tap a record to jump to that day, month or finished list), and when you read — switch between Hours (last 90 days) and Days of the week. Tap a period to open it: how many days you read and your best one, a bar for each day (a week or a month) or each month (a year or all time), and what you read in it with the time each took. Tap a bar to open that day or month in the Calendar, and a title to open it in Books. All periods goes back to the table.
 
@@ -229,6 +229,10 @@ end
 function Stats:currentBook()
     if not self.data then return nil end
     if self.open_id then return self:bookById(self.open_id) end
+    -- Nothing open: the book read last, not an article looked at since.
+    for _i, b in ipairs(self.data.books) do
+        if not b.article then return b end
+    end
     return self.data.books[1]
 end
 
@@ -238,6 +242,7 @@ function Stats:matchesBookFilter(b)
     if f == "all" then return true end
     local is_done = b.finished ~= nil and (b.progress or 0) >= 1 and not b.open
     if f == "books" then return not b.article end
+    if f == "articles" then return b.article == true end
     if f == "reading" then return not b.article and not is_done end
     if f == "finished" then return is_done end
     return true
@@ -1083,6 +1088,29 @@ function Stats:paintNowCard(bb, x, y, w, h)
     end)
 end
 
+--- A card's small line for a period: the time in books and in articles when both were read and it fits, else nil.
+function Stats:kindsSub(key, w)
+    local det = self:periodDetail(key)
+    if not det then return nil end
+    local k = Core.kinds(det.books)
+    for _i, s in ipairs({ Core.kindsTime(k), Core.kindsTime(k, true) }) do
+        if Draw.textSize(s, { size = F(15) }) <= w - 2 * Draw.S(9) then return s end
+    end
+    return nil
+end
+
+--- The right of a list's heading: time in books and in articles when both were read and it fits beside `head`,
+--- else how many of each, else how many titles.
+function Stats:kindsRight(books, w, head)
+    if #books == 0 then return nil end
+    local room = w - Draw.textSize(head, { size = F(19), bold = true }) - Draw.S(16)
+    local k = Core.kinds(books)
+    for _i, s in ipairs({ Core.kindsTime(k) or false, Core.kindsCount(k) or false }) do
+        if s and Draw.textSize(s, { size = F(18) }) <= room then return s end
+    end
+    return #books == 1 and _("1 title") or string.format(_("%d titles"), #books)
+end
+
 function Stats:paintOverview(bb, x, y, w, h)
     local d, t, P, R = self.data, self.data.tally, self.periods, self.records
     local wide = w > h * 1.2
@@ -1093,11 +1121,12 @@ function Stats:paintOverview(bb, x, y, w, h)
     local cw = math.floor((left_w - 2 * GAP) / 3)
 
     local function cards(cy)
-        local today_sub = (P.today.secs < Core.COUNTED_SECONDS and t:streak() > 0) and _("read to keep streak") or pagesText(P.today.pages)
+        local today_sub = (P.today.secs < Core.COUNTED_SECONDS and t:streak() > 0) and _("read to keep streak")
+            or self:kindsSub("today", cw) or pagesText(P.today.pages)
         self:paintCard(bb, colx, cy, cw, card_h, _("TODAY"), Core.durationText(P.today.secs), today_sub,
             P.today.secs >= Core.COUNTED_SECONDS)
         self:paintCard(bb, colx + cw + GAP, cy, cw, card_h, _("THIS WEEK"), Core.durationText(t:weekSeconds()),
-            pagesText(P.week.pages), true)
+            self:kindsSub("week", cw) or pagesText(P.week.pages), true)
         local best = R.longest and R.longest.len or 0
         local streak_sub = best > 0 and string.format(_("best %s"), daysText(best)) or ""
         local streak_w = left_w - 2 * (cw + GAP)
@@ -1566,7 +1595,7 @@ function Stats:paintDay(bb, x, y, w, h)
     if not wide then list_y = cy + Draw.S(22) + hours_h + Draw.S(14) end
 
     local books = det and det.books or {}
-    heading(bb, _("Read this day"), list_x, list_y, list_w, #books > 0 and (#books == 1 and _("1 title") or string.format(_("%d titles"), #books)) or nil)
+    heading(bb, _("Read this day"), list_x, list_y, list_w, self:kindsRight(books, list_w, _("Read this day")))
     local ry = list_y + HEAD_H + 2
     local twelve = twelveHour()
     local chev = Draw.S(26)
@@ -1623,6 +1652,7 @@ function Stats:paintBooks(bb, x, y, w, h)
     local filters = {
         { id = "all", label = _("All") },
         { id = "books", label = _("Books") },
+        { id = "articles", label = _("Articles") },
         { id = "reading", label = _("Reading") },
         { id = "finished", label = _("Finished") },
     }
@@ -1664,6 +1694,7 @@ function Stats:paintBooks(bb, x, y, w, h)
     local ry = fbar_y + FILTER_H
     if #rows == 0 then
         local empty = filter == "reading" and _("Nothing in progress right now")
+            or (filter == "articles" and _("No articles read yet"))
             or (filter == "finished" and _("Nothing finished yet") or _("None yet"))
         Draw.text(bb, empty, colx, ry + Draw.S(18), { size = F(22), color = SOFT })
         return
@@ -2086,8 +2117,8 @@ function Stats:paintPeriod(bb, x, y, w, h)
     end
 
     local books = det and det.books or {}
-    heading(bb, single and _("Read this day") or _("Read in this period"), list_x, list_y, list_w,
-        #books > 0 and (#books == 1 and _("1 title") or string.format(_("%d titles"), #books)) or nil)
+    local list_head = single and _("Read this day") or _("Read in this period")
+    heading(bb, list_head, list_x, list_y, list_w, self:kindsRight(books, list_w, list_head))
     local ry = list_y + HEAD_H + 2
     if #books == 0 then
         Draw.text(bb, _("Nothing read"), list_x, ry + Draw.S(14), { size = F(20), color = SOFT })
