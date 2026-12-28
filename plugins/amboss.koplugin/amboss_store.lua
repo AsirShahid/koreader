@@ -54,6 +54,10 @@ function Store.ambossDir()
     return Store.booksDir() .. "/AMBOSS"
 end
 
+function Store.isRadRel(rel)
+    return type(rel) == "string" and rel:match("^AMBOSS/Radiology/") ~= nil
+end
+
 function Store.isAmbossPath(filepath)
     if type(filepath) ~= "string" or filepath == "" then return false end
     local base = Store.ambossDir()
@@ -143,8 +147,52 @@ function Store.loadPlan()
     })
 end
 
+-- Personal thumbnails stay in the plugin cache, never in the EPUB or its sidecar.
+local function coverFile(dir, id)
+    if type(id) ~= "string" or #id > 90 or not id:match("^[%w_-]+$") then return end
+    -- The reader's FAT filesystem folds case, but article IDs are case-sensitive.
+    return dir .. "/" .. id:gsub(".", function(c) return string.format("%02x",string.byte(c)) end) .. ".png"
+end
+
+function Store.studyCover(id)
+    local path = coverFile(Store.stateDir() .. "/covers-v1", id)
+    if path and lfs.attributes(path, "mode") == "file" then return path end
+end
+
+local function saveCovers(covers)
+    local dir = Store.stateDir() .. "/covers-v1"
+    util.makePath(dir)
+    local mime = require("mime")
+    for id, data in pairs(covers) do
+        local path = coverFile(dir, id)
+        if path and not lfs.attributes(path) and type(data) == "string" and #data < 32768 then
+            local png = mime.unb64(data)
+            if png and png:sub(1,8) == "\137PNG\r\n\26\n" then
+                local f = io.open(path .. ".part", "wb")
+                if f then
+                    local ok = f:write(png)
+                    if f:close() and ok then os.rename(path .. ".part", path) end
+                end
+            end
+        end
+    end
+end
+
+function Store.studyData()
+    return readJSON(Store.stateDir() .. "/study.json", {})
+end
+
 function Store.savePlan(plan)
     if type(plan) == "table" then
+        if type(plan.study) == "table" then
+            if type(plan.study.covers) == "table" then
+                local ok = pcall(saveCovers, plan.study.covers)
+                if not ok then logger.warn("Study covers could not be cached") end
+                plan.study.covers = nil
+            end
+            writeJSON(Store.stateDir() .. "/study.json", plan.study)
+            plan.study = nil
+        end
         writeJSON(Store.stateDir() .. "/plan_cache.json", plan)
     end
 end
@@ -350,7 +398,9 @@ function Store.inspectLocalBook(filepath)
     local pct = tonumber(ds:readSetting("percent_finished")) or 0
     local raw_st = tostring(summary.status or ""):lower()
     local status = "unread"
-    if raw_st == "complete" or raw_st == "completed" or raw_st == "finished" or pct >= 0.98 then
+    -- A synced Rads completion can activate cards. Never infer it from position.
+    if raw_st == "complete" or raw_st == "completed" or raw_st == "finished"
+            or (pct >= 0.98 and not Store.isRadRel(Store.relPath(filepath))) then
         status = "finished"
     elseif raw_st == "reading" or pct > 0.01 then
         status = "reading"
@@ -403,6 +453,8 @@ function Store.resolveBookId(filepath, info)
     for _eid, art in pairs(plan.articles or {}) do
         if type(art) == "table" and art.relpath == rel and art.book_id then
             return art.book_id
+        elseif type(art) == "table" and art.legacy_path and art.legacy_path == rel then
+            return art.legacy_id
         end
     end
     for _i, rb in ipairs(plan.review_books or {}) do
@@ -742,6 +794,7 @@ function Store.syncWithServer(creds, net_override)
     -- 3. Pull latest lecture plan. It has the long limits of a list a sync cannot do without (Net.SLOW_LIST), and
     -- one more try after a timeout, also after one that never got a connection: on Dec 22 the plan's request got
     -- none where the requests before it had, and the shelf went on showing the plan of the day before.
+    headers["X-Study-Reader"] = "1"
     local plan_url = creds.server .. "/inbox/amboss/plan"
     local plan, err, why = Net.getJSON(plan_url, headers, "AMBOSS-PLAN", Net.SLOW_LIST)
     local plan_tries = 1
@@ -901,6 +954,7 @@ function Store.listMissingPlannedItems(filter_ids_map)
         local rel = m.relpath
         if not (bid and rel and bid ~= "" and rel ~= "") then return end
         if seen[bid] then return end
+        if not filter_ids_map and Store.isRadRel(rel) then return end
         if filter_ids_map and not filter_ids_map[bid] then return end
         if Store.resolveLocalPath(rel) then
             seen[bid] = true
@@ -982,7 +1036,7 @@ function Store.listMissingFromManifest(creds, filter_ids_map, net_override)
             local rel = tostring(b.dest or b.path or "")
             local bid = tostring(b.id or "")
             if rel:sub(1, 7) == "AMBOSS/" and bid ~= "" then
-                if not filter_ids_map or filter_ids_map[bid] then
+                if (not filter_ids_map and not Store.isRadRel(rel)) or (filter_ids_map and filter_ids_map[bid]) then
                     seen[bid] = true
                     local safe_rel = BookSync.cardPath(rel)
                     local full = safe_rel and (Store.booksDir() .. "/" .. safe_rel) or nil

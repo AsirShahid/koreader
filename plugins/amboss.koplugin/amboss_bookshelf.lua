@@ -239,6 +239,7 @@ local function makeBookRecord(meta, lecture_ctx)
     local pct = (info and info.percent) or tonumber(meta.percent_read) or 0
     local fp = on_disk and local_path or (BS.REMOTE_PREFIX .. "book/" .. tostring(meta.book_id or meta.eid or meta.title))
 
+    local cover = meta.book_id and Store.studyCover(meta.book_id)
     local display_t = meta.title or "Untitled"
     if lecture_ctx and lecture_ctx.tentative then
         display_t = display_t .. " [tentative]"
@@ -253,6 +254,8 @@ local function makeBookRecord(meta, lecture_ctx)
 
     return {
         filepath = fp,
+        cover_image_path = cover,
+        has_cover = cover and true or nil,
         local_path = on_disk and local_path or nil,
         relpath = rel,
         book_id = meta.book_id,
@@ -307,7 +310,7 @@ local function buildLevelItems(drill)
     local all_records_by_rel = {}
     local all_records = {}
     for eid, art in pairs(articles) do
-        if type(art) == "table" and (art.book_id or art.relpath) then
+        if type(art) == "table" and not Store.isRadRel(art.relpath) and (art.book_id or art.relpath) then
             local rec = makeBookRecord({
                 eid = eid,
                 title = art.title or eid,
@@ -325,7 +328,7 @@ local function buildLevelItems(drill)
     end
     for _i, full in ipairs(walkLocalAmbossEpubs()) do
         local rel = Store.relPath(full)
-        if not rel:match("^AMBOSS/Review/") and not all_records_by_rel[rel] then
+        if not rel:match("^AMBOSS/Review/") and not Store.isRadRel(rel) and not all_records_by_rel[rel] then
             local title = (full:match("([^/]+)%-%-r%d+%.epub$") or full:match("([^/]+)%.epub$") or full)
             local rec = makeBookRecord({ title = title, relpath = rel })
             all_records[#all_records + 1] = rec
@@ -659,6 +662,7 @@ function BS.notifyChanged(ui)
     local u = ui or BS.ui
     if u and u.bookshelf and u.bookshelf.sourceChanged then
         pcall(u.bookshelf.sourceChanged, u.bookshelf, BS.SOURCE_ID)
+        pcall(u.bookshelf.sourceChanged, u.bookshelf, "rads")
     end
 end
 
@@ -728,7 +732,7 @@ BS.Spec = {
                     local completed, _choice, res = MeterUI.run(function()
                         local p, e = Store.downloadBook(creds, book.book_id, book.relpath, book.bytes)
                         return { path = p, err = e }
-                    end, { title = _("AMBOSS"), detail = book.title or book.relpath })
+                    end, { title = Store.isRadRel(book.relpath) and _("Radiology") or _("AMBOSS"), detail = book.title or book.relpath })
                     if not completed then Trapper:reset(); return end
                     dest, derr = res and res.path, res and res.err
                 else
@@ -809,6 +813,114 @@ BS.Spec = {
     end,
 }
 
+-- Radiology keeps existing file paths and sidecars but has its own source and
+-- its own bulk-download scope. Never add the tab back after a user removes it.
+local R_PREFIX = "rads-remote://"
+local function radioItems(drill)
+    local sections = { Primer = {}, Ultrasound = {} }
+    local all, ongoing, known = {}, {}, {}
+    local function add(a, eid)
+        local rel = a.relpath
+        if not Store.isRadRel(rel) then return end
+        local block = rel:match("^AMBOSS/Radiology/([^/]+)/")
+        if not sections[block] then return end
+        local rec = makeBookRecord(a)
+        rec.eid, rec.author, rec.authors, rec.series_name = eid, _("Radiology"), { _("Radiology") }, nil
+        if not rec.local_path then rec.filepath = R_PREFIX .. "book/" .. tostring(rec.book_id) end
+        if a.legacy_path and Store.isRadRel(a.legacy_path) and a.legacy_path ~= rel then
+            local old = Store.booksDir() .. "/" .. a.legacy_path
+            local info = Store.inspectLocalBook(old)
+            if info.status == "reading" or info.status == "finished" or #(info.annotations or {}) > 0 then
+                local prev = makeBookRecord({ title = a.title .. _(" (earlier edition)"), relpath = a.legacy_path })
+                prev.author, prev.authors, prev.series_name = rec.author, rec.authors, nil
+                if prev.local_path then ongoing[#ongoing+1] = prev end
+            end
+        end
+        all[#all+1] = rec
+        table.insert(sections[block], rec)
+        if rec.status == "reading" then ongoing[#ongoing+1] = rec end
+    end
+    for eid, a in pairs(Store.loadPlan().articles or {}) do
+        if Store.isRadRel(a.relpath) then
+            known[eid] = true
+            add(a, eid)
+        end
+    end
+    for _, file in ipairs(walkLocalAmbossEpubs()) do
+        local rel = Store.relPath(file)
+        local id = rel:match("^AMBOSS/Radiology/[^/]+/%d+%-(RAD[PU]%d+)%-%-r%d+%.epub$")
+        if id and not known[id] then add({ title = id, relpath = rel }, id); known[id] = true end
+    end
+    local function byTitle(a,b) return a.title < b.title end
+    local key = drill and drill.kind
+    if key == "resume" then table.sort(ongoing, byTitle); return ongoing end
+    local sub = sections[key]
+    local tile = makeBulkDownloadItem(sub or all, "rads", 1)
+    if tile then
+        tile.author, tile.filepath = _("Radiology"), R_PREFIX .. "bulk/" .. (key or "all")
+        tile.title = T(_("Download %1 missing"), tile.bulk_count)
+    end
+    if sub then
+        table.sort(sub, byTitle)
+        if tile then table.insert(sub, 1, tile) end
+        return sub
+    end
+    local folders = {}
+    local function folder(title, id, list)
+        local finished = 0
+        for _, r in ipairs(list) do if r.status == "finished" then finished = finished + 1 end end
+        folders[#folders+1] = { is_folder=true, title=title, book_count=#list, finished_count=finished,
+            drill={ kind=id, label=title } }
+    end
+    folder(_("Primer"), "Primer", sections.Primer)
+    folder(_("Ultrasound"), "Ultrasound", sections.Ultrasound)
+    if #ongoing>0 then folder(_("Continue & earlier editions"), "resume", ongoing) end
+    if tile then folders[#folders+1] = tile end
+    return folders
+end
+
+BS.Rads = {
+    api=1, label=function() return _("Rads") end, available=BS.Spec.available,
+    remote_prefix=R_PREFIX, open_folder=BS.Spec.open_folder, open=BS.Spec.open, info=BS.Spec.info,
+    empty=function() return _("No radiology lessons here yet"), _("Sync & update to get the catalog.") end,
+    fetch=function(_, drill, offset, limit)
+        local items, result = radioItems(drill), {}
+        local start = tonumber(offset) or 0
+        for i=start+1, math.min(#items,start+(tonumber(limit) or #items)) do result[#result+1]=items[i] end
+        return result, #items
+    end,
+    refresh=function(_, drill, done)
+        local creds = Store.getCredentials(BS.ui)
+        if not creds or not NetworkMgr:isOnline() then if done then done() end; return end
+        Trapper:wrap(function()
+            Trapper:dismissableRunInSubprocess(function() return Store.syncWithServer(creds) end, true)
+            if done then done() end
+            BS.notifyChanged()
+        end)
+    end,
+}
+
+local function addRadsTab(bs)
+    local ok = bs:registerSource("rads", BS.Rads)
+    if not ok or G_reader_settings:isTrue("crossplay_rads_tab_1") then return end
+    local model = require("lib/bookshelf_tab_model")
+    local tabs = model.load()
+    local index, exists = #tabs+1, false
+    for i, tab in ipairs(tabs) do
+        local kind = tab.source and tab.source.kind
+        if tab.id == "rads" or kind == "rads" then exists = true end
+        if kind == BS.SOURCE_ID then index = i+1 end
+    end
+    if not exists then
+        local view = require("lib/bookshelf_view_mode")
+        table.insert(tabs, index, { id="rads", label=_("Rads"), source={kind="rads"}, filter={},
+            enabled=true, [view.CHIP_KEY]=view.AUTO })
+        model.save(tabs)
+    end
+    G_reader_settings:saveSetting("crossplay_rads_tab_1", true)
+    G_reader_settings:flush()
+end
+
 function BS.register(ui)
     BS.ui = ui or BS.ui
     local bs = ui and ui.bookshelf
@@ -837,6 +949,8 @@ function BS.register(ui)
     report("ok")
     BS.applyOneTimeSetup()
     BS.applyViewDefault()
+    local added, err = pcall(addRadsTab, bs)
+    if not added then logger.warn("Radiology tab setup:", err) end
     return true
 end
 

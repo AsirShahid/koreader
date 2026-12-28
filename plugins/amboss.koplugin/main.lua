@@ -118,6 +118,7 @@ function Amboss:init()
     local ui = self.ui
     if ui and ui.document and ui.rolling and ui.config and ui.font and ui.styletweak and ui.typography
             and Store.isAmbossPath(ui.document.file) then
+        require("study_reader").install(ui)
         self.article_layout = true
         local layout = G_reader_settings:readSetting(layoutKey)
         if type(layout) == "table" then
@@ -307,6 +308,8 @@ function Amboss:installLinkHook()
         local plugin_ui = self.ui
         self.ui.link.onGoToExternalLink = function(link_self, link_url)
             if type(link_url) == "string" then
+                local eid, label = parseAmbossUrl(link_url)
+                if require("study_reader").preview(plugin_ui, link_url, eid, label) then return true end
                 if link_url == "amboss://back" then
                     link_self:onGoBackLink(true)
                     return true
@@ -835,7 +838,7 @@ function Amboss:runBulkDownload(opts)
                     UIManager:show(InfoMessage:new{ text = text, timeout = secs })
                 elseif res.failed == 0 then
                     UIManager:show(InfoMessage:new{
-                        text = T(_("Downloaded %1 AMBOSS article(s) offline (%2)."), res.downloaded, humanSize(res.bytes)),
+                        text = T(_("Downloaded %1 article(s) offline (%2)."), res.downloaded, humanSize(res.bytes)),
                         timeout = 3,
                     })
                 else
@@ -852,7 +855,7 @@ function Amboss:runBulkDownload(opts)
                 return { missing = missing, have_n = have_n, err = merr }
             end, {
                 title = opts.title or _("AMBOSS Bulk Download"),
-                detail = _("Checking server for missing AMBOSS articles..."),
+                detail = _("Checking for missing articles..."),
             })
             if not completed or not prep then
                 Trapper:reset()
@@ -910,7 +913,7 @@ function Amboss:runBulkDownload(opts)
             BS.notifyChanged()
             if failed_n == 0 then
                 UIManager:show(InfoMessage:new{
-                    text = T(_("Downloaded %1 AMBOSS article(s) offline (%2)."), got, humanSize(got_bytes)),
+                    text = T(_("Downloaded %1 article(s) offline (%2)."), got, humanSize(got_bytes)),
                     timeout = 4,
                 })
             else
