@@ -161,6 +161,13 @@ function Stats:reload()
     local st = ui and ui.statistics
     if st and type(st.insertDB) == "function" then pcall(st.insertDB, st) end
     local data, kind, msg = DB.loadAll()
+    if data then
+        -- A book marked Finished is finished, whatever page the statistics saw last (DB.applyStatus).
+        local okf, n = pcall(DB.applyStatus, data, Files.statuses)
+        if okf and (n or 0) > 0 then
+            logger.info(string.format("Reading Stats: %d of %d titles are marked Finished (their saved status), the last page read aside", n, #data.books))
+        end
+    end
     self.data, self.err_kind, self.err_msg = data, kind, msg
     self.tally = data and data.tally or nil
     self.mcache = {}

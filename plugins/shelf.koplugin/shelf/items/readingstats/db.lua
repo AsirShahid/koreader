@@ -323,4 +323,42 @@ function DB.bookDays(id, opts)
     end)
 end
 
+--- A book the reader marked Finished is finished, whatever page the statistics saw last (Asir, Dec 28, of an AMBOSS
+--- article he had finished: "Makes it seem like I'm only half done but in reality I finished"; its card said 50%,
+--- page 113 of 225, about 46 min left, "LAST READ"). KOReader's statistics call a book finished only when a page read
+--- for a few seconds was its last, and the pages past the place read last (skimmed, or only turned past to the
+--- end-of-book page that marks the book finished) leave no row, so the row read last is where the reading stopped,
+--- here the half way point. The book's own status ("Mark as finished", the end-of-book page, Bookshelf) is what the
+--- reader means by Finished, and what his Anki flow goes by.
+--- `lookup(want)` gives { [md5] = { status, modified } } for { [md5] = true } (Files.statuses). Books with the status
+--- "complete" get: finished = the day the status was set (a day a row reached the last page keeps its own), progress 1,
+--- the last page as their page, and a place in the year's tally. Nothing else about them changes. A failing lookup
+--- changes nothing. Returns how many books were marked.
+function DB.applyStatus(data, lookup)
+    if not (type(data) == "table" and type(data.books) == "table" and type(lookup) == "function") then return 0 end
+    local want = {}
+    for _i, b in ipairs(data.books) do
+        if type(b.md5) == "string" and b.md5 ~= "" then want[b.md5] = true end
+    end
+    if next(want) == nil then return 0 end
+    local ok, got = pcall(lookup, want)
+    if not (ok and type(got) == "table") then return 0 end
+    local n = 0
+    for _i, b in ipairs(data.books) do
+        local s = type(b.md5) == "string" and got[b.md5] or nil
+        if type(s) == "table" then
+            b.status = s.status
+            if s.status == "complete" then
+                if b.finished == nil then b.finished = Core.parseDay(s.modified) or b.last end
+                b.progress = 1
+                if (b.total or 0) > 0 then b.page = b.total end
+                if data.tally and b.finished then data.tally:addFinished(b.finished, b.id, b.title, b.article) end
+                n = n + 1
+            end
+        end
+    end
+    if n > 0 and data.tally and type(data.tally.settle) == "function" then data.tally:settle() end
+    return n
+end
+
 return DB

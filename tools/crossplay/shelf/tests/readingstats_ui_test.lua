@@ -115,6 +115,9 @@ local BUSY_MIN = { 3, 26, 11, 30, 8, 1, 19, 14, 22, 5, 17, 9, 28, 2, 12 }
 local BUSY_EXTRA = {}
 for i, m in ipairs(BUSY_MIN) do BUSY_EXTRA[#BUSY_EXTRA + 1] = { i, utc(2026, 11, 18, 13, 0) + (i - 1) * 2400, m } end
 local BUSY = makeDb("busy.sqlite3", TITLES, { [0] = 7 }, {}, BUSY_EXTRA)
+-- Three titles read part of the way (30, 30 and 20 minutes, none to its last page), for the saved statuses.
+local STAT = makeDb("status.sqlite3", TITLES, { [0] = 7 }, {}, { { 12, utc(2026, 11, 10, 9, 0), 30 }, { 5, utc(2026, 11, 11, 9, 0), 30 },
+    { 7, utc(2026, 11, 12, 9, 0), 20 } })
 local EMPTY = makeDb("empty.sqlite3", TITLES, {}, {})
 local JUNK = DIR .. "/junk.sqlite3"
 local f = io.open(JUNK, "wb") f:write(string.rep("not a database ", 100)) f:close()
@@ -562,6 +565,75 @@ H.run({
         H.check("landscape: the calendar's days are still targets", countHits("day:") == 12)
         H.check("landscape: a tap on the Totals tab", tapHit("tab:totals") and at("totals"))
         UIManager:broadcastEvent(Event:new("SetRotationMode", Device.screen.DEVICE_ROTATED_UPRIGHT or 0))
+    end },
+
+    -- A book marked Finished is finished, whatever page the statistics saw last (Asir, Dec 28, an AMBOSS article he had
+    -- finished: "Makes it seem like I'm only half done but in reality I finished": 50%, page 113 of 225, 46 min left).
+    { 1.0, function()
+        local Files = require("shelf/items/readingstats/files")
+        local DocSettings = require("docsettings")
+        local real = Files.statuses
+        -- The real lookup, on real sidecars.
+        local books_dir = DIR .. "/statusbooks"
+        require("util").makePath(books_dir)
+        local fh = io.open(books_dir .. "/Gout.epub", "wb") fh:write("x") fh:close()
+        local ds = DocSettings:open(books_dir .. "/Gout.epub")
+        ds:saveSetting("partial_md5_checksum", "md5-777")
+        ds:saveSetting("summary", { status = "complete", modified = "2026-11-12" })
+        ds:flush()
+        local saved_home = G_reader_settings:readSetting("home_dir")
+        G_reader_settings:saveSetting("home_dir", books_dir)
+        Files.status_paths, Files.indexed_at = {}, nil
+        local got = real({ ["md5-777"] = true, ["md5-none"] = true })
+        H.check("statuses: a book's saved status is read from its sidecar, by its md5",
+            got["md5-777"] ~= nil and got["md5-777"].status == "complete" and got["md5-777"].modified == "2026-11-12")
+        H.check("statuses: a book that is not on the reader has none", got["md5-none"] == nil)
+        H.check("statuses: the open path's own cache is left as it was", next(Files.cache) == nil or Files.cache["md5-777"] == nil)
+        ds:saveSetting("summary", { status = "reading", modified = "2026-11-13" })
+        ds:flush()
+        local again = real({ ["md5-777"] = true })
+        H.check("statuses: asked again, the sidecar is read again (a change shows at once)", again["md5-777"] ~= nil and again["md5-777"].status == "reading")
+        if saved_home == nil then G_reader_settings:delSetting("home_dir") else G_reader_settings:saveSetting("home_dir", saved_home) end
+        Files.status_paths, Files.indexed_at = {}, nil
+
+        -- The screen: nothing known, then two titles marked Finished, one Reading.
+        DB.path_override = STAT
+        Files.statuses = function() return {} end
+        S:reload()
+        local art, bk = S:bookById(12), S:bookById(5)
+        local nb0, na0 = S.tally:finishedCounts()
+        H.check("no status known: the article and the book are part way, and neither is finished", art ~= nil and bk ~= nil
+            and art.finished == nil and bk.finished == nil and art.progress > 0.5 and art.progress < 1 and bk.progress < 1)
+        H.check("... and nothing counts as finished", nb0 + na0 == 0, nb0 .. " " .. na0)
+        Files.statuses = function(_want)
+            return { ["md5-12"] = { status = "complete", modified = "2026-11-12" }, ["md5-5"] = { status = "complete", modified = "2026-11-11" },
+                     ["md5-7"] = { status = "reading", modified = "2026-11-12" } }
+        end
+        S:reload()
+        art, bk = S:bookById(12), S:bookById(5)
+        local seven = S:bookById(7)
+        H.check("marked Finished: finished on the day the status was set, all the way through, on its last page",
+            art.finished == Core.parseDay("2026-11-12") and art.progress == 1 and art.page == art.total and art.total > 0
+            and bk.finished == Core.parseDay("2026-11-11") and bk.progress == 1 and bk.page == bk.total)
+        H.check("marked Reading: left as the statistics saw it", seven.finished == nil and seven.progress < 1 and seven.status == "reading")
+        local nb, na = S.tally:finishedCounts()
+        H.check("the year's tally counts them: one book and one article", nb == 1 and na == 1, nb .. " " .. na)
+        local facts = S:bookFacts(art)
+        H.check("the article's card says Finished where it said the time left", facts[2][1] == "Time left" and facts[2][2] == "Finished", tostring(facts[2][2]))
+        S:goTo({ tab = "book", book = 12 })
+        H.check("the card is the article's", atBook(12))
+        H.shot("rs-35-finished-by-status")
+        S:goTo({ tab = "books" })
+        H.check("filter Finished lists the two", tapHit("bfilter:finished") and S.rows_cache.listed == 2, S.rows_cache.listed)
+        local still_reading = false
+        tapHit("bfilter:reading")
+        for _i, r in ipairs(S:bookRows()) do if r.id == 5 then still_reading = true end end
+        H.check("filter Reading no longer lists the book marked Finished", not still_reading)
+        -- A lookup that fails leaves the numbers as the statistics have them.
+        Files.statuses = function() error("boom") end
+        S:reload()
+        H.check("a failing lookup changes nothing, and the screen still loads", S.data ~= nil and S:bookById(12).finished == nil and S:bookById(12).progress < 1)
+        Files.statuses = real
     end },
 
     -- Little or nothing to show.

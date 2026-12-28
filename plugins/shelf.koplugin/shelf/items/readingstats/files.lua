@@ -140,6 +140,66 @@ function Files.find(md5)
     return nil
 end
 
+--- A book's saved status as KOReader keeps it in the book's sidecar ("Mark as finished" and the end-of-book page set it):
+--- { status = "complete" | "reading" | "abandoned", modified = "YYYY-MM-DD" (the day it was set) }, or nil when the
+--- book has no sidecar or no status.
+function Files.summaryOf(path)
+    local DocSettings = require("docsettings")
+    local ok, summary = pcall(function() return DocSettings:open(path):readSetting("summary") end)
+    if not (ok and type(summary) == "table" and type(summary.status) == "string") then return nil end
+    return { status = summary.status, modified = type(summary.modified) == "string" and summary.modified or nil }
+end
+
+Files.INDEX_TTL = 120 -- seconds a walk of the books folder stays good for books it did not know
+Files.status_paths = {} -- md5 -> path, for the statuses only. Files.cache is the open path's, and stays as the searches leave it.
+
+--- Reads the md5 of every sidecar of the book in the reader, the history and the books folder into
+--- Files.status_paths: one walk.
+function Files.indexAll()
+    Files.indexed_at = os.time()
+    local function add(path)
+        if not isFile(path) then return end
+        local m = Files.sidecarMd5(path)
+        if m then Files.status_paths[m] = path end
+    end
+    local RUI = package.loaded["apps/reader/readerui"]
+    add(RUI and RUI.instance and RUI.instance.document and RUI.instance.document.file)
+    local okh, RH = pcall(require, "readhistory")
+    for _i, item in ipairs(okh and RH and RH.hist or {}) do
+        if type(item) == "table" then add(item.file) end
+    end
+    for _i, root in ipairs(roots()) do
+        walk(root, 0, function(p) add(p) return false end)
+    end
+end
+
+--- The saved statuses of the books in `want` ({ [md5] = true }) that are on this reader: { [md5] = { status, modified } }.
+--- Each is read from its sidecar now (a status set a minute ago shows). The path comes from the index; for a book the
+--- index does not know there is one walk of the history and the books folder, at most one in Files.INDEX_TTL seconds,
+--- so the many titles in the statistics that are no longer on the reader do not each cost a walk.
+function Files.statuses(want)
+    local out, unknown = {}, false
+    for md5 in pairs(want or {}) do
+        local key = norm(md5)
+        local path = key and Files.status_paths[key]
+        if path and isFile(path) then
+            out[md5] = Files.summaryOf(path)
+        elseif key then
+            unknown = true
+        end
+    end
+    if unknown and (not Files.indexed_at or os.time() - Files.indexed_at > Files.INDEX_TTL) then
+        Files.indexAll()
+        for md5 in pairs(want) do
+            if out[md5] == nil then
+                local path = Files.status_paths[norm(md5) or ""]
+                if path and isFile(path) then out[md5] = Files.summaryOf(path) end
+            end
+        end
+    end
+    return out
+end
+
 --- What is in front under Reading Stats once it has closed: "bookshelf" (with its widget), "reader", "library".
 function Files.front()
     local UIManager = require("ui/uimanager")
