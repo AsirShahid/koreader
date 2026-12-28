@@ -27,7 +27,7 @@ def jobs():
     out.append(("logic news feed parse", [str(T / "news/run_feed_parse.sh")], {}))
     out.append(("logic shelf core", ["sh", "-c", "for t in tools/crossplay/shelf/tests/*_core_test.lua; do "
                                      "tools/crossplay/shelf/run_core_test.sh \"$t\" || exit 1; done"], {}))
-    for n in ["ambosslist", "ambosslistnum", "ambossprogress", "studyreader", "authorline", "bg", "bookmarks", "bookmenu", "books", "booksync", "controlcentre", "corner", "hybrid", "layout", "menus", "meter", "nativewifi",
+    for n in ["ambosslist", "ambosslistnum", "ambossprogress", "studyreader", "shelfrepaint", "authorline", "bg", "bookmarks", "bookmenu", "books", "booksync", "controlcentre", "corner", "hybrid", "layout", "menus", "meter", "nativewifi",
               "kosyncplace", "listtap", "nav", "news", "quietsync", "reach", "rotation", "search", "shelfpark", "startmenupage", "statsmerge", "statsone", "statsopen", "swipes", "syncall", "touchtoggle", "wakeguard", "wifisaver",
               "x4stats"]:
         out.append(("e2e " + n, [str(T / n / "run_e2e.sh"), str(W / ("e2e-" + n))], {}))
@@ -62,6 +62,8 @@ def jobs():
     # in portrait and turned, search, the held backspace, an article kept in place across a turn and a text size.
     # Uses the committed fixture packs.
     out.append(("shelf wikipedia_ui_test", [str(RUN), str(T / "shelf/tests/wikipedia_ui_test.lua"), str(W / "wikipedia_ui_test"), "300"], {}))
+    # Wikipedia from a book: the highlight menu and the dictionary read the pack on the device, Wi-Fi or not.
+    out.append(("shelf wikipedia_lookup_test", [str(RUN), str(T / "shelf/tests/wikipedia_lookup_test.lua"), str(W / "wikipedia_lookup_test"), "200"], {}))
     # Held page buttons: over a shelf app (also over Bookshelf and over a book), a button let go while the book is
     # laid out again after the turn (its release is lost), and a hold kept down for a second turn.
     out.append(("headless hold_rotate_cases_test", [str(RUN), str(T / "headless/hold_rotate_cases_test.lua"), str(W / "hold_rotate_cases"), "260"],

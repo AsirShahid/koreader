@@ -59,6 +59,7 @@ local function defaultRoot()
     if not home then home = require("datastorage"):getDataDir() end
     return home .. "/wikipedia"
 end
+Wikipedia.defaultRoot = defaultRoot
 
 -- Setup and state -------------------------------------------------------------------
 
@@ -298,6 +299,61 @@ function Wikipedia:openTitle(title)
         return false
     end
     return self:openLocator(entry.locator, 0, nil, entry.title)
+end
+
+--- From a book (shelf/items/wikipedia/lookup.lua): the article whose title is one of `variants` (the text first), in
+-- this pack or in another one on the device, and the search for the text (or for a variant that has matches when the
+-- text has none). Shows nothing; lookupFinish does, once the screen is up. Returns the title's entry (nil when no
+-- title matches) and how many matches the search has.
+function Wikipedia:lookupPrepare(text, variants)
+    variants = variants or { text }
+    local function findHere()
+        if not self.pack then return nil end
+        for _i, t in ipairs(variants) do
+            local e = self.pack:find(t)
+            if e then return e end
+        end
+    end
+    local entry = findHere()
+    if not entry and #(self.packs or {}) > 1 then
+        local start = self.pack_index
+        for i = 1, #self.packs do
+            if i ~= start and self:openPack(i) then
+                entry = findHere()
+                if entry then break end
+            end
+        end
+        if not entry and start and self.pack_index ~= start then self:openPack(start) end
+    end
+    if not self.pack and #(self.packs or {}) > 0 then self:openPack(1) end
+    if not self.pack then return nil, 0 end
+    self.history = {}
+    self.query = text
+    self:refreshResults()
+    for i = 2, #variants do
+        if #self.results > 0 then break end
+        self.query = variants[i]
+        self:refreshResults()
+    end
+    if #self.results == 0 then self.query = text end
+    self.view = "search"
+    self:updateTitle()
+    return entry, #self.results
+end
+
+--- Opens what lookupPrepare found (an article not on the device asks for Wi-Fi first, as a tap on it would), else
+-- the search. True when the article is shown now.
+function Wikipedia:lookupFinish(entry)
+    if entry then
+        local shown = false
+        local function open() shown = self:openLocator(entry.locator, 0, nil, entry.title) end
+        if self:reach(entry.locator, entry.title, open) then
+            open()
+            if shown then return true end
+        end
+    end
+    if self.view ~= "article" then self:go("search") end
+    return false
 end
 
 function Wikipedia:openResult(i)

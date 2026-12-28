@@ -58,6 +58,12 @@ function Shelf:init()
     -- opened (the lock reads copies, and the reader may go straight to a book).
     pcall(function() require("shelf/lib/wallpaperupdate").refresh() end)
     self:onDispatcherRegisterActions()
+    -- In a book: Wikipedia (the highlight menu, the dictionary's button) reads the pack on the device when there is one;
+    -- with no pack and Wi-Fi off it says why, instead of doing nothing (shelf/items/wikipedia/lookup.lua).
+    do
+        local ok, err = pcall(function() return require("shelf/items/wikipedia/lookup").install() end)
+        if not ok then logger.warn("Shelf WIKIPEDIA: lookups from books are not hooked in: " .. tostring(err)) end
+    end
     self.ui.menu:registerToMainMenu(self)
     -- In a book: a held or selected measurement is shown converted in the highlight menu (the Calculator's
     -- units; shelf/items/calculator/reader.lua).

@@ -257,6 +257,8 @@ function CrossPlay:init()
     pcall(Light.installToasts, require("device"))
     -- Regional flash: monochrome PocketBook "flashui" uses PartialUpdateHQ instead of PartialUpdate.
     pcall(Light.installRegionalFlash, require("device"))
+    -- Bookshelf: its quiet refreshes take the regional flash too, so a row repainted in place leaves no old text.
+    pcall(Light.installShelfRefresh, require("device"))
     -- One line per start, as the X4's BOOT line: which build this log came from, and the memory it had.
     if not CrossPlay.start_logged then
         CrossPlay.start_logged = true

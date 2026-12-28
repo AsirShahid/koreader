@@ -305,6 +305,46 @@ sc("regional flash routes flashui to PartialUpdateHQ", { act = function()
     package.loaded["ffi/inkview"] = nil
 end, observe = function() end })
 
+-- Light.installShelfRefresh: Bookshelf's "ui" refreshes go out as "flashui" (PartialUpdateHQ) on a monochrome
+-- PocketBook with the regional flash, so a list row repainted in place leaves no old text on the panel.
+sc("the shelf's quiet refreshes use the regional flash", { act = function()
+    local Screen = Device.screen
+    local Geom = require("ui/geometry")
+    local orig_color, orig_flag = Device.hasColorScreen, Screen._crossplay_regional_flash
+    local orig_set, orig_mark = UIManager.setDirty, UIManager._crossplay_shelf_refresh
+    local seen = {}
+    Device.hasColorScreen = function() return false end
+    UIManager._crossplay_shelf_refresh = nil
+    UIManager.setDirty = function(_self, w, mode, region) seen[#seen + 1] = { w = w, mode = mode, region = region } end
+    Screen._crossplay_regional_flash = nil
+    check("shelf refresh: not without the regional flash", Light.installShelfRefresh(Device, UIManager) == false)
+    Screen._crossplay_regional_flash = true
+    check("shelf refresh: installs on a monochrome PocketBook with the regional flash", Light.installShelfRefresh(Device, UIManager) == true)
+    check("shelf refresh: ... once", Light.installShelfRefresh(Device, UIManager) == false)
+    local shelf, other = { name = "bookshelf" }, { name = "filemanager" }
+    local r = Geom:new{ x = 0, y = 400, w = 1072, h = 300 }
+    UIManager:setDirty(shelf, "ui")
+    UIManager:setDirty(shelf, function() return "ui", r, false end)
+    UIManager:setDirty(shelf, "full")
+    UIManager:setDirty(shelf, "fast")
+    UIManager:setDirty(other, "ui")
+    UIManager:setDirty(nil, "ui", r)
+    UIManager:setDirty(shelf)
+    local fmode, fregion = nil, nil
+    if seen[2] and type(seen[2].mode) == "function" then fmode, fregion = seen[2].mode() end
+    check("shelf refresh: the shelf's ui goes out as flashui", seen[1] and seen[1].mode == "flashui", tostring(seen[1] and seen[1].mode))
+    check("shelf refresh: ... also when the shelf names it from a function, with its region", fmode == "flashui" and fregion == r, tostring(fmode))
+    check("shelf refresh: the shelf's full and fast are unchanged", seen[3] and seen[3].mode == "full" and seen[4] and seen[4].mode == "fast")
+    check("shelf refresh: other windows keep ui", seen[5] and seen[5].mode == "ui" and seen[6] and seen[6].mode == "ui")
+    check("shelf refresh: a repaint with no refresh stays without one", seen[7] and seen[7].mode == nil)
+    UIManager.setDirty, UIManager._crossplay_shelf_refresh = orig_set, orig_mark
+    Screen._crossplay_regional_flash, Device.hasColorScreen = orig_flag, orig_color
+    local SRC = io.open(os.getenv("CROSSPLAY_ROOT") .. "/plugins/crossplay.koplugin/main.lua"):read("*a")
+    local a = SRC:find("pcall(Light.installRegionalFlash", 1, true)
+    local z = SRC:find("pcall(Light.installShelfRefresh", 1, true)
+    check("shelf refresh: main.lua installs it after the regional flash", a ~= nil and z ~= nil and z > a)
+end, observe = function() end })
+
 -- A tap while the toast is up closes it at once (KOReader's own toast rule) and gives the hold back once.
 sc("a touch closes the toast early", { act = function()
     dispatch({ toggle_frontlight = true })
