@@ -87,6 +87,19 @@ class Handler(BaseHTTPRequestHandler):
             time.sleep(late)
         rng = self.headers.get("Range")
         ctype = "application/json" if path.endswith(".json") else "application/octet-stream"
+        if rng and "," in rng:
+            # A list of ranges: one multipart/byteranges body, as the real pack host answers it.
+            ranges = [(int(a), int(b)) for a, b in re.findall(r"(\d+)-(\d+)", rng)]
+            LOG.append("%s %s" % (path, rng))
+            if any(a >= len(data) for a, _b in ranges):
+                return self.reply(416, b"", "text/plain", {"Content-Range": "bytes */%d" % len(data)})
+            parts = []
+            for a, b in ranges:
+                b = min(b, len(data) - 1)
+                parts.append(b"--BOUND0001\r\nContent-Type: application/octet-stream\r\nContent-Range: bytes %d-%d/%d\r\n\r\n" % (a, b, len(data))
+                             + data[a:b + 1] + b"\r\n")
+            body = b"".join(parts) + b"--BOUND0001--\r\n"
+            return self.reply(206, body, "multipart/byteranges; boundary=BOUND0001")
         if rng:
             m = re.match(r"bytes=(\d+)-(\d*)", rng)
             a = int(m.group(1))

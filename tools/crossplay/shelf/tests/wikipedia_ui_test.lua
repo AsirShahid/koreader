@@ -47,16 +47,28 @@ Cls.pack_host = BASE .. "/"
 Cls.chunk = 16000
 
 local S
-local NOT_YET, BASE_000, READ_AT, READ_PAGE
+local NOT_YET, BASE_000, READ_AT, READ_PAGE, SEVEN_FIT
 local FOUND, LOG0, OTHER
 local function waitFor(cond) if not cond() then return "wait" end end
 
 local Installer = require("shelf/items/wikipedia/installer")
+local Medicine = require("shelf/items/wikipedia/medicine")
 local Event = require("ui/event")
 local UIManager = require("ui/uimanager")
 local Device = require("device")
 local SleepStatus = require("shelf/lib/sleepstatus")
 local real_middle
+
+-- The medicine set for the test pack: blocks 2 and 5 are in part 0 (the essentials), the others in parts 1 and 2.
+local SETS = TMP .. "/sets"
+os.execute("mkdir -p '" .. SETS .. "'")
+local KEY = Pack.fetchedKeyOf(assert(Pack.parseManifest(Pack.readWhole(HOST .. "/en/manifest.json"))))
+do
+    local f = assert(io.open(SETS .. "/" .. KEY .. ".bin", "wb"))
+    f:write(Medicine.encode(KEY, 26, { 2, 5, 11, 12, 13, 17, 21, 22, 25 }, 31))
+    f:close()
+    Medicine.DIR = SETS
+end
 
 -- CrossPlay's Wi-Fi saver: a copy holds it (as Sync everything does) so Wi-Fi is not switched off under it. The real
 -- one when the harness has it, else a stand-in with the same hold and release; either way `holds` says who holds.
@@ -480,10 +492,97 @@ H.run({
         H.check("a recent row opens its article", S.view == "article")
         S:close()
         H.shot("wk-19-home-recent")
+        tapRow("parts")
+    end },
+    { 0.5, function()
+        if S.inst.stage ~= "langs" then return "wait" end
+        tapRow("lang", function(r) return r.i == 1 end)
+    end },
+    { 0.5, function()
+        if S.inst.stage ~= "detail" then return "wait" end
+        -- With the essentials on the device the detail screen offers the medicine articles as a last row.
+        local w, h = S:bodySize()
+        local rows = S:installRows(w, h)
+        H.check("the medicine row is offered once the pack is on the device", #rows >= 2 and rows[#rows].tier == "medicine", #rows .. " rows")
+        local info = rows[#rows].info
+        H.check("it counts what is still to fetch: seven of nine blocks", info.medicine and info.count == 7 and info.articles == 31 and info.bytes > 0, info.count)
+        H.check("the room it needs is what the files take on the card (whole units, never under the bytes)", S.inst.need.medicine == info.disk and info.disk >= info.bytes and info.disk % 512 == 0, tostring(S.inst.need.medicine))
+        H.shot("wk-20a-medicine-row")
+        -- The pack's real layout has three sizes between the essentials and everything: seven rows with this one.
+        real_middle = Installer.middleSizes
+        Installer.middleSizes = function(m)
+            local b = Installer.tierBytes(m, "parts:2")
+            return { { name = "parts:2", shards = 2, bytes = b, target = 1e9, articles = 214629 },
+                     { name = "parts:2", shards = 2, bytes = b, target = 2e9, articles = 804037 },
+                     { name = "parts:2", shards = 2, bytes = b, target = 4e9, articles = 2272056 } }
+        end
+        S.inst.sizes_for = nil
+        local function sevenFit()
+            local ww, hh = S:bodySize()
+            local rs = S:installRows(ww, hh)
+            if #rs ~= 7 or rs[7].tier ~= "medicine" then return false, #rs .. " rows" end
+            for i, r in ipairs(rs) do
+                if r.y < 0 or r.y + r.h > hh then return false, "row " .. i .. " ends at " .. (r.y + r.h) .. " of " .. hh end
+                if i > 1 and r.y < rs[i - 1].y + rs[i - 1].h then return false, "row " .. i .. " overlaps the one above" end
+            end
+            return true, ww .. "x" .. hh .. ", rows " .. rs[1].h .. " high"
+        end
+        SEVEN_FIT = sevenFit
+        H.check("seven rows inside the body, apart, in portrait", sevenFit())
+        S:refreshBody()
+    end },
+    { 0.6, function()
+        H.shot("wk-20a2-seven-rows-portrait")
+        UIManager:broadcastEvent(Event:new("SetRotationMode", Device.screen.DEVICE_ROTATED_CLOCKWISE or 1))
+    end },
+    { 0.8, function()
+        local w, h = S:bodySize()
+        H.check("the screen is turned", w > h, w .. "x" .. h)
+        H.check("seven rows inside the body, apart, in landscape", SEVEN_FIT())
+        H.shot("wk-20a3-seven-rows-landscape")
+        UIManager:broadcastEvent(Event:new("SetRotationMode", Device.screen.DEVICE_ROTATED_UPRIGHT or 0))
+    end },
+    { 0.8, function()
+        Installer.middleSizes = real_middle
+        S.inst.sizes_for = nil
+        local w, h = S:bodySize()
+        H.check("upright again", h > w, w .. "x" .. h)
+        -- installSizes starts the table of needs over: the medicine row's need must be put back, so that a card
+        -- with no room is still told so.
+        S:installSizes()
+        local free = S.inst.free
+        S.inst.free = 1
+        H.check("a card with no room is told the medicine articles do not fit, after the sizes were worked out again", S:installFits("medicine") == false)
+        S.inst.free = free
+        tapRow("tier", function(r) return r.tier == "medicine" end)
+    end },
+    { 0.5, function()
+        local top = H.top()
+        if not (top and type(top.text) == "string" and top.text:find("Fetch the 31 medicine", 1, true)) then return "wait" end
+        H.check("the question names the articles, the language and the size", top.text:find("of English", 1, true) ~= nil and top.text:find("KB", 1, true) ~= nil, top.text)
+        H.shot("wk-20b-medicine-ask")
+        H.press("Fetch")
+    end },
+    { 0.3, function()
+        if S.inst.stage ~= "done" and S.inst.stage ~= "failed" then return "wait" end
+        H.check("the medicine fetch finishes", S.inst.stage == "done" and S.inst.tier == "medicine", S.inst.message)
+        local blocks = 0
+        for _i, b in ipairs({ 11, 12, 13, 17, 21, 22, 25 }) do
+            if Pack.fileSize(CARD .. "/fetched/" .. KEY .. "/0/" .. b .. ".blk") ~= nil then blocks = blocks + 1 end
+        end
+        H.check("seven blocks are in the folder of fetched blocks", blocks == 7, blocks)
+        H.check("none of the other blocks were fetched", Pack.fileSize(CARD .. "/fetched/" .. KEY .. "/0/14.blk") == nil and Pack.fileSize(CARD .. "/fetched/" .. KEY .. "/0/2.blk") == nil)
+        H.check("each part was asked for once, with a list of ranges", logCount("shards/001.blk bytes=[0-9]+%-[0-9]+,") == 1 and logCount("shards/002.blk bytes=[0-9]+%-[0-9]+,") == 1)
+        H.check("the copy let go of the reader and Wi-Fi", SleepStatus.awake() == false and WIFISAVER.holds.wikipedia_install == nil)
+        H.shot("wk-20c-medicine-done")
+        -- The later steps test an article that is not on the device and fetch it by itself: start them from a card
+        -- with nothing fetched.
+        os.execute("rm -rf '" .. CARD .. "/fetched'")
         -- Get the rest of the pack; one part arrives damaged the first time.
         curl("/test/corrupt?path=en/shards/001.blk&times=1")
         BASE_000 = logCount("shards/000.blk")
-        tapRow("parts")
+        S:close()
+        S:enterInstall("en")
     end },
     { 0.5, function()
         if S.inst.stage ~= "langs" then return "wait" end

@@ -17,6 +17,7 @@ local Article = require("shelf/items/wikipedia/article")
 local Draw = require("shelf/lib/draw")
 local GameScreen = require("shelf/lib/screen")
 local Installer = require("shelf/items/wikipedia/installer")
+local Medicine = require("shelf/items/wikipedia/medicine")
 local Pack = require("shelf/items/wikipedia/pack")
 local Store = require("shelf/lib/store")
 local UIManager = require("ui/uimanager")
@@ -41,7 +42,9 @@ Reading: tap the right two thirds of the page (or press the page button, or tap 
 
 An article that is not on the device is marked WI-FI in the search. Open it and it is fetched by itself (a few seconds, about 16 KB) and kept. With Wi-Fi off you are asked to turn it on first, and the article opens once it is connected. While it comes, Back or Cancel stops it and leaves you where you were. This needs a size that carries every title: anything bigger than the essentials.
 
-Get Wikipedia (menu, or the empty screen): pick a language and a size: the essentials (a few hundred megabytes; in English, Wikipedia's own list of its 50,000 vital articles), the essentials with every title (about 150 MB more: every other article is fetched when you open it), up to 1, 2 or 4 GB (the essentials, then the rest by how often they are read), or everything (many gigabytes). Each size includes the smaller ones, so a bigger one later only adds parts. The device downloads over Wi-Fi, checks every part against the published checksum and keeps what it has if you stop; start again to continue. Anything bigger than the essentials leaves at least 1 GB free for your books.
+Get Wikipedia (menu, or the empty screen): pick a language and a size: the essentials (a few hundred megabytes; in English, Wikipedia's own list of its 50,000 vital articles), the essentials with every title (about 150 MB more: every other article is fetched when you open it), up to 1, 2 or 4 GB (the essentials, then the rest by how often they are read), or everything (many gigabytes). Each size includes the smaller ones, so a bigger one later only adds parts. The device downloads over Wi-Fi, checks every part against the published checksum and keeps what it has if you stop; start again to continue. Anything bigger than the essentials leaves at least 1 GB free for your books. A copy keeps the reader awake and Wi-Fi on until it ends, and a part that fails on the way is tried again after a short wait (the screen says so), so leave it on a charger.
+
+ADD THE MEDICINE ARTICLES (the last row once a size is on the device, English): about 95,000 articles of medicine, anatomy, pharmacology, microbiology, physiology, neuroscience and related subjects, chosen by the English Wikipedia's own project tags. The ones that are in the parts you have are already here; the rest are fetched from the parts you do not have, a block at a time, and kept, for a few hundred megabytes (about 640 MB beside the 4 GB size, up to 950 MB beside the essentials). The row says how much is still to fetch; it can be stopped and started again.
 
 A second language is another pack. With more than one pack, the app opens on the list of languages.]]),
 }
@@ -837,6 +840,21 @@ end
 function Wikipedia:installStart(tier_name)
     local inst = self.inst
     local m = inst.manifest
+    if tier_name == Installer.MEDICINE then
+        local info = self:installMedicine()
+        if not info then return end
+        if info.count == 0 then
+            inst.message = _("Every medicine article is on the device already.")
+            self:go("install")
+            return
+        end
+        -- The pack on the device is a part of the pack: its parts hold the most-read articles, so most medicine
+        -- articles are in them. What is left lies in the parts that are not on the device, a block here and a block
+        -- there; each is fetched with the others of its part in one request and kept like an article opened with Wi-Fi.
+        self:ask(string.format(_("Fetch the %s medicine, anatomy, pharmacology, microbiology and related articles of %s that are not on the device yet (%s)? Keep Wi-Fi on. If you stop, what arrived is kept and the next start continues."),
+            Pack.withCommas(info.articles), inst.lang.name, Installer.formatBytes(info.bytes)), _("Fetch"), function() self:installRun(tier_name) end)
+        return
+    end
     local bytes = Installer.tierBytes(m, tier_name)
     local what = tier_name == "essentials" and _("the essentials") or _("everything")
     if tier_name == Installer.INDEX then
@@ -889,9 +907,45 @@ end
 function Wikipedia:installFits(name)
     local inst = self.inst
     self:installSizes()
+    if name == Installer.MEDICINE then self:installMedicine() end
     local need = inst.need and inst.need[name]
     if not inst.free or not need then return true end
     return inst.free >= need + Installer.keepFree(name)
+end
+
+--- What the medicine set (medicine.lua) would still fetch for the pack that is on the device: { articles, bytes,
+-- count } (count blocks, 0 when everything is here), or nil when there is no pack yet or no list for its build (a
+-- language other than English; a pack rebuilt since the list was made). Worked out once per manifest: it reads the
+-- block directory and looks at each fetched block once, a second or two.
+function Wikipedia:installMedicine()
+    local inst = self.inst
+    if inst.medicine_for ~= inst.manifest then
+        inst.medicine_for, inst.medicine = inst.manifest, nil
+        local ok, info = pcall(function()
+            local pack = Pack.open(self.root, inst.lang and inst.lang.dir or "")
+            if not pack then return nil end
+            local out
+            if pack:warm() then
+                local set = Medicine.load(pack:fetchedKey())
+                local plan = set and Installer.medicinePlan(pack, set)
+                if plan then out = { articles = set.articles, bytes = plan.bytes, disk = plan.disk, count = plan.count } end
+            end
+            pack:close()
+            return out
+        end)
+        if ok then
+            inst.medicine = info
+        else
+            require("logger").warn("wikipedia: the medicine list could not be read:", tostring(info))
+        end
+    end
+    if inst.medicine then
+        -- Each block is a file of its own and a card hands room out in clusters: what the files take. Set each
+        -- time: installSizes starts the table over whenever it works the sizes out again.
+        inst.need = inst.need or {}
+        inst.need[Installer.MEDICINE] = inst.medicine.disk
+    end
+    return inst.medicine
 end
 
 function Wikipedia:installRun(tier_name)
@@ -1005,6 +1059,9 @@ function Wikipedia:installRows(w, h)
         end
         for _i, s in ipairs(self:installSizes()) do list[#list + 1] = { name = s.name, info = s } end
         if all then list[#list + 1] = { name = "all", info = all } end
+        -- The medicine articles of the pack that is on the device, fetched apart from its parts (see installStart).
+        local med = self:installMedicine()
+        if med then list[#list + 1] = { name = Installer.MEDICINE, info = { medicine = true, articles = med.articles, bytes = med.bytes, disk = med.disk, count = med.count } } end
         -- Six rows fit a portrait screen at full height; turned to landscape they are made shorter (one line each
         -- when two do not fit) so the last one stays on the screen.
         local step = Draw.S(90)
@@ -1061,11 +1118,15 @@ function Wikipedia:paintInstall(bb, x, y, w, h)
         for _i, r in ipairs(rows) do
             local fits = self:installFits(r.tier)
             Draw.box(bb, x + r.x, y + r.y, r.w, r.h, { fill = Draw.WHITE, border = Draw.S(2), r = Draw.S(8) })
-            local bytes = Installer.tierBytes(m, r.tier)
+            local bytes = r.info.medicine and r.info.bytes or Installer.tierBytes(m, r.tier)
             local head = r.tier == "essentials" and _("THE ESSENTIALS") or r.tier == "all" and _("EVERYTHING")
                 or r.tier == Installer.INDEX and _("ESSENTIALS + ALL TITLES")
+                or r.info.medicine and _("ADD THE MEDICINE ARTICLES")
                 or string.format(_("UP TO %d GB"), math.floor((r.info.target or bytes) / 1e9 + 0.5))
-            local sub = r.info.index and string.format(_("The other %s over Wi-Fi when opened, %s"), Pack.withCommas(r.info.rest), Installer.formatBytes(bytes))
+            local sub = r.info.medicine and (r.info.count == 0
+                    and string.format(_("%s articles, all on the device"), Pack.withCommas(r.info.articles))
+                    or string.format(_("%s articles, %s still to fetch"), Pack.withCommas(r.info.articles), Installer.formatBytes(bytes)))
+                or r.info.index and string.format(_("The other %s over Wi-Fi when opened, %s"), Pack.withCommas(r.info.rest), Installer.formatBytes(bytes))
                 or r.info.articles and string.format(_("%s articles, %s"), Pack.withCommas(r.info.articles), Installer.formatBytes(bytes))
                 or string.format(_("The essentials and the most-read after them, %s"), Installer.formatBytes(bytes))
             if not fits then sub = sub .. _(", does not fit") end
@@ -1105,6 +1166,8 @@ function Wikipedia:paintInstall(bb, x, y, w, h)
         local cur = job:current()
         local what = cur and (job.phase == "check" and string.format(_("Checking %s"), job:partName())
             or job.phase == "verify" and string.format(_("Checking %s already here"), job:partName())
+            or job.kind == "medicine" and string.format(_("Fetching the medicine articles (%s of %s blocks)"),
+                Pack.withCommas(job.blocks_done or 0), Pack.withCommas(job.plan.count))
             or string.format(_("Copying %s (%s)"), job:partName(), Installer.formatBytes(cur.bytes))) or _("Finishing")
         local ty = y + Draw.S(30) + hh + Draw.S(20)
         local th = centered(bb, what, cx, ty, w - Draw.S(60), { size = Draw.px2size(40), face = "serif" })
@@ -1129,11 +1192,15 @@ function Wikipedia:paintInstall(bb, x, y, w, h)
             { size = Draw.px2size(34), face = "serif", color = Draw.DARK })
     elseif inst.stage == "done" or inst.stage == "failed" then
         local cy = y + h * 0.22
-        local head = inst.stage == "done" and _("WIKIPEDIA IS READY") or (inst.job and inst.job.status == "stopped" and _("STOPPED") or _("NOT FINISHED"))
+        local head = inst.stage == "done" and (inst.tier == Installer.MEDICINE and _("MEDICINE ARTICLES ARE READY") or _("WIKIPEDIA IS READY"))
+            or (inst.job and inst.job.status == "stopped" and _("STOPPED") or _("NOT FINISHED"))
         local hh = centered(bb, head, cx, cy, w - Draw.S(40), { size = Draw.px2size(60), bold = true })
         local body = inst.message or ""
         if inst.stage == "done" then
-            body = string.format(_("%s is on the device. You can read it with no network."), inst.lang.name)
+            body = inst.tier == Installer.MEDICINE
+                and string.format(_("The %s medicine and related articles of %s are on the device. You can read them with no network."),
+                    Pack.withCommas(inst.job.articles or 0), inst.lang.name)
+                or string.format(_("%s is on the device. You can read it with no network."), inst.lang.name)
         end
         centered(bb, body, cx, cy + hh + Draw.S(24), w - Draw.S(60), { size = Draw.px2size(42), face = "serif" })
     end

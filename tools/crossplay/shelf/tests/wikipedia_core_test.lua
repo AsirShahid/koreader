@@ -212,19 +212,44 @@ local function fakeInstaller(opts)
             data = data:sub(1, mid - 1) .. string.char((data:byte(mid) + 1) % 256) .. data:sub(mid + 1)
         end
         local code = 200
-        if rng then
+        local reply_headers = {}
+        if rng and rng:find(",", 1, true) and not self.ignore_range then
+            -- A list of ranges: one multipart/byteranges body, as the pack's host answers it.
+            local parts = {}
+            for a, b in rng:gmatch("(%d+)%-(%d+)") do
+                a, b = tonumber(a), tonumber(b)
+                if a >= #data then return 416 end
+                b = math.min(b, #data - 1)
+                local body = data:sub(a + 1, b + 1)
+                -- A host that rebuilt the pack: a frame's magic and nothing that decodes.
+                if self.rebuilt then body = "\40\181\47\253" .. string.rep("x", math.max(0, #body - 4)) end
+                parts[#parts + 1] = string.format("--BOUND0001\r\nContent-Type: application/octet-stream\r\nContent-Range: bytes %d-%d/%d\r\n\r\n%s\r\n",
+                    a, b, #data, body)
+            end
+            data = table.concat(parts) .. "--BOUND0001--\r\n"
+            reply_headers = { ["content-type"] = "multipart/byteranges; boundary=BOUND0001" }
+            code = 206
+            rng = nil
+        elseif rng and not self.ignore_range then
             local a, b = rng:match("bytes=(%d+)%-(%d*)")
             a = tonumber(a)
             b = tonumber(b) or #data - 1
             if a >= #data then return 416 end
-            data = data:sub(a + 1, math.min(b, #data - 1) + 1)
+            b = math.min(b, #data - 1)
+            reply_headers = { ["content-range"] = string.format("bytes %d-%d/%d", a, b, #data) }
+            data = data:sub(a + 1, b + 1)
             code = 206
+        end
+        if self.chop and #data > 0 and code == 206 and rng == nil and reply_headers["content-type"] then
+            -- A multipart answer that stops in the middle: the connection dropped.
+            self.chop = self.chop - 1
+            if self.chop >= 0 then data = data:sub(1, math.floor(#data * 0.6)) end
         end
         if req.sink then
             req.sink(data)
             req.sink(nil)
         end
-        return code, {}, ""
+        return code, reply_headers, ""
     end
     return inst
 end
@@ -508,6 +533,240 @@ do
     inst = fakeInstaller({ chunk = 4000 })
     job = assert(inst:start(m, "essentials", ""))
     T.eq(run(job, 3000), "done", "starting again finishes (" .. tostring(job.message) .. ")")
+end
+
+-- The medicine set: the blocks of the articles of medicine and related projects, fetched with the parts the device lacks --------
+do
+    local Medicine = require("shelf/items/wikipedia/medicine")
+    local m = assert(I.parseManifest(P.readWhole(HOST .. "/en/manifest.json")))
+    m.url = "http://host.test/wikipedia/en/manifest.json"
+    local KEY = P.fetchedKeyOf(m)
+    local SETS = TMP .. "/sets"
+    sh("rm -rf '" .. SETS .. "' && mkdir -p '" .. SETS .. "'")
+    Medicine.DIR = SETS
+    local real_free = I.freeBytes
+    I.freeBytes = function() return 5e9 end
+    local function put(bytes, name)
+        local f = assert(io.open(SETS .. "/" .. (name or KEY) .. ".bin", "wb"))
+        f:write(bytes)
+        f:close()
+    end
+
+    -- The file: header, bitmap, lookups.
+    local blocks = { 2, 5, 11, 12, 13, 17, 21, 22, 25, 25 }
+    local bytes = Medicine.encode(KEY, 26, blocks, 31)
+    T.eq(#bytes, 36 + 4, "a set of 26 blocks is a 36 byte header and 4 bytes of bitmap")
+    local set = assert(Medicine.parse(bytes))
+    T.ok(set.key == KEY and set.blocks == 26 and set.articles == 31 and set.count == 9, "the header reads back (a block listed twice counts once)")
+    local seen = {}
+    set:each(function(b) seen[#seen + 1] = b end)
+    T.eq(table.concat(seen, ","), "2,5,11,12,13,17,21,22,25", "each walks the blocks of the set in order")
+    T.ok(set:has(2) and set:has(25) and not set:has(0) and not set:has(3) and not set:has(26) and not set:has(-1), "has answers for each block and none outside")
+    local part = {}
+    set:each(function(b) part[#part + 1] = b end, 11, 17)
+    T.eq(table.concat(part, ","), "11,12,13,17", "each can walk a stretch")
+    T.eq(Medicine.parse("nonsense"), nil, "nonsense is not a set")
+    T.eq(Medicine.parse(bytes:sub(1, 38)), nil, "a set cut short is refused")
+    put(bytes)
+    T.ok(Medicine.load(KEY) ~= nil, "a set is found by its build key")
+    local none, why = Medicine.load("0000000000000000")
+    T.ok(none == nil and why:find("no medicine list", 1, true) ~= nil, "no set for another build: " .. tostring(why))
+    put(Medicine.encode("ffffffffffffffff", 26, { 1 }), "aaaaaaaaaaaaaaaa")
+    local wrong, why2 = Medicine.load("aaaaaaaaaaaaaaaa")
+    T.ok(wrong == nil and why2:find("another build", 1, true) ~= nil, "a set that names another build is refused: " .. tostring(why2))
+    local old = Medicine.DIR
+    Medicine.DIR = SETS .. "/nowhere"
+    T.eq((Medicine.load(KEY)), nil, "a missing folder is no set, not a crash")
+    Medicine.DIR = old
+
+    -- Answers split into ranges.
+    local multi = "--B\r\nContent-Type: x\r\nContent-Range: bytes 10-12/100\r\n\r\nabc\r\n--B\r\nContent-Type: x\r\nContent-Range: bytes 40-41/100\r\n\r\nde\r\n--B--\r\n"
+    local parts = assert(I.parseRanges({ ["content-type"] = 'multipart/byteranges; boundary="B"' }, multi))
+    T.ok(#parts == 2 and parts[1][1] == 10 and parts[1][2] == 12 and parts[1][3] == "abc" and parts[2][3] == "de", "a multipart answer splits into its ranges")
+    local one = assert(I.parseRanges({ ["content-range"] = "bytes 5-7/50" }, "xyz"))
+    T.ok(#one == 1 and one[1][1] == 5 and one[1][3] == "xyz", "a single range's answer is one part")
+    T.eq((I.parseRanges({ ["content-range"] = "bytes 5-9/50" }, "xyz")), nil, "a single range cut short is refused")
+    local cut, cwhy = I.parseRanges({ ["content-type"] = "multipart/byteranges; boundary=B" }, multi:sub(1, 90))
+    T.ok(cut == nil and cwhy == "the download was cut short", "a multipart answer cut short is refused: " .. tostring(cwhy))
+    T.eq((I.parseRanges({}, "xyz")), nil, "an answer with no range is refused")
+
+    -- Install the essentials (part 0), then plan the set: parts 1 and 2 are missing.
+    local function fresh()
+        sh("rm -rf '" .. CARD .. "/wikipedia'")
+        local inst = fakeInstaller({ chunk = 40000 })
+        local job = assert(inst:start(m, "essentials", ""))
+        T.eq(run(job, 3000), "done", "the essentials are on the card")
+    end
+    fresh()
+    local pack = assert(P.open(CARD .. "/wikipedia", ""))
+    assert(pack:warm())
+    local plan = assert(I.medicinePlan(pack, assert(Medicine.load(KEY))))
+    T.eq(plan.in_set, 9, "nine blocks of the set are in the pack")
+    T.eq(plan.on_parts, 2, "two are in the part on the card (blocks 2 and 5)")
+    T.eq(plan.count, 7, "seven are to fetch")
+    local order = {}
+    for _i, r in ipairs(plan.list) do order[#order + 1] = r.block end
+    T.eq(table.concat(order, ","), "11,12,13,17,21,22,25", "in order by part and place")
+    local sum = 0
+    for _i, r in ipairs(plan.list) do sum = sum + r.csize end
+    T.eq(plan.bytes, sum, "the bytes to fetch are the blocks' compressed sizes")
+    T.ok(plan.block_size >= 512 and plan.disk >= plan.bytes and plan.disk % plan.block_size == 0, "what the files take is whole units of the card, never under the bytes")
+    T.ok(I.blockSize(CARD) >= 512, "the card's unit is read")
+    -- On a FAT card a cluster is 32 KB: each small block takes one whole cluster, and the room it needs says so.
+    local real_bs = I.blockSize
+    I.blockSize = function() return 32768 end
+    local plan32 = assert(I.medicinePlan(pack, assert(Medicine.load(KEY))))
+    T.eq(plan32.block_size, 32768, "a card of 32 KB clusters is read as such")
+    T.eq(plan32.disk, 7 * 32768, "seven blocks under 32 KB take seven clusters")
+    I.freeBytes = function() return 1e9 + 7 * 32768 - 1 end
+    local tight = fakeInstaller()
+    local no_room, no_room_why = tight:start(m, I.MEDICINE, "")
+    T.ok(no_room == nil and no_room_why:find("Not enough room", 1, true) ~= nil, "a card with room for the bytes but not for the clusters is told so: " .. tostring(no_room_why))
+    I.freeBytes = function() return 5e9 end
+    I.blockSize = real_bs
+    -- A set made for a pack of another size is refused.
+    local bad_plan, bad_why = I.medicinePlan(pack, assert(Medicine.parse(Medicine.encode(KEY, 30, { 1 }))))
+    T.ok(bad_plan == nil and bad_why:find("another size", 1, true) ~= nil, "a list for a pack of another size is refused: " .. tostring(bad_why))
+    pack:close()
+
+    -- The fetch: two requests (one a part), each with two ranges (11 to 13 lie side by side), then every block reads.
+    local inst = fakeInstaller({ chunk = 2 * 1024 * 1024 })
+    local job = assert(inst:start(m, I.MEDICINE, ""))
+    T.eq(job.kind, "medicine", "the job says what it is")
+    T.eq(job.bytes_total, plan.bytes, "it knows how many bytes it will fetch")
+    T.eq(run(job, 3000), "done", "the fetch finishes (" .. tostring(job.message) .. ")")
+    T.eq(job.blocks_done, 7, "seven blocks were kept")
+    T.eq(job.done_bytes, plan.bytes, "and their bytes counted")
+    local reqs = {}
+    for _i, r in ipairs(inst.requests) do if r:find("shards/", 1, true) then reqs[#reqs + 1] = r end end
+    T.eq(#reqs, 2, "two requests, one for each part")
+    T.ok(reqs[1]:find("shards/001.blk", 1, true) ~= nil and reqs[1]:find(",", 1, true) ~= nil, "the first asks for several ranges of part 1: " .. tostring(reqs[1]))
+    local _a, ncomma = reqs[1]:gsub(",", ",")
+    T.eq(ncomma, 1, "two ranges for part 1 (blocks 11 to 13 side by side, then 17)")
+    local after = assert(P.open(CARD .. "/wikipedia", ""))
+    assert(after:warm())
+    for _i, b in ipairs({ 11, 12, 13, 17, 21, 22, 25 }) do
+        local raw, err = after:readBlock(b)
+        T.ok(raw ~= nil and #raw > 0, "block " .. b .. " reads from the fetched folder (" .. tostring(err) .. ")")
+    end
+    local mis, mwhy = after:readBlock(14)
+    T.ok(mis == nil and mwhy == "not on the card", "a block that was not in the set is still not on the card")
+    after:close()
+    T.ok(Medicine.load(KEY) ~= nil, "the set file was not touched")
+
+    -- Nothing left: a start says so and fetches nothing.
+    inst = fakeInstaller()
+    local again, awhy = inst:start(m, I.MEDICINE, "")
+    T.ok(again == nil and awhy:find("all on the device already", 1, true) ~= nil, "a second start has nothing to do: " .. tostring(awhy))
+    T.eq(#inst.requests, 0, "and asks the host for nothing")
+
+    -- A request that fails on the way is tried again; nothing is kept twice.
+    fresh()
+    inst = fakeInstaller({ chunk = 2 * 1024 * 1024, retry_waits = { 0, 0 } })
+    inst.faults = { "timeout", 503 }
+    job = assert(inst:start(m, I.MEDICINE, ""))
+    T.eq(run(job, 3000), "done", "a dropped request is tried again and the fetch finishes (" .. tostring(job.message) .. ")")
+    T.eq(job.blocks_done, 7, "all seven blocks are kept")
+
+    -- An answer that stops in the middle (the connection dropped while the body came) is tried again.
+    fresh()
+    inst = fakeInstaller({ chunk = 2 * 1024 * 1024, retry_waits = { 0, 0 } })
+    inst.chop = 1
+    job = assert(inst:start(m, I.MEDICINE, ""))
+    T.eq(run(job, 3000), "done", "a body cut short is tried again (" .. tostring(job.message) .. ")")
+
+    -- A host that says 404 ends it, once.
+    fresh()
+    inst = fakeInstaller({ chunk = 2 * 1024 * 1024 })
+    inst.faults = { 404 }
+    job = assert(inst:start(m, I.MEDICINE, ""))
+    T.eq(run(job, 3000), "error", "404 ends the fetch")
+    T.ok(job.message:find("no longer on the pack's host", 1, true) ~= nil, "and says why: " .. job.message)
+
+    -- A host that ignores Range would send a whole part: refused, nothing kept.
+    fresh()
+    inst = fakeInstaller({ chunk = 2 * 1024 * 1024 })
+    inst.ignore_range = true
+    job = assert(inst:start(m, I.MEDICINE, ""))
+    T.eq(run(job, 3000), "error", "a host that ignores ranges ends the fetch")
+    T.ok(job.message:find("does not send parts of a file", 1, true) ~= nil, "and says why: " .. job.message)
+    T.eq(job.blocks_done, 0, "nothing was kept")
+
+    -- A host that has rebuilt the pack serves other bytes at these places: refused before anything is kept.
+    fresh()
+    inst = fakeInstaller({ chunk = 2 * 1024 * 1024 })
+    inst.rebuilt = true
+    job = assert(inst:start(m, I.MEDICINE, ""))
+    T.eq(run(job, 3000), "error", "blocks that do not decode with the pack's dictionary end the fetch")
+    T.ok(job.message:find("was rebuilt", 1, true) ~= nil and job.message:find("Nothing wrong was kept", 1, true) ~= nil, "and it says so: " .. job.message)
+    T.eq(job.blocks_done, 0, "nothing was kept")
+    T.ok(P.fileSize(CARD .. "/wikipedia/fetched/" .. KEY .. "/0/11.blk") == nil, "and no block file was written")
+
+    -- Stop keeps what arrived; a new start fetches only the rest.
+    fresh()
+    inst = fakeInstaller({ chunk = 2 * 1024 * 1024 })
+    job = assert(inst:start(m, I.MEDICINE, ""))
+    T.eq(job:step(), "working", "the first request is made")
+    local first_done = job.blocks_done
+    T.ok(first_done > 0 and first_done < 7, "it kept the blocks of one part (" .. first_done .. ")")
+    job:stop()
+    T.eq(job:step(), "stopped", "Stop answers")
+    T.ok(job.message:find("kept", 1, true) ~= nil, "and says what was kept: " .. job.message)
+    inst = fakeInstaller({ chunk = 2 * 1024 * 1024 })
+    job = assert(inst:start(m, I.MEDICINE, ""))
+    T.eq(job.plan.count, 7 - first_done, "a new start plans only the rest")
+    T.eq(run(job, 3000), "done", "and finishes it")
+    local reqs2 = 0
+    for _i, r in ipairs(inst.requests) do if r:find("shards/", 1, true) then reqs2 = reqs2 + 1 end end
+    T.eq(reqs2, 1, "with one request")
+
+    -- A part that arrives holds its blocks: the ones fetched one at a time for it are dropped, so the card does not
+    -- keep them twice. A block fetched for a part that is still missing stays.
+    fresh()
+    inst = fakeInstaller({ chunk = 2 * 1024 * 1024 })
+    job = assert(inst:start(m, I.MEDICINE, ""))
+    T.eq(run(job, 3000), "done", "the medicine blocks are fetched again on a fresh card")
+    local function kept(b) return P.fileSize(CARD .. "/wikipedia/fetched/" .. KEY .. "/0/" .. b .. ".blk") ~= nil end
+    T.ok(kept(11) and kept(17) and kept(21) and kept(25), "they are on the card")
+    inst = fakeInstaller({ chunk = 40000 })
+    local rest = assert(inst:start(m, "parts:2", ""))
+    T.eq(run(rest, 5000), "done", "part 1 arrives (" .. tostring(rest.message) .. ")")
+    T.ok(not kept(11) and not kept(12) and not kept(13) and not kept(17), "the blocks fetched for part 1 are gone")
+    T.ok(kept(21) and kept(22) and kept(25), "the blocks fetched for part 2, which has not arrived, stay")
+    inst = fakeInstaller({ chunk = 40000 })
+    rest = assert(inst:start(m, "all", ""))
+    T.eq(run(rest, 5000), "done", "part 2 arrives")
+    T.ok(not kept(21) and not kept(22) and not kept(25), "and then those are gone too")
+    local whole = assert(P.open(CARD .. "/wikipedia", ""))
+    assert(whole:warm())
+    local raw = whole:readBlock(17)
+    T.ok(raw ~= nil and #raw > 0, "a block still reads, now from its part")
+    whole:close()
+
+    -- Room: the card must keep a gigabyte for books besides the blocks (and a tenth for sectors).
+    fresh()
+    I.freeBytes = function() return 1e9 + 100 end
+    inst = fakeInstaller()
+    local nofit, nwhy = inst:start(m, I.MEDICINE, "")
+    T.ok(nofit == nil and nwhy:find("Not enough room", 1, true) ~= nil, "a card without room is told so: " .. tostring(nwhy))
+    T.eq(#inst.requests, 0, "and nothing is fetched")
+
+    -- No list for this build: the sentence says so.
+    I.freeBytes = function() return 5e9 end
+    Medicine.DIR = SETS .. "/empty"
+    sh("mkdir -p '" .. SETS .. "/empty'")
+    inst = fakeInstaller()
+    local nolist, lwhy = inst:start(m, I.MEDICINE, "")
+    T.ok(nolist == nil and lwhy:find("no medicine list", 1, true) ~= nil, "no list for the build: " .. tostring(lwhy))
+    Medicine.DIR = SETS
+
+    -- A pack that is not on the card yet.
+    sh("rm -rf '" .. CARD .. "/wikipedia'")
+    inst = fakeInstaller()
+    local nopack, npwhy = inst:start(m, I.MEDICINE, "")
+    T.ok(nopack == nil and npwhy:find("not on the device yet", 1, true) ~= nil, "no pack on the card: " .. tostring(npwhy))
+    I.freeBytes = real_free
+    Medicine.DIR = nil
 end
 
 -- Open the full pack now (both shards) and read like the app does --------------------------------------------------------------

@@ -506,6 +506,34 @@ function Installer:fetchBlock(pack, block, title)
     return true
 end
 
+--- A part that has arrived holds every block of its range, so the blocks fetched one at a time for it (an article
+-- opened with Wi-Fi on, the medicine articles) are on the card twice: this removes them. Returns how many.
+function Installer.dropFetchedOfPart(folder, m, shard_index)
+    local s = m.shards[shard_index + 1]
+    if not s or not s.first_block or not s.blocks then return 0 end
+    local lfs_ok, lfs = pcall(require, "libs/libkoreader-lfs")
+    local root = folder .. "/fetched/" .. Pack.fetchedKeyOf(m)
+    if not lfs_ok or lfs.attributes(root, "mode") ~= "directory" then return 0 end
+    local n = 0
+    for b = s.first_block, s.first_block + s.blocks - 1 do
+        if os.remove(string.format("%s/%d/%d.blk", root, math.floor(b / 1000), b)) then n = n + 1 end
+    end
+    return n
+end
+
+--- The size of the unit the card hands out room in (its cluster on a FAT card, 4096 on most others), by `stat -f`;
+-- 4096 when it cannot be told. A file takes a whole number of these: 38,000 blocks of 17 KB in a 32 KB cluster
+-- take nearly twice their bytes.
+function Installer.blockSize(path)
+    local ok, p = pcall(io.popen, "stat -f -c %S '" .. path:gsub("'", "") .. "' 2>/dev/null")
+    if not ok or not p then return 4096 end
+    local out = p:read("*a") or ""
+    p:close()
+    local n = tonumber(out:match("%d+"))
+    if n and n >= 512 and n <= 1024 * 1024 then return n end
+    return 4096
+end
+
 --- Free bytes where `path` lives (df), or nil when it cannot be told.
 function Installer.freeBytes(path)
     local ok, p = pcall(io.popen, "df -Pk '" .. path:gsub("'", "") .. "' 2>/dev/null")
@@ -524,6 +552,7 @@ Installer.Job = Job
 
 --- Starts installing `tier_name` of manifest `m` into <root>/<dir>. Returns the job, or nil and a sentence.
 function Installer:start(m, tier_name, dir)
+    if tier_name == Installer.MEDICINE then return self:startMedicine(dir) end
     local folder = Pack.packPath(self.root, dir)
     mkdirs(folder)
     local existing = {}
@@ -622,6 +651,11 @@ function Job:finishFile(step)
     self.done_bytes = self.done_bytes + step.bytes
     self.idx = self.idx + 1
     self.phase, self.attempt, self.part_size, self.hash = nil, 0, 0, nil
+    if step.kind == "shard" and step.shard then
+        -- The part holds every block of its range: the ones kept for it one at a time are on the card twice now.
+        local ok, n = pcall(Installer.dropFetchedOfPart, self.folder, self.m, step.shard)
+        if ok and n and n > 0 then log("install: dropped", n, "blocks fetched one at a time for", step.file) end
+    end
 end
 
 -- Hashes `path` in slices; returns true when finished (self.hash_hex set).
@@ -783,13 +817,22 @@ function Job:step()
         return "working"
     end
     self.phase = "check"
+    if not self.check_since then
+        -- The checksum of a finished part is read back from the card in slices and takes minutes on the reader; the
+        -- network is quiet meanwhile, which is why Wi-Fi was switched off under it (device log, Dec 27 21:01).
+        self.check_since = os.time()
+        log("install: checking", step.file, string.format("(%d bytes)", step.bytes))
+    end
     local finished, hex = self:hashSlice(part, step.bytes)
     if finished == nil then
         os.remove(part)
         self.part_size = 0
+        self.check_since = nil
         return "working"
     end
     if not finished then return "working" end
+    log("install: checked", step.file, string.format("in %d s: %s", os.time() - (self.check_since or os.time()), hex == step.sha256 and "matches" or "does not match"))
+    self.check_since = nil
     if hex == step.sha256 then
         os.remove(path)
         if not os.rename(part, path) then return self:fail("Could not put " .. step.file .. " into place on the card.") end
@@ -811,6 +854,330 @@ function Job:step()
     if self.attempt >= 2 then
         return self:fail(step.file .. " arrived damaged twice: its checksum does not match the manifest. What already matches on the card is kept. If it keeps happening, the published pack is broken and this cannot fix that.")
     end
+    return "working"
+end
+
+-- The medicine set ----------------------------------------------------------------------------------------------
+
+--- The name `start` is given for it. The pack's other tiers are named by the manifest; this one is the set in medicine.lua.
+Installer.MEDICINE = "medicine"
+
+-- A request asks for at most this many separate ranges, whatever the slice: a host answers a list of ranges with
+-- one multipart body, and the longer the list the longer the header and the work for the host.
+Installer.MEDICINE_RANGES = 40
+
+--- The blocks of `set` that are not on the device yet, for the pack on it: { list = { record, ... }, bytes, count,
+-- in_set (blocks of the set the pack has), on_parts (already in a part on the device), kept (fetched before) }.
+-- A record is { block, shard, offset, csize, usize } as BlocksDir gives it; the list is by part, then offset, so
+-- blocks that lie side by side go in one range. Reads the block directory in slices (10.5 MB for English), a second
+-- or two on the reader.
+function Installer.medicinePlan(pack, set)
+    if not pack:ensureWarm() then return nil, "the pack's directory could not be read" end
+    local count = pack.blocksdir.count
+    if set.blocks ~= count then return nil, "the medicine list is for a pack of another size" end
+    local lfs_ok, lfs = pcall(require, "libs/libkoreader-lfs")
+    local key = pack:fetchedKey()
+    local fetched_dir = pack.folder .. "/fetched/" .. key
+    local have_dir = lfs_ok and lfs.attributes(fetched_dir, "mode") == "directory"
+    local plan = { list = {}, bytes = 0, disk = 0, count = 0, in_set = 0, on_parts = 0, kept = 0, articles = set.articles }
+    local bs = Installer.blockSize(pack.folder)
+    plan.block_size = bs
+    local per = 4096
+    local first = 0
+    while first < count do
+        local last = math.min(first + per, count) - 1
+        -- Only slices that hold a block of the set are read.
+        local want = {}
+        set:each(function(b) want[#want + 1] = b end, first, last)
+        if #want > 0 then
+            for _i, b in ipairs(want) do
+                local rec = pack.blocksdir:record(b)
+                if rec then
+                    plan.in_set = plan.in_set + 1
+                    if pack.shard_present[rec.shard] then
+                        plan.on_parts = plan.on_parts + 1
+                    elseif have_dir and Pack.fileSize(pack:fetchedPath(b)) == rec.csize then
+                        plan.kept = plan.kept + 1
+                    else
+                        plan.list[#plan.list + 1] = { block = b, shard = rec.shard, offset = rec.offset, csize = rec.csize, usize = rec.usize }
+                        plan.bytes = plan.bytes + rec.csize
+                        plan.disk = plan.disk + math.ceil(rec.csize / bs) * bs
+                    end
+                end
+            end
+        end
+        first = last + 1
+    end
+    table.sort(plan.list, function(a, b)
+        if a.shard ~= b.shard then return a.shard < b.shard end
+        return a.offset < b.offset
+    end)
+    plan.count = #plan.list
+    return plan
+end
+
+local MJob = {}
+MJob.__index = MJob
+Installer.MJob = MJob
+
+--- Starts fetching the medicine set for the pack in <root>/<dir>. Returns the job, or nil and a sentence. The job
+-- answers what the install screen asks of any job (step, stop, delay, bytesDone, the counts and `retrying`).
+function Installer:startMedicine(dir)
+    local pack, why = Pack.open(self.root, dir or "")
+    if not pack then return nil, "Wikipedia is not on the device yet (" .. tostring(why) .. ")." end
+    local function out(msg) pack:close() return nil, msg end
+    local ok, werr = pack:warm()
+    if not ok then return out("The pack's directory could not be read (" .. tostring(werr) .. ").") end
+    local Medicine = require("shelf/items/wikipedia/medicine")
+    local set, swhy = Medicine.load(pack:fetchedKey())
+    if not set then return out(swhy) end
+    local plan, pwhy = Installer.medicinePlan(pack, set)
+    if not plan then return out(pwhy) end
+    if plan.count == 0 then return out("The medicine articles are all on the device already.") end
+    local keep = Installer.keepFree("medicine")
+    local free = Installer.freeBytes(pack.folder)
+    -- Each block is a file of its own, and a card hands room out in clusters: what the files take, not their bytes.
+    local need = plan.disk
+    if free and free < need + keep then
+        return out(string.format("Not enough room. This needs %s and keeps %s free for books; there is %s left.",
+            Installer.formatBytes(need), Installer.formatBytes(keep), Installer.formatBytes(free)))
+    end
+    local name = pack.manifest.pack ~= "" and pack.manifest.pack or Pack.packLanguage(pack.manifest)
+    local base = self.host .. name .. "/manifest.json"
+    local urls = {}
+    for i, shard in ipairs(pack.manifest.shards) do urls[i - 1] = Installer.partUrl(pack.manifest, base, shard) end
+    local job = setmetatable({
+        inst = self, pack = pack, plan = plan, urls = urls, kind = "medicine", set = set,
+        pos = 1, done = {}, blocks_done = 0, status = "working", message = "", done_bytes = 0, part_size = 0,
+        bytes_total = plan.bytes, started = os.time(), transferred = 0, chunk = self.chunk, failures = 0, ok_run = 0,
+        articles = set.articles, requests = 0,
+    }, MJob)
+    log("medicine started:", string.format("%d blocks, %d bytes to fetch (%d on the card in %d byte units); %d in parts on the device, %d kept before",
+        plan.count, plan.bytes, plan.disk, plan.block_size, plan.on_parts, plan.kept))
+    return job
+end
+
+function MJob:bytesDone() return self.done_bytes end
+
+--- What the screen reads for "Copying <name> (<size>)": the whole fetch is one step.
+function MJob:current() return { file = "medicine", bytes = self.bytes_total, kind = "medicine" } end
+function MJob:partName() return "the medicine articles" end
+
+function MJob:close()
+    if self.pack then self.pack:close() self.pack = nil end
+end
+
+function MJob:fail(message)
+    self.status = "error"
+    self.message = message
+    self.wait_until, self.retrying = nil, nil
+    log("medicine ended with an error", string.format("(%d of %d blocks done):", self.blocks_done, self.plan.count), message)
+    self:close()
+    return "error"
+end
+
+function MJob:stop() self.stop_requested = true end
+
+function MJob:delay()
+    if not self.wait_until then return 0 end
+    return math.max(0, self.wait_until - self.inst.now())
+end
+
+--- A request failed on the way: the same waits and smaller slices as a part's copy (Job:retryLater).
+function MJob:retryLater(code)
+    self.failures = self.failures + 1
+    local waits = self.inst.retry_waits
+    local wait = waits[self.failures]
+    if not wait then return false end
+    self.chunk = math.max(math.min(self.inst.min_chunk, self.inst.chunk), math.floor(self.chunk / 2))
+    self.ok_run = 0
+    if wait > 0 then self.wait_until = self.inst.now() + wait end
+    self.retrying = { file = "medicine", try = self.failures, of = #waits, wait = wait }
+    self.changed = true
+    self.message = string.format("The connection dropped. Trying again in %d s (%d of %d).", wait, self.failures, #waits)
+    log("medicine:", tostring(code), string.format("after %d of %d blocks; try %d of %d in %d s, slice %d bytes",
+        self.blocks_done, self.plan.count, self.failures, #waits, wait, self.chunk))
+    return true
+end
+
+--- The next request's blocks: from `pos`, the blocks of one part that are not done, up to the slice and the range
+-- limit. Returns { shard, blocks = { record, ... }, ranges = { {first, last}, ... }, bytes } or nil when none is left.
+function MJob:nextBatch()
+    local list, done = self.plan.list, self.done
+    while self.pos <= #list and done[self.pos] do self.pos = self.pos + 1 end
+    if self.pos > #list then return nil end
+    local first = list[self.pos]
+    local batch = { shard = first.shard, blocks = {}, ranges = {}, bytes = 0 }
+    local i = self.pos
+    while i <= #list do
+        local rec = list[i]
+        if rec.shard ~= first.shard then break end
+        if not done[i] then
+            local last = batch.ranges[#batch.ranges]
+            if last and rec.offset == last[2] + 1 then
+                last[2] = rec.offset + rec.csize - 1
+            else
+                if #batch.ranges >= Installer.MEDICINE_RANGES then break end
+                batch.ranges[#batch.ranges + 1] = { rec.offset, rec.offset + rec.csize - 1 }
+            end
+            batch.blocks[#batch.blocks + 1] = { rec = rec, i = i }
+            batch.bytes = batch.bytes + rec.csize
+            if batch.bytes >= self.chunk then break end
+        end
+        i = i + 1
+    end
+    return batch
+end
+
+--- Splits a multipart/byteranges body into { { first, last, data }, ... }, or a single range's body. nil and why when
+-- the answer is not what was asked for.
+function Installer.parseRanges(headers, body)
+    headers = headers or {}
+    local ctype = tostring(headers["content-type"] or "")
+    local boundary = ctype:match('[Bb]oundary="?([^";%s]+)"?')
+    if not boundary then
+        local a, b = tostring(headers["content-range"] or ""):match("bytes (%d+)%-(%d+)/")
+        if not a then return nil, "the pack's host sent no range" end
+        a, b = tonumber(a), tonumber(b)
+        if #body ~= b - a + 1 then return nil, "the download was cut short" end
+        return { { a, b, body } }
+    end
+    local parts = {}
+    local delim = "--" .. boundary
+    local pos = body:find(delim, 1, true)
+    while pos do
+        local after = pos + #delim
+        if body:sub(after, after + 1) == "--" then break end -- the closing boundary
+        local head_end = body:find("\r\n\r\n", after, true)
+        if not head_end then return nil, "the download was cut short" end
+        local head = body:sub(after, head_end - 1)
+        local a, b = head:match("[Cc]ontent%-[Rr]ange:%s*bytes (%d+)%-(%d+)/")
+        if not a then return nil, "the pack's host sent a part with no range" end
+        a, b = tonumber(a), tonumber(b)
+        local data_from = head_end + 4
+        if data_from + (b - a) > #body then return nil, "the download was cut short" end
+        parts[#parts + 1] = { a, b, body:sub(data_from, data_from + (b - a)) }
+        pos = body:find(delim, data_from + (b - a) + 1, true)
+    end
+    if #parts == 0 then return nil, "the pack's host sent no range" end
+    return parts
+end
+
+local ZSTD_MAGIC = "\40\181\47\253"
+
+--- One request: ranges of one part, the blocks inside them written to the folder of fetched blocks. Returns "working"
+-- (more to do), "done", "stopped" or "error".
+function MJob:step()
+    if self.stop_requested then
+        self.stop_requested = nil
+        self.wait_until, self.retrying = nil, nil
+        self.status = "stopped"
+        self.message = "Stopped. What was fetched is kept; start again to continue."
+        log("medicine stopped by Stop at", string.format("%d of %d blocks", self.blocks_done, self.plan.count))
+        self:close()
+        return "stopped"
+    end
+    if self.wait_until then
+        if self.inst.now() < self.wait_until then return "working" end
+        self.wait_until, self.retrying, self.message = nil, nil, ""
+        self.changed = true
+    end
+    local inst = self.inst
+    local batch = self:nextBatch()
+    if not batch then
+        self.status = "done"
+        self.message = "The medicine articles are ready."
+        log("medicine done:", string.format("%d blocks, %d bytes, %d requests", self.blocks_done, self.done_bytes, self.requests))
+        self:close()
+        return "done"
+    end
+    local pack = self.pack
+    local ranges = {}
+    for _i, r in ipairs(batch.ranges) do ranges[#ranges + 1] = r[1] .. "-" .. r[2] end
+    local want = batch.bytes
+    -- A host that ignores Range would send the whole part (268 MB): stop at what was asked for, and the multipart
+    -- framing (a boundary, two headers and a blank line a range, under 250 bytes).
+    local limit = want + #ranges * 250 + 2048
+    local got, n = {}, 0
+    local function sink(chunk)
+        if chunk then
+            n = n + #chunk
+            if n > limit then return nil, "the pack's host sent more than was asked for" end
+            got[#got + 1] = chunk
+        end
+        return 1
+    end
+    self.requests = self.requests + 1
+    local code, headers = inst:get(self.urls[batch.shard], { sink = sink,
+        sink_factory = function() got, n = {}, 0 return sink end,
+        headers = { Range = "bytes=" .. table.concat(ranges, ",") } })
+    if code ~= 206 then
+        if code == 200 then return self:fail("The pack's host does not send parts of a file, so the medicine articles cannot be fetched.") end
+        if code == 404 or code == 410 then return self:fail("This pack is no longer on the pack's host.") end
+        if tostring(code):find("too much data", 1, true) then
+            return self:fail("The pack's host sent more than was asked for.")
+        end
+        if transient(code) and self:retryLater(code) then return "working" end
+        if type(code) == "number" then return self:fail("The pack's host answered " .. code .. ".") end
+        return self:fail("The connection dropped while fetching the medicine articles, and " .. self.failures .. " tries did not get through. What arrived is kept; start again to continue.")
+    end
+    local parts, why = Installer.parseRanges(headers, table.concat(got))
+    if not parts then
+        -- A body cut short is a connection that dropped; a host that answers in another shape is not asked again.
+        if why == "the download was cut short" and self:retryLater("cut short") then return "working" end
+        return self:fail(why .. ".")
+    end
+    -- Each wanted block that lies whole inside a received range is checked and kept.
+    local kept, last_dir = 0, nil
+    for _i, item in ipairs(batch.blocks) do
+        local rec = item.rec
+        for _j, p in ipairs(parts) do
+            local a, b, data = p[1], p[2], p[3]
+            if rec.offset >= a and rec.offset + rec.csize - 1 <= b then
+                local frame = data:sub(rec.offset - a + 1, rec.offset - a + rec.csize)
+                if #frame ~= rec.csize or frame:sub(1, 4) ~= ZSTD_MAGIC then
+                    return self:fail("What the pack's host sent is not the pack's blocks. Nothing wrong was kept.")
+                end
+                -- The first block of every request is decoded with the pack's dictionary: a host that has rebuilt
+                -- the pack serves other blocks at these places, and the check says so before any is kept.
+                if kept == 0 then
+                    local okd, raw = pcall(pack.zstd.decompress, pack.dict, frame, rec.usize)
+                    if not (okd and raw) then
+                        return self:fail("What the pack's host sent is not this build of the pack (it was rebuilt). Nothing wrong was kept.")
+                    end
+                end
+                local path = pack:fetchedPath(rec.block)
+                local dir = path:gsub("/[^/]*$", "")
+                if dir ~= last_dir then mkdirs(dir) last_dir = dir end
+                local fh = io.open(path, "wb")
+                local ok = fh and fh:write(frame)
+                if fh then fh:close() end
+                if not ok then
+                    os.remove(path)
+                    return self:fail("A block could not be written to the device. Is it full? What was fetched is kept.")
+                end
+                pack:noteFetched(rec.block)
+                self.done[item.i] = true
+                self.blocks_done = self.blocks_done + 1
+                self.done_bytes = self.done_bytes + rec.csize
+                kept = kept + 1
+                break
+            end
+        end
+    end
+    self.transferred = self.transferred + n
+    if kept == 0 then
+        -- Answered 206 and gave none of the blocks asked for: do not ask for the same thing for ever.
+        if self:retryLater("no block in the answer") then return "working" end
+        return self:fail("The pack's host did not send the blocks asked for.")
+    end
+    self.failures = 0
+    self.ok_run = self.ok_run + 1
+    if self.ok_run >= 6 and self.chunk < inst.chunk then
+        self.chunk = math.min(inst.chunk, self.chunk * 2)
+        self.ok_run = 0
+    end
+    self.changed = true
     return "working"
 end
 
