@@ -767,6 +767,18 @@ do
     T.ok(nopack == nil and npwhy:find("not on the device yet", 1, true) ~= nil, "no pack on the card: " .. tostring(npwhy))
     I.freeBytes = real_free
     Medicine.DIR = nil
+    -- The set that ships with the plugin, found through the module's own folder (no override): the English pack of
+    -- May 2026 (its block directory's checksum starts 5dc5f5064f3bc917), 657,085 blocks, 56,415 of them in the set.
+    T.ok(Medicine.dir():find("/sets$") ~= nil, "the sets are in a folder beside the module: " .. Medicine.dir())
+    local shipped, swhy = Medicine.load("5dc5f5064f3bc917")
+    T.ok(shipped ~= nil, "the shipped set loads: " .. tostring(swhy))
+    if shipped then
+        T.ok(shipped.blocks == 657085 and shipped.count == 56415 and shipped.articles == 95676, "it is the set of 95,676 articles in 56,415 of 657,085 blocks")
+        local n = 0
+        shipped:each(function() n = n + 1 end)
+        T.eq(n, shipped.count, "its bitmap holds as many blocks as its header says")
+        T.ok(shipped:has(621) and shipped:has(1419) and shipped:has(278532) and not shipped:has(0), "Myocardial infarction (block 621), Aspirin (1419) and Glioblastoma (278532) are in it; Earth (block 0) is not")
+    end
 end
 
 -- Open the full pack now (both shards) and read like the app does --------------------------------------------------------------

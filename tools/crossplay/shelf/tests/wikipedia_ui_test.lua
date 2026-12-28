@@ -783,6 +783,9 @@ H.run({
     end },
     { 1.6, function()
         local top = H.top()
+        -- The box comes a moment after the fetch starts (the request runs in a subprocess): under the gates' load it
+        -- was there at about 2 s and not at 1.6 (Dec 27 gate run), so wait for it while the fetch is still coming.
+        if not (top ~= nil and top.name == "crossplay_meter") and S.fetching then return "wait" end
         H.check("while it comes, the download box is up, with Cancel", top ~= nil and top.name == "crossplay_meter", tostring(top and top.name))
         H.check("... and the status line says what is coming", tostring(S.status):find("Getting", 1, true) ~= nil, tostring(S.status))
         H.shot("wk-29e-coming")
