@@ -31,7 +31,7 @@ local function check(name, ok, extra)
     if not ok then failed = failed + 1 end
 end
 local function finish()
-    io.stderr:write(failed == 0 and string.format("PARTIALBOOK PASS (%d checks, %s)\n", checks, PHASE) or ("PARTIALBOOK FAIL " .. failed .. "\n"))
+    io.stderr:write(failed == 0 and "PARTIALBOOK PASS\n" or ("PARTIALBOOK FAIL " .. failed .. "\n"))
     UIManager:quit()
 end
 

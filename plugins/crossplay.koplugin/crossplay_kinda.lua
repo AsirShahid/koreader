@@ -340,6 +340,96 @@ function Kinda.installReaderSwipeZones()
     return true
 end
 
+--- Kinda's reading toolbar (the panel a tap in the middle opens) counted every page of the file, KOReader's status bar
+--- does not: a section marked non-linear that is hidden while reading (an AMBOSS article's glossary after the body) is
+--- no part of the book there. Asir, Dec 28, with the two side by side on the Glucocorticoids article: the status bar
+--- (a thick bar with the chapter marks, "00:01" after it) stood at the end of the body, with its marks spread over the
+--- whole bar; the toolbar's slider said "Page 73 of 171 . 43%", its marks all before the knob, as the glossary
+--- (the other 57%) has none. The AMBOSS list, the status bar and the book's saved percent_finished all go by the body.
+--- With hidden flows the toolbar now says what the status bar says: the page in its flow, the pages of the flow, the
+--- percent of it, the chapter marks of the flow, and a tap or drag on the slider goes to that page of the flow.
+--- A book without hidden flows is untouched.
+local function flowNow(ui)
+    local doc = ui and ui.document
+    if not (doc and type(doc.hasHiddenFlows) == "function" and doc:hasHiddenFlows()) then return nil end
+    local raw = ui.getCurrentPage and ui:getCurrentPage()
+    if type(raw) ~= "number" then return nil end
+    local flow = doc:getPageFlow(raw)
+    return { doc = doc, raw = raw, flow = flow, page = doc:getPageNumberInFlow(raw), total = doc:getTotalPagesInFlow(flow) }
+end
+
+--- The page of the file that is page `p` of flow `flow`; nil when there is none.
+local function rawPageOf(doc, flow, p)
+    if doc:getPageFlow(p) == flow and doc:getPageNumberInFlow(p) == p then return p end
+    for raw = 1, doc:getPageCount() do
+        if doc:getPageFlow(raw) == flow and doc:getPageNumberInFlow(raw) == p then return raw end
+    end
+    return nil
+end
+Kinda.flowNow, Kinda.rawPageOf = flowNow, rawPageOf
+
+function Kinda.installToolbarFlow()
+    local KT = Hooks.target("kinda.toolbar")
+    if not KT then return false end
+    if KT.crossplay_flow_wrapped then Hooks.confirm("kinda.toolbar") return true end
+    -- The Toolbar class is a local of kinda/toolbar; M.show builds it, so it is an upvalue of that function.
+    local Toolbar
+    for i = 1, 80 do
+        local name, val = debug.getupvalue(KT.show, i)
+        if not name then break end
+        if name == "Toolbar" then Toolbar = val break end
+    end
+    if type(Toolbar) ~= "table" or type(Toolbar.page_info) ~= "function" or type(Toolbar.build_progress) ~= "function" then
+        return false
+    end
+    KT.crossplay_flow_wrapped = true
+    local orig_page_info, orig_build = Toolbar.page_info, Toolbar.build_progress
+    Toolbar.crossplay_orig = { page_info = orig_page_info, build_progress = orig_build }
+
+    Toolbar.page_info = function(self)
+        local okf, f = pcall(flowNow, self.ui)
+        if okf and f and f.total and f.total > 0 then return f.page, f.total end
+        return orig_page_info(self)
+    end
+
+    Toolbar.build_progress = function(self)
+        local okf, f = pcall(flowNow, self.ui)
+        local toc = self.ui and self.ui.toc
+        if not (okf and f and toc and type(toc.getTocTicksFlattened) == "function") then return orig_build(self) end
+        -- The marks and the time left are asked of the table of contents with pages of the file: marks of this flow only,
+        -- as pages of the flow (ReaderFooter:setTocMarkers does the same), and the time left from the page we are on.
+        local own_ticks, own_left = rawget(toc, "getTocTicksFlattened"), rawget(toc, "getChapterPagesLeft")
+        local class_ticks, class_left = toc.getTocTicksFlattened, toc.getChapterPagesLeft
+        toc.getTocTicksFlattened = function(t, ...)
+            local out = {}
+            for _i, pageno in ipairs(class_ticks(t, ...) or {}) do
+                if f.doc:getPageFlow(pageno) == f.flow then out[#out + 1] = f.doc:getPageNumberInFlow(pageno) end
+            end
+            return out
+        end
+        if type(class_left) == "function" then
+            toc.getChapterPagesLeft = function(t, _page, ...) return class_left(t, f.raw, ...) end
+        end
+        local ok, g = pcall(orig_build, self)
+        toc.getTocTicksFlattened, toc.getChapterPagesLeft = own_ticks, own_left
+        if not ok then error(g) end
+        -- A tap or a drag on the slider says a page of the flow: go to that page of the file.
+        local slider = type(g) == "table" and g[#g] or nil
+        if type(slider) == "table" and type(slider.on_change) == "function" then
+            local Event = require("ui/event")
+            slider.on_change = function(p)
+                local raw = rawPageOf(f.doc, f.flow, p) or p
+                self.ui:handleEvent(Event:new("GotoPage", raw))
+                self:refresh()
+            end
+        end
+        return g
+    end
+    Hooks.confirm("kinda.toolbar")
+    logger.info("CrossPlay KINDA toolbar: pages counted as the status bar counts them (a hidden glossary after an article is not part of it)")
+    return true
+end
+
 --- The Kinda settings CrossPlay writes (the lock screen overlay above, the Home choices in crossplay_home.lua) must
 -- still be settings Kinda has. Reports kinda.lock_screen and kinda.settings_keys; a rename upstream would
 -- otherwise leave the values we write unread.

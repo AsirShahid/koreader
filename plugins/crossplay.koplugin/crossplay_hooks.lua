@@ -52,6 +52,10 @@ Hooks.SPECS = {
     -- the CUSTOM / copt_ names its comparison rests on.
     ["kinda.layout"] = { plugin = "kinda", module = "kinda/layout",
         needs = { "check", "install", "enabled", "is_custom" }, text = { "kinda_custom_layout", "copt_font_size" } },
+    -- Kinda's reading toolbar (crossplay_kinda.lua installToolbarFlow): its Toolbar class is an upvalue of show; page_info and
+    -- build_progress are wrapped so a hidden non-linear flow is counted as the status bar counts it.
+    ["kinda.toolbar"] = { plugin = "kinda", module = "kinda/toolbar", needs = { "show", "is_shown" },
+        text = { "kinda_toolbar", "page_info", "build_progress", "getTocTicksFlattened", "getChapterPagesLeft" } },
     ["kinda.reader"] = { plugin = "kinda", module = "kinda/reader",
         needs = { "install" }, text = { "kinda_bottom_swipe", "kinda_bottom_pan" } },
     -- Kinda's Reading stats (its Settings row and library menu) opens the one Reading Stats screen

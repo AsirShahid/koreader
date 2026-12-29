@@ -1004,6 +1004,22 @@ function Amboss:buildMenuTable()
             end,
         },
         {
+            text = _("Stack table cells in articles (no cut lines)"),
+            help_text = _("A table in an article is laid out as blocks: the label, then each column under it, with a rule above every row. KOReader cuts a line in half where a table row taller than the page splits across two pages; blocks never are. Takes effect the next time an article is opened. Off: tables as published."),
+            checked_func = function() return Store.settings().stack_tables ~= false end,
+            callback = function()
+                local s = Store.settings()
+                s.stack_tables = not (s.stack_tables ~= false)
+                Store.saveSettings(s)
+                -- An article that is open now gets the change at once.
+                local ReaderUI = package.loaded["apps/reader/readerui"]
+                local ui = ReaderUI and ReaderUI.instance
+                if ui and ui.styletweak and type(ui.styletweak.updateCssText) == "function" then
+                    pcall(ui.styletweak.updateCssText, ui.styletweak, true)
+                end
+            end,
+        },
+        {
             text = _("Pipeline & offline queue status"),
             callback = function() self:showStatusDialog() end,
         },

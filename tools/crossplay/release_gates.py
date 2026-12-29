@@ -74,6 +74,17 @@ def jobs():
     out.append(("headless partial_book_test control", [str(RUN), str(T / "headless/partial_book_test.lua"), str(W / "partial_book_control"), "240"],
                 {"PARTIAL_PHASE": "control"}))
     out.append(("headless partial_book_test", [str(RUN), str(T / "headless/partial_book_test.lua"), str(W / "partial_book"), "240"], {}))
+    # Kinda's toolbar counts pages as the status bar does: a hidden glossary after an article is not part of it (item 182).
+    # The control run has the wrap taken off and must show the whole file's count; the other is as shipped.
+    kinda_only = {"KO_EXTRA_PLUGINS": str(TP / "kinda.koplugin")}
+    out.append(("headless toolbar_flow_test control", [str(RUN), str(T / "headless/toolbar_flow_test.lua"), str(W / "toolbar_flow_control"), "200"],
+                dict(kinda_only, FLOW_PHASE="control")))
+    out.append(("headless toolbar_flow_test", [str(RUN), str(T / "headless/toolbar_flow_test.lua"), str(W / "toolbar_flow"), "200"], kinda_only))
+    # A table row taller than a page is split by the engine at a pixel, and a line is cut at the page break (item 181).
+    # The control run has the switch off and must show cut lines; the other is the articles as shipped.
+    out.append(("headless article_tables_test control", [str(RUN), str(T / "headless/article_tables_test.lua"), str(W / "article_tables_control"), "300"],
+                {"TABLES_PHASE": "control"}))
+    out.append(("headless article_tables_test", [str(RUN), str(T / "headless/article_tables_test.lua"), str(W / "article_tables"), "300"], {}))
     out.append(("headless shelf_tweaks_test", [str(RUN), str(T / "headless/shelf_tweaks_test.lua"), str(W / "shelf_tweaks"), "90"],
                 {"KO_EXTRA_PLUGINS": str(TP / "bookshelf.koplugin")}))
     # HOOPS after a post lands back over what it was opened from (Bookshelf, the file browser's folder).

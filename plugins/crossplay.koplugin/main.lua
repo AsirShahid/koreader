@@ -52,6 +52,7 @@ local VERSION = require("crossplay_version")
 local Home = require("crossplay_home")
 local Books = require("crossplay_books")
 local ReaderUX = require("crossplay_reader_ux")
+local ArticleTables = require("crossplay_articletables")
 local Hooks = require("crossplay_hooks")
 local KindaFix = require("crossplay_kinda")
 local NativeWifi = require("crossplay_nativewifi")
@@ -177,9 +178,15 @@ function CrossPlay:init()
     pcall(KindaFix.installBookRotationKeep)
     -- Kinda's bottom-fifth swipe/pan zones: leave the left/right edges for brightness and warmth (crossplay_kinda.lua).
     pcall(KindaFix.installReaderSwipeZones)
+    -- Kinda's reading toolbar counts pages as the status bar does: a hidden glossary after an article is not part of it
+    -- (crossplay_kinda.lua installToolbarFlow).
+    pcall(KindaFix.installToolbarFlow)
     -- Verta reading UX defaults (partial rerender off, gesture-anchored highlights; a held word opens the dictionary;
     -- a swipe right goes back after a link).
     pcall(ReaderUX.install, require("device"))
+    -- A table in an AMBOSS or Rads article is laid out as blocks, so no line is cut at a page break
+    -- (crossplay_articletables.lua).
+    pcall(ArticleTables.install)
     -- One Reading Stats screen: KOReader's five statistics screens, Kinda's Reading stats and Bookshelf's streak
     -- and calendar all open it (crossplay_stats.lua).
     pcall(OneStats.install, self, UIManager)
