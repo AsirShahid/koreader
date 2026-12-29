@@ -6,6 +6,12 @@
 #                            KOReader the Verta runs and the suites ran on) with the plugins (and the pinned
 #                            third-party plugins in tools/crossplay/thirdparty.txt) added; copy
 #                            applications/ and system/ to the device root
+#   koreader-crossplay-kobo-*.zip    the same for a Kobo on software 4.x (the Libra Colour): upstream's kobo nightly of
+#                            the same commit, the plugins and NickelMenu; copy .adds/ and .kobo/ to the drive's top
+#   koreader-crossplay-kobov5-*.zip  the same for Kobo software 5.x and 6.x (upstream's kobov5 package)
+#   koreader-ota.json, koreader-ota-kobo.json, koreader-ota-kobov5.json
+#                            the KOReader core each kind of reader may take with an update; crossplay_updater.lua
+#                            picks its own by its git-rev stamp, so a Kobo never takes the Verta's
 #   SHA256SUMS
 # The plugins are not added to KOReader's ota/package.index, so KOReader's own nightly updates
 # (Tools > Update) leave them in place.
@@ -96,7 +102,9 @@ jobs:
           # tagged the day after a new nightly and would have taken the Verta to a KOReader nothing had run on.
           asset=koreader-pocketbookhf-$(tools/crossplay/headless/core.sh version).tar.xz
           echo "Upstream package: $asset"
-          gh release download ota -R koreader/koreader -p "$asset" -D out
+          # Upstream's ota release keeps only its last three nightlies; fetch_upstream.sh tries build.koreader.rocks
+          # first (it keeps them for weeks, checksum checked) and prints the URL it used, for koreader-ota.json.
+          ota_src=$(tools/crossplay/core/fetch_upstream.sh pocketbookhf "$(tools/crossplay/headless/core.sh version)" out)
           mkdir -p out/pkg
           tar -xJf "out/$asset" -C out/pkg
           # Core fixes: each fixed file must have been made from the file this very KOReader ships. If upstream
@@ -112,19 +120,33 @@ jobs:
           kover=$(cat out/pkg/applications/koreader/git-rev)
           ota_sha=$(sha256sum "out/$asset" | awk '{print $1}')
           ota_bytes=$(wc -c < "out/$asset")
-          printf '{"version":"%s","asset":"%s","url":"https://github.com/koreader/koreader/releases/download/ota/%s","sha256":"%s","bytes":%s}\n' \
-            "$kover" "$asset" "$asset" "$ota_sha" "$ota_bytes" > out/koreader-ota.json
+          printf '{"version":"%s","asset":"%s","url":"%s","sha256":"%s","bytes":%s}\n' \
+            "$kover" "$asset" "$ota_src" "$ota_sha" "$ota_bytes" > out/koreader-ota.json
           name="koreader-crossplay-${VERSION}-${kover}.zip"
           (cd out/pkg && zip -qr "../$name" applications system)
           echo "PKG=$name" >> "$GITHUB_ENV"
           echo "KOVER=$kover" >> "$GITHUB_ENV"
+
+      - name: Kobo packages (upstream kobo and kobov5 nightlies of the same commit + plugins + NickelMenu)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for model in kobo kobov5; do
+            line=$(tools/crossplay/kobo/package.sh out/crossplay-plugins out/thirdparty "$PWD/out/kobo-$model.zip" "$model" | tail -1)
+            # OTA <git-rev> <asset> <url> <sha256> <bytes>
+            set -- $line
+            [ "$1" = OTA ] || { echo "package.sh gave no OTA line for $model"; exit 1; }
+            printf '{"version":"%s","asset":"%s","url":"%s","sha256":"%s","bytes":%s}\n' "$2" "$3" "$4" "$5" "$6" > "out/koreader-ota-$model.json"
+            mv "out/kobo-$model.zip" "out/koreader-crossplay-$model-$VERSION-$2.zip"
+          done
+          ls -la out/koreader-crossplay-kobo*.zip out/koreader-ota-kobo*.json
 
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd out
-          sha256sum crossplay-plugins.zip "$PKG" > SHA256SUMS
+          sha256sum crossplay-plugins.zip "$PKG" koreader-crossplay-kobo*.zip > SHA256SUMS
           notes="../tools/crossplay/notes/$VERSION.md"
           {
             if [ -f "$notes" ]; then cat "$notes"; echo; fi
@@ -139,7 +161,7 @@ jobs:
             echo "Also in crossplay-plugins.zip (installed only when missing or older): $(paste -sd ' ' ota.list)"
           } > release-notes.md
           if gh release view "$TAG" > /dev/null 2>&1; then
-            gh release upload "$TAG" crossplay-plugins.zip "$PKG" SHA256SUMS koreader-ota.json --clobber
+            gh release upload "$TAG" crossplay-plugins.zip "$PKG" SHA256SUMS koreader-ota.json koreader-ota-kobo.json koreader-ota-kobov5.json koreader-crossplay-kobo*.zip --clobber
           else
-            gh release create "$TAG" crossplay-plugins.zip "$PKG" SHA256SUMS koreader-ota.json --title "CrossPlay $VERSION" --notes-file release-notes.md
+            gh release create "$TAG" crossplay-plugins.zip "$PKG" SHA256SUMS koreader-ota.json koreader-ota-kobo.json koreader-ota-kobov5.json koreader-crossplay-kobo*.zip --title "CrossPlay $VERSION" --notes-file release-notes.md
           fi

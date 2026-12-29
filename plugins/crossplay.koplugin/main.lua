@@ -1599,7 +1599,7 @@ function CrossPlay:checkForUpdates()
                         local cur_rev = ""
                         local rfh = io.open(DataStorage:getFullDataDir() .. "/git-rev", "r")
                         if rfh then cur_rev = (rfh:read("*l") or ""):gsub("%s+$", ""); rfh:close() end
-                        if meta.version ~= cur_rev then ota_meta = meta end
+                        if meta.version ~= cur_rev and Updater.otaFits(meta, cur_rev ~= "" and cur_rev or nil) then ota_meta = meta end
                     end
                 end
                 local ota_note = ota_meta and ("\n" .. T(_("Also includes KOReader core %1."), ota_meta.version)) or ""

@@ -38,6 +38,44 @@ function Updater.newer(a, b)
     return false
 end
 
+--- The KOReader package a git-rev stamp names: the part after its date ("pocketbookhf", "kobo", "kobov5",
+--- "linux"), or nil when the stamp carries none. A reader takes a core update only for its own package.
+function Updater.revPlatform(rev)
+    if type(rev) ~= "string" then return nil end
+    return rev:match("_%d%d%d%d%-%d%d%-%d%d_(%w+)%s*$")
+end
+
+--- The release asset that describes the KOReader core for platform. The PocketBook one keeps its first name
+--- (koreader-ota.json), so a Verta on an older CrossPlay still finds it; the others are koreader-ota-<platform>.json.
+function Updater.otaAssetName(platform)
+    if type(platform) ~= "string" or platform == "" then return nil end
+    if platform == "pocketbookhf" then return "koreader-ota.json" end
+    return "koreader-ota-" .. platform .. ".json"
+end
+
+--- The running KOReader's git-rev ("" when it cannot be read): KOReader's own reading of the git-rev file in its
+--- install folder, else the one in its data folder (the same folder on a reader).
+function Updater.currentRev()
+    local okv, Version = pcall(require, "version")
+    local vrev = okv and type(Version) == "table" and Version.getCurrentRevision and Version:getCurrentRevision()
+    if type(vrev) == "string" and vrev ~= "" then return (vrev:gsub("%s+$", "")) end
+    local ok, DataStorage = pcall(require, "datastorage")
+    if not ok or type(DataStorage) ~= "table" then return "" end
+    local fh = io.open(DataStorage:getFullDataDir() .. "/git-rev", "r")
+    if not fh then return "" end
+    local rev = (fh:read("*l") or ""):gsub("%s+$", "")
+    fh:close()
+    return rev
+end
+
+--- True when a core update's description is for the package this reader runs (rev, default: its own git-rev).
+--- A Kobo never stages a PocketBook core, and a reader whose stamp names no package takes none.
+function Updater.otaFits(ota_meta, rev)
+    if type(ota_meta) ~= "table" or type(ota_meta.version) ~= "string" then return false end
+    local mine = Updater.revPlatform(rev or Updater.currentRev())
+    return mine ~= nil and Updater.revPlatform(ota_meta.version) == mine
+end
+
 --- Newest published release. Runs in a subprocess.
 -- @treturn table {ok, version, tag, url, notes, err}
 function Updater.latest()
@@ -45,6 +83,7 @@ function Updater.latest()
         { ["Accept"] = "application/vnd.github+json" }, "UPDATE")
     if not body then return { ok = false, err = err } end
     local best
+    local want_ota = Updater.otaAssetName(Updater.revPlatform(Updater.currentRev()))
     for _, rel in ipairs(body) do
         local version = type(rel.tag_name) == "string" and rel.tag_name:match("^crossplay%-v(.+)$")
         if version and not rel.draft and not rel.prerelease then
@@ -53,7 +92,7 @@ function Updater.latest()
                     if not best or Updater.newer(version, best.version) then
                         local ota_url
                         for _, a2 in ipairs(rel.assets or {}) do
-                            if a2.name == "koreader-ota.json" and type(a2.browser_download_url) == "string" then
+                            if want_ota and a2.name == want_ota and type(a2.browser_download_url) == "string" then
                                 ota_url = a2.browser_download_url
                                 break
                             end
@@ -168,6 +207,10 @@ end
 function Updater.stageKoreaderOta(ota_meta, ota_dir, current_rev)
     if type(ota_meta) ~= "table" or type(ota_meta.url) ~= "string" or type(ota_meta.sha256) ~= "string" then
         return false, "no ota metadata"
+    end
+    local rev = current_rev or Updater.currentRev()
+    if not Updater.otaFits(ota_meta, rev) then
+        return false, "KOReader core " .. tostring(ota_meta.version) .. " is not for this reader (" .. tostring(rev) .. ")"
     end
     if current_rev and ota_meta.version == current_rev then
         return false, "already at " .. tostring(current_rev)

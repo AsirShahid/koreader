@@ -297,3 +297,12 @@ tested upstream nightly as well, once this tier has run on the Verta.
   then tag `crossplay-v<version>` and push the tag. `.github/workflows/crossplay-release.yml` builds
   `crossplay-plugins.zip` and the full package and publishes them with `SHA256SUMS`.
 - Upstream's own workflows are disabled on this fork.
+
+## Kobo (Libra Colour), from 0.5.26
+
+The same plugins run on a Kobo. crossplay_device.lua gives a reader that is not a PocketBook an empty capability table, so every Verta workaround (power button as Menu, page buttons swapped for rotation, G-sensor sync, PocketBook Wi-Fi menu, InkView touch switch) stays off and KOReader's own Kobo handling applies. KOReader rotates the Libra's page buttons itself (frontend/device/input.lua, rotation_map).
+
+- Package: tools/crossplay/kobo/package.sh builds .adds/koreader (upstream's kobo or kobov5 nightly of the commit in headless/core.txt, plugins, patches, Kinda and Bookshelf), .adds/nm/koreader and .kobo/KoboRoot.tgz (NickelMenu v0.6.0, checksum pinned). The release job publishes koreader-crossplay-kobo-*.zip and koreader-crossplay-kobov5-*.zip.
+- Core updates: crossplay_updater.lua reads the reader's git-rev stamp (..._pocketbookhf, ..._kobo, ..._kobov5) and takes only koreader-ota.json, koreader-ota-kobo.json or koreader-ota-kobov5.json to match (tools/crossplay/headless/updater_platform_test.lua).
+- Upstream packages: tools/crossplay/core/fetch_upstream.sh fetches a nightly from build.koreader.rocks (checksum checked) or upstream's ota release, which keeps only its last three nightlies.
+- Kobo software: NickelMenu supports 4.x. On 5.x or the optional 6.0 beta use the kobov5 package and launch another way; KOReader on 6.0 has open reports of the battery reading 0% and the reader never sleeping.
