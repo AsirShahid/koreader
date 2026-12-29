@@ -278,6 +278,56 @@ function BS.applyRowsDefault()
     return changed
 end
 
+--- Once (amboss_bookshelf_setup_v4): the Rads tab shows what the AMBOSS tab shows, a list of BS.LIST_ROWS rows a page
+-- inside its folders, tiles for its own level (Asir, Dec 28: "make the same default view for rads"). The tab was made
+-- with Bookshelf's Auto style and no row count, so Bookshelf's Auto, three tall cards a page in landscape. Same
+-- rule as applyRowsDefault: a count of 4 or more, or one he sets after this, stays; an unset count or 1 to 3 is
+-- raised; a tab with no style stored gets Auto; a tab he removed is not put back.
+-- Returns true when the tab was changed.
+function BS.applyRadsRowsDefault()
+    local KEY = "amboss_bookshelf_setup_v4"
+    if G_reader_settings:readSetting(KEY) then
+        local okh, Hooks = pcall(require, "crossplay_hooks")
+        if okh and type(Hooks) == "table" then
+            pcall(Hooks.probe, "amboss.view_mode", { noload = true, idle = { "n/a", "already applied" } })
+        end
+        return false
+    end
+    local ViewMode, viewOk = hookModule("amboss.view_mode", "lib/bookshelf_view_mode",
+        { "CHIP_KEY", "AUTO", "chipOverride", "densityKeys" })
+    if not ViewMode then return false end
+    local TabModel = hookModule("amboss.tab_model", "lib/bookshelf_tab_model", { "load", "save" })
+    if not TabModel then return false end
+    viewOk()
+    local tabs = TabModel.load()
+    local changed, found = false, false
+    for _i, tab in ipairs(tabs) do
+        local sk = type(tab.source) == "table" and tab.source.kind or ""
+        if tab.id == "rads" or sk == "rads" then
+            found = true
+            if tab[ViewMode.CHIP_KEY] == nil then
+                tab[ViewMode.CHIP_KEY] = ViewMode.AUTO
+                changed = true
+            end
+            local key = ViewMode.densityKeys(tab, "list_rows", 1)
+            local cur = tab[key]
+            if type(key) == "string" and (cur == nil or (type(cur) == "number" and cur < 4)) then
+                tab[key] = BS.LIST_ROWS
+                changed = true
+            end
+        end
+    end
+    if changed then TabModel.save(tabs) end
+    -- Not marked done while the tab is not there yet: it is made later in this start, and the next start looks again.
+    if found then
+        G_reader_settings:saveSetting(KEY, true)
+        G_reader_settings:flush()
+    end
+    logger.info("AMBOSS: Rads tab view: " .. (changed and ("Auto, " .. BS.LIST_ROWS .. " rows a page")
+        or "left as it is (4 or more rows chosen, or there is no Rads tab)"))
+    return changed
+end
+
 local function makeBookRecord(meta, lecture_ctx)
     local bdir = Store.booksDir()
     local rel = meta.relpath
@@ -866,8 +916,56 @@ BS.Spec = {
 -- Radiology keeps existing file paths and sidecars but has its own source and
 -- its own bulk-download scope. Never add the tab back after a user removes it.
 local R_PREFIX = "rads-remote://"
+
+-- The groups of the Rads tab (Asir, Dec 28: "Why aren't the rads articles in groups/series the way PhD/bmd articles
+-- are"). PHD and BMD articles come in groups because the plan gives each a course and a block ("BMD", "Unit 1") and
+-- the AMBOSS tab lists those as folders; a radiology lesson has the course Radiology and the block Primer or
+-- Ultrasound and nothing finer (the lessons are built without series data), so the tab had two folders of 38 and
+-- 46 lessons each. The groups are made here, from the number in the lesson's id (RADP07 is Primer lesson 7, RADU21
+-- Ultrasound lesson 21), which is the book's own order: no lesson is built or sent again and no file, sidecar or
+-- reading statistic changes. A lesson whose number is in no group (a new one) goes to "More lessons" at the end.
+-- Edit the lists to move a lesson; the tests check that each lesson is in exactly one group.
+local function numbers(from, to, extra)
+    local t = {}
+    for n = from, to do t[#t + 1] = n end
+    for _i, n in ipairs(extra or {}) do t[#t + 1] = n end
+    return t
+end
+BS.RADS_GROUPS = {
+    Primer = {
+        { id = "foundations", label = "Foundations and safety", nums = { 1, 10, 11, 12, 29 } },
+        { id = "msk", label = "Musculoskeletal", nums = numbers(2, 5, numbers(30, 34)) },
+        { id = "chest", label = "Chest", nums = { 6, 7, 8, 9, 13, 26 } },
+        { id = "abdomen", label = "Abdomen and pelvis", nums = { 14, 15, 16, 17, 18, 27 } },
+        { id = "neuro", label = "Neuro and spine", nums = { 19, 20, 21, 22, 28 } },
+        { id = "trauma", label = "Trauma, vascular and IR", nums = { 23, 24, 25 } },
+        { id = "special", label = "Special topics", nums = numbers(35, 38) },
+    },
+    Ultrasound = {
+        { id = "physics", label = "Physics and technique", nums = numbers(1, 6) },
+        { id = "abdomen", label = "Abdomen", nums = numbers(7, 18) },
+        { id = "pelvis", label = "Pelvis and pregnancy", nums = numbers(19, 22) },
+        { id = "neck", label = "Neck, breast and scrotum", nums = numbers(23, 28) },
+        { id = "chest", label = "Chest, heart and FAST", nums = numbers(29, 33) },
+        { id = "msk", label = "Musculoskeletal", nums = numbers(34, 42, { 44 }) },
+        { id = "other", label = "Vascular, pediatric and procedures", nums = { 43, 45, 46 } },
+    },
+}
+BS.RADS_MORE = { id = "more", label = "More lessons", nums = {} }
+
+--- The group a lesson belongs to: { id, label, nums }, BS.RADS_MORE when its number is in none.
+function BS.radsGroupFor(block, num)
+    for _i, g in ipairs(BS.RADS_GROUPS[block] or {}) do
+        for _j, n in ipairs(g.nums) do
+            if n == num then return g end
+        end
+    end
+    return BS.RADS_MORE
+end
+
 local function radioItems(drill)
     local sections = { Primer = {}, Ultrasound = {} }
+    local grouped = { Primer = {}, Ultrasound = {} } -- block -> group id -> records
     local all, ongoing, known = {}, {}, {}
     local function add(a, eid)
         local rel = a.relpath
@@ -876,6 +974,12 @@ local function radioItems(drill)
         if not sections[block] then return end
         local rec = makeBookRecord(a)
         rec.eid, rec.author, rec.authors, rec.series_name = eid, _("Radiology"), { _("Radiology") }, nil
+        -- The group, as a course and block are for an AMBOSS article ("Rads · Primer · Chest", lesson 7).
+        local num = tonumber(tostring(eid):match("^RAD[PU](%d+)$"))
+        local g = BS.radsGroupFor(block, num)
+        rec.series_name = string.format("%s · %s · %s", _("Rads"), block, _(g.label))
+        rec.series_num = num and tostring(num) or nil
+        rec.rads_group = g.id
         if not rec.local_path then rec.filepath = R_PREFIX .. "book/" .. tostring(rec.book_id) end
         if a.legacy_path and Store.isRadRel(a.legacy_path) and a.legacy_path ~= rel then
             local old = Store.booksDir() .. "/" .. a.legacy_path
@@ -888,6 +992,8 @@ local function radioItems(drill)
         end
         all[#all+1] = rec
         table.insert(sections[block], rec)
+        grouped[block][g.id] = grouped[block][g.id] or {}
+        table.insert(grouped[block][g.id], rec)
         if rec.status == "reading" then ongoing[#ongoing+1] = rec end
     end
     for eid, a in pairs(Store.loadPlan().articles or {}) do
@@ -904,23 +1010,54 @@ local function radioItems(drill)
     local function byTitle(a,b) return a.title < b.title end
     local key = drill and drill.kind
     if key == "resume" then table.sort(ongoing, byTitle); return ongoing end
-    local sub = sections[key]
-    local tile = makeBulkDownloadItem(sub or all, "rads", 1)
-    if tile then
-        tile.author, tile.filepath = _("Radiology"), R_PREFIX .. "bulk/" .. (key or "all")
-        tile.title = T(_("Download %1 missing"), tile.bulk_count)
+    -- The download tile of a level: what is missing in the lessons it lists, under a scope of its own.
+    local function scopedTile(list, scope)
+        local tile = makeBulkDownloadItem(list, "rads", 1)
+        if tile then
+            tile.author, tile.filepath = _("Radiology"), R_PREFIX .. "bulk/" .. scope
+            tile.title = T(_("Download %1 missing"), tile.bulk_count)
+        end
+        return tile
     end
-    if sub then
-        table.sort(sub, byTitle)
-        if tile then table.insert(sub, 1, tile) end
-        return sub
+    local function withTile(list, scope)
+        table.sort(list, byTitle)
+        local tile = scopedTile(list, scope)
+        if tile then table.insert(list, 1, tile) end
+        return list
     end
-    local folders = {}
-    local function folder(title, id, list)
+    local function folderRec(title, folder_drill, list)
         local finished = 0
         for _, r in ipairs(list) do if r.status == "finished" then finished = finished + 1 end end
-        folders[#folders+1] = { is_folder=true, title=title, book_count=#list, finished_count=finished,
-            drill={ kind=id, label=title } }
+        return { is_folder = true, title = title, book_count = #list, finished_count = finished, drill = folder_drill }
+    end
+    -- The lessons of one group, or of a whole block (the flat list the tab had before the groups).
+    if key == "rads_group" then
+        return withTile((grouped[drill.block] or {})[drill.group] or {}, tostring(drill.block) .. "/" .. tostring(drill.group))
+    end
+    if key == "rads_all" then
+        return withTile(sections[drill.block] or {}, tostring(drill.block))
+    end
+    -- Primer or Ultrasound: the download tile, all of its lessons, then its groups (as a course holds its blocks).
+    if sections[key] then
+        local out = {}
+        local tile = scopedTile(sections[key], tostring(key))
+        if tile then out[#out + 1] = tile end
+        out[#out + 1] = folderRec(T(_("All %1 lessons"), #sections[key]), { kind = "rads_all", block = key, label = _("All lessons") }, sections[key])
+        local order = {}
+        for _i, g in ipairs(BS.RADS_GROUPS[key] or {}) do order[#order + 1] = g end
+        order[#order + 1] = BS.RADS_MORE
+        for _i, g in ipairs(order) do
+            local list = grouped[key][g.id]
+            if list and #list > 0 then
+                out[#out + 1] = folderRec(_(g.label), { kind = "rads_group", block = key, group = g.id, label = _(g.label) }, list)
+            end
+        end
+        return out
+    end
+    local tile = scopedTile(all, "all")
+    local folders = {}
+    local function folder(title, id, list)
+        folders[#folders + 1] = folderRec(title, { kind = id, label = title }, list)
     end
     folder(_("Primer"), "Primer", sections.Primer)
     folder(_("Ultrasound"), "Ultrasound", sections.Ultrasound)
@@ -1002,6 +1139,8 @@ function BS.register(ui)
     BS.applyRowsDefault()
     local added, err = pcall(addRadsTab, bs)
     if not added then logger.warn("Radiology tab setup:", err) end
+    local rows_ok, rows_err = pcall(BS.applyRadsRowsDefault)
+    if not rows_ok then logger.warn("Radiology tab view:", rows_err) end
     return true
 end
 

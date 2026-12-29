@@ -337,4 +337,232 @@ step(2.5, function()
     check("... still five rows a page", okl and type(planl) == "table" and planl.rows == 5, okl and tostring(planl and planl.rows) or tostring(planl))
 end)
 
+
+-- 6. The Rads tab (item 185; Asir, Dec 28: "Why aren't the rads articles in groups/series the way PhD/bmd articles
+-- are ... And also make the same default view for rads"): its lessons in groups, as courses hold blocks, and the
+-- AMBOSS tab's list view. Logic first (the source's own fetch), then the shelf.
+local function radsTab()
+    for _i, t in ipairs(TabModel.load()) do
+        if t.id == "rads" or (type(t.source) == "table" and t.source.kind == "rads") then return t end
+    end
+end
+local function radsRows() local t = radsTab() return t and t.list_rows end
+local function setRadsRows(v)
+    local ts = TabModel.load()
+    for _i, t in ipairs(ts) do if t.id == "rads" then t.list_rows = v end end
+    TabModel.save(ts)
+end
+local function setRadsStyle(v)
+    local ts = TabModel.load()
+    for _i, t in ipairs(ts) do if t.id == "rads" then t[ViewMode.CHIP_KEY] = v end end
+    TabModel.save(ts)
+end
+local function exact(shelf, name)
+    for _i, key in ipairs({ "_page_items", "_items", "items" }) do
+        for _j, r in ipairs(type(shelf[key]) == "table" and shelf[key] or {}) do
+            if type(r) == "table" and nameOf(r) == name then return r end
+        end
+    end
+end
+local function titlesOf(list)
+    local t = {}
+    for _i, r in ipairs(list) do t[#t + 1] = tostring(r.title) end
+    return t
+end
+local function folderNamed(list, name)
+    for _i, r in ipairs(list) do if r.is_folder and r.title == name then return r end end
+end
+
+step(1, function()
+    clearNotices()
+    shelf = top()
+    BS = require("amboss_bookshelf")
+    local RK = "amboss_bookshelf_setup_v4"
+    local tab = radsTab()
+    check("Rads: the tab is there, in Bookshelf's Auto style", tab ~= nil and tab[ViewMode.CHIP_KEY] == ViewMode.AUTO,
+        tostring(tab and tab[ViewMode.CHIP_KEY]))
+    check("... and this start gave it 5 rows a page, once, as the AMBOSS tab has", radsRows() == 5
+        and G_reader_settings:readSetting(RK) == true, tostring(radsRows()))
+    check("... a second call changes nothing", BS.applyRadsRowsDefault() == false and radsRows() == 5)
+    for _i, v in ipairs({ 1, 2, 3 }) do
+        G_reader_settings:saveSetting(RK, nil); setRadsRows(v)
+        check("rows: " .. v .. " is raised to 5", BS.applyRadsRowsDefault() == true and radsRows() == 5, tostring(radsRows()))
+    end
+    setRadsRows(2)
+    check("... and 2 chosen after that stays", BS.applyRadsRowsDefault() == false and radsRows() == 2, tostring(radsRows()))
+    for _i, v in ipairs({ 4, 8 }) do
+        G_reader_settings:saveSetting(RK, nil); setRadsRows(v)
+        check("rows: " .. v .. " chosen by him is left", BS.applyRadsRowsDefault() == false and radsRows() == v
+            and G_reader_settings:readSetting(RK) == true, tostring(radsRows()))
+    end
+    G_reader_settings:saveSetting(RK, nil); setRadsRows(nil)
+    check("rows: none stored (Bookshelf's Auto) gets 5", BS.applyRadsRowsDefault() == true and radsRows() == 5, tostring(radsRows()))
+    -- The style: none stored gets Auto; one he picked stays.
+    G_reader_settings:saveSetting(RK, nil); setRadsRows(nil); setRadsStyle(nil)
+    check("style: none stored gets Auto", BS.applyRadsRowsDefault() == true and radsTab()[ViewMode.CHIP_KEY] == ViewMode.AUTO)
+    G_reader_settings:saveSetting(RK, nil); setRadsRows(nil); setRadsStyle(ViewMode.COVERS)
+    check("... covers chosen by him stay covers (the rows are still raised)", BS.applyRadsRowsDefault() == true
+        and radsTab()[ViewMode.CHIP_KEY] == ViewMode.COVERS and radsRows() == 5, tostring(radsTab()[ViewMode.CHIP_KEY]))
+    setRadsStyle(ViewMode.AUTO)
+    -- No other tab is touched, and a tab he removed is not put back.
+    local before = {}
+    for _i, t in ipairs(TabModel.load()) do if t.id ~= "rads" then before[t.id] = tostring(t.list_rows) .. "/" .. tostring(t[ViewMode.CHIP_KEY]) end end
+    G_reader_settings:saveSetting(RK, nil); setRadsRows(1)
+    local r1 = BS.applyRadsRowsDefault()
+    local same = true
+    for _i, t in ipairs(TabModel.load()) do
+        if t.id ~= "rads" and before[t.id] ~= tostring(t.list_rows) .. "/" .. tostring(t[ViewMode.CHIP_KEY]) then same = false end
+    end
+    check("no other tab is touched", r1 == true and same)
+    local tabs, kept = TabModel.load(), nil
+    for i = #tabs, 1, -1 do if tabs[i].id == "rads" then kept = table.remove(tabs, i) end end
+    TabModel.save(tabs)
+    G_reader_settings:saveSetting(RK, nil)
+    check("a tab he removed is not put back", BS.applyRadsRowsDefault() == false and radsTab() == nil)
+    tabs = TabModel.load()
+    tabs[#tabs + 1] = kept
+    TabModel.save(tabs)
+    check("(the tab is back for the shelf part, at 5 rows)", radsRows() == 5 and radsTab()[ViewMode.CHIP_KEY] == ViewMode.AUTO)
+
+    -- The groups table: every lesson of the catalog (Primer 1 to 38, Ultrasound 1 to 46) in exactly one group.
+    for block, count in pairs({ Primer = 38, Ultrasound = 46 }) do
+        local seen, dup = {}, {}
+        for _i, g in ipairs(BS.RADS_GROUPS[block]) do
+            for _j, n in ipairs(g.nums) do
+                if seen[n] then dup[#dup + 1] = n end
+                seen[n] = true
+            end
+        end
+        local missing = {}
+        for n = 1, count do if not seen[n] then missing[#missing + 1] = n end end
+        local extra = {}
+        for n in pairs(seen) do if n < 1 or n > count then extra[#extra + 1] = n end end
+        check(block .. ": each of the " .. count .. " lessons is in exactly one group", #dup == 0 and #missing == 0 and #extra == 0,
+            "twice: " .. table.concat(dup, ",") .. "; none: " .. table.concat(missing, ",") .. "; beyond: " .. table.concat(extra, ","))
+    end
+
+    -- The plan: the whole catalog and one lesson no group holds (a new one).
+    local articles = {}
+    local function lesson(letter, block, n, title)
+        local eid = string.format("RAD%s%02d", letter, n)
+        articles[eid] = { title = string.format("%02d %s", n, title), course = "Radiology", block = block, book_id = "amboss-" .. eid .. "-r1",
+            relpath = string.format("AMBOSS/Radiology/%s/%02d-%s--r1.epub", block, n, eid), revision = 1, delivered = true }
+    end
+    for n = 1, 38 do lesson("P", "Primer", n, "Fixture primer lesson") end
+    for n = 1, 46 do lesson("U", "Ultrasound", n, "Fixture ultrasound lesson") end
+    lesson("P", "Primer", 39, "Fixture lesson no group holds")
+    Store.savePlan({ v = 1, generated_at = os.time(), this_week = {}, completed_sessions = {}, all_sessions = {},
+        articles = articles, review_books = {} })
+    local function fetch(drill)
+        local items = BS.Rads.fetch(nil, drill, 0, 1000)
+        return items
+    end
+
+    local top_items = fetch(nil)
+    local primer, ultra = folderNamed(top_items, "Primer"), folderNamed(top_items, "Ultrasound")
+    check("Rads top: Primer (39 lessons here) and Ultrasound (46) are the folders",
+        primer ~= nil and ultra ~= nil and primer.book_count == 39 and ultra.book_count == 46,
+        primer and tostring(primer.book_count) or "no Primer")
+    local plevel = fetch(primer.drill)
+    local names = {}
+    for _i, r in ipairs(plevel) do names[#names + 1] = tostring(r.title) end
+    info("Primer level: " .. table.concat(names, " | "))
+    check("Primer: the download tile, All 39 lessons, then seven groups, then the one no group holds",
+        #plevel == 10 and plevel[1].is_bulk_download == true and plevel[2].title == "All 39 lessons"
+        and plevel[3].title == "Foundations and safety" and plevel[#plevel].title == "More lessons", table.concat(names, " | "))
+    local sum, ids = 0, {}
+    for _i, r in ipairs(plevel) do
+        if r.is_folder and r.drill.kind == "rads_group" then
+            sum = sum + r.book_count
+            for _j, rec in ipairs(fetch(r.drill)) do
+                if not rec.is_bulk_download then ids[rec.eid] = (ids[rec.eid] or 0) + 1 end
+            end
+        end
+    end
+    local once = true
+    for _eid, n in pairs(ids) do if n ~= 1 then once = false end end
+    check("... the groups hold the 39 lessons between them, each once", sum == 39 and once, tostring(sum))
+    local more = folderNamed(plevel, "More lessons")
+    local more_items = more and fetch(more.drill) or {}
+    check("... More lessons holds the lesson with no group, alone", more ~= nil and more.book_count == 1 and more_items[#more_items].eid == "RADP39")
+    local ulevel = fetch(ultra.drill)
+    local usum = 0
+    for _i, r in ipairs(ulevel) do if r.is_folder and r.drill.kind == "rads_group" then usum = usum + r.book_count end end
+    check("Ultrasound: seven groups hold its 46 lessons, and no More lessons", usum == 46 and folderNamed(ulevel, "More lessons") == nil
+        and #ulevel == 9, tostring(usum) .. " in " .. tostring(#ulevel) .. " rows")
+    local chest = folderNamed(plevel, "Chest")
+    local citems = fetch(chest.drill)
+    local lessons = {}
+    for _i, r in ipairs(citems) do if not r.is_bulk_download then lessons[#lessons + 1] = r end end
+    local nums = {}
+    for _i, r in ipairs(lessons) do nums[#nums + 1] = tostring(r.series_num) end
+    check("Chest: lessons 6, 7, 8, 9, 13 and 26, in that order, under a download tile",
+        citems[1].is_bulk_download == true and table.concat(nums, ",") == "6,7,8,9,13,26", table.concat(nums, ","))
+    check("... each named for its group, as an AMBOSS article is for its course and block",
+        lessons[2].series_name == "Rads · Primer · Chest" and lessons[2].series_num == "7" and lessons[2].rads_group == "chest",
+        tostring(lessons[2].series_name))
+    check("... and the flat list is still there: All 39 lessons holds all of them", #fetch(plevel[2].drill) == 40) -- 39 and the tile
+
+    -- The shelf: the Rads tab at its own level.
+    shelf:_selectChip("rads")
+    shelf:_rebuild()
+    UIManager:setDirty(shelf, "ui"); UIManager:forceRePaint()
+end)
+
+step(2.5, function()
+    clearNotices()
+    shelf = top()
+    shot("06-rads-top")
+    check("the Rads tab is on screen, at its own level, as tiles", shelf and shelf.chip == "rads" and depth(shelf) == 0 and shelf:_isListMode() == false,
+        tostring(shelf and shelf.chip) .. " depth " .. tostring(shelf and depth(shelf)))
+    local rec = exact(shelf, "Primer")
+    check("... with the Primer folder", rec ~= nil)
+    if rec then shelf:_expandOpdsNav(rec) end
+end)
+
+step(2.5, function()
+    clearNotices()
+    shelf = top()
+    shot("07-rads-primer")
+    check("inside Primer", depth(shelf) == 1, tostring(depth(shelf)))
+    check("... shown as a list", shelf:_isListMode() == true)
+    local okp, plan = pcall(shelf._listBandPlan, shelf, false, shelf._chip_bar_hidden)
+    check("... five rows a page", okp and type(plan) == "table" and plan.rows == 5, okp and tostring(plan and plan.rows) or tostring(plan))
+    local lines = {}
+    for _i, name in ipairs({ "All 39 lessons", "Foundations and safety", "Musculoskeletal", "Chest" }) do
+        local state, how = shown(shelf, name)
+        lines[#lines + 1] = name .. ": " .. tostring(state) .. " (" .. tostring(how) .. ")"
+    end
+    info("Primer rows: " .. table.concat(lines, "; "))
+    local ok = true
+    for _i, name in ipairs({ "All 39 lessons", "Foundations and safety", "Musculoskeletal", "Chest" }) do
+        if shown(shelf, name) ~= "whole" then ok = false end
+    end
+    check("... the download row and the first groups are on their rows whole", ok, table.concat(lines, "; "))
+    shelf:_paginateNext()
+end)
+
+step(2, function()
+    clearNotices()
+    shelf = top()
+    shot("08-rads-primer-page2")
+    local ok = true
+    for _i, name in ipairs({ "Abdomen and pelvis", "Neuro and spine", "Trauma, vascular and IR", "Special topics", "More lessons" }) do
+        if shown(shelf, name) ~= "whole" then ok = false end
+    end
+    check("page 2 of Primer: the other groups are on their rows whole", ok)
+    local rec = exact(shelf, "Special topics")
+    check("... and a group can be opened from here", rec ~= nil)
+    if rec then shelf:_expandOpdsNav(rec) end
+end)
+
+step(2.5, function()
+    clearNotices()
+    shelf = top()
+    shot("09-rads-group")
+    check("inside a group: a list of its lessons", depth(shelf) == 2 and shelf:_isListMode() == true, tostring(depth(shelf)))
+    local state = shown(shelf, "35 Fixture primer lesson")
+    check("... each lesson of it is on its row, whole", state == "whole", tostring(state))
+end)
+
 run(1)

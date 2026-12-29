@@ -45,13 +45,24 @@ local function test()
     local items = BS.Spec.fetch(nil,{kind="all"})
     check("AMBOSS excludes radiology", #items==1 and items[1].eid=="A1")
     check("separate source", BS.Rads~=nil)
-    local us=BS.Rads.fetch(nil,{kind="Ultrasound"})
+    local us=BS.Rads.fetch(nil,{kind="rads_all",block="Ultrasound"}) -- the lessons of the block (item 185: Ultrasound itself holds All N lessons and groups)
     check("cover thumbnails on both shelves",us[1].cover_image_path and items[1].cover_image_path)
     if BS.Rads then
         local folders = BS.Rads.fetch(nil,nil)
-        local primer = BS.Rads.fetch(nil,{kind="Primer"})
+        local primer = BS.Rads.fetch(nil,{kind="rads_all",block="Primer"})
         check("two sections", #folders==2 and folders[1].title=="Primer" and folders[2].title=="Ultrasound")
         check("one primer, no double count", #primer==1 and primer[1].author=="Radiology" and primer[1].local_path==root.."/"..r)
+        -- Item 185: a block holds All N lessons, then its groups; the lesson is in the group its number names.
+        local plevel = BS.Rads.fetch(nil,{kind="Primer"})
+        local all_row, group_row
+        for _,v in ipairs(plevel) do
+            if v.is_folder and v.title=="All 1 lessons" then all_row=v end
+            if v.is_folder and v.title=="Foundations and safety" then group_row=v end
+        end
+        check("Primer holds All 1 lessons and its group, with the one lesson in each", all_row~=nil and all_row.book_count==1 and group_row~=nil and group_row.book_count==1)
+        local in_group = group_row and BS.Rads.fetch(nil,group_row.drill) or {}
+        check("... the lesson of the group is that primer, named for the group", #in_group==1 and in_group[1].eid=="RADP01"
+            and in_group[1].series_name=="Rads · Primer · Foundations and safety", in_group[1] and tostring(in_group[1].series_name))
     end
     local path=root.."/"..t
     local ds=require("docsettings"):open(path)
@@ -72,10 +83,16 @@ local function test()
     if entry then shelf:_expandOpdsNav(entry) end
     U:scheduleIn(2, function()
         shot("ultrasound")
-        check("Ultrasound drill-down",findItem("Waves and echoes")~=nil)
+        local group=findItem("Physics and technique")
+        check("Ultrasound drill-down: its group is there, with All N lessons",group~=nil and findItem("All 1 lessons")~=nil)
+        if group then shelf:_expandOpdsNav(group) end
+    end)
+    U:scheduleIn(3.5, function()
+        shot("ultrasound-group")
+        check("... and the group holds the lesson",findItem("Waves and echoes")~=nil)
         Reader:showReader(root.."/"..r)
     end)
-    U:scheduleIn(4, function()
+    U:scheduleIn(5.5, function()
         local ui=Reader.instance
         for i=#U._window_stack,1,-1 do
             local w=U._window_stack[i].widget
