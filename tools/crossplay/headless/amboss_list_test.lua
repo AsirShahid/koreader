@@ -193,6 +193,40 @@ step(5, function()
     TabModel.save(tabs)
     check("(the tab is back for the shelf part, with Auto)", ambossTab() ~= nil and ambossTab()[ViewMode.CHIP_KEY] == ViewMode.AUTO)
 
+    -- Rows a page (amboss_bookshelf.lua applyRowsDefault, once): his tab was at 2, two cards a page.
+    local RK = "amboss_bookshelf_setup_v3"
+    local function setRows(v)
+        local ts = TabModel.load()
+        for _i, t in ipairs(ts) do if t.id == "amboss" then t.list_rows = v end end
+        TabModel.save(ts)
+    end
+    local function rowsNow() return ambossTab().list_rows end
+    G_reader_settings:saveSetting(RK, nil); setRows(2)
+    check("rows: a tab at 2 rows a page gets 5, once", BS.applyRowsDefault() == true and rowsNow() == 5
+        and G_reader_settings:readSetting(RK) == true, tostring(rowsNow()))
+    check("... a second call changes nothing", BS.applyRowsDefault() == false and rowsNow() == 5)
+    setRows(2)
+    check("... and 2 chosen after that stays", BS.applyRowsDefault() == false and rowsNow() == 2, tostring(rowsNow()))
+    G_reader_settings:saveSetting(RK, nil); setRows(4)
+    check("rows: 4 chosen by him is left", BS.applyRowsDefault() == false and rowsNow() == 4
+        and G_reader_settings:readSetting(RK) == true, tostring(rowsNow()))
+    G_reader_settings:saveSetting(RK, nil); setRows(8)
+    check("... so is 8", BS.applyRowsDefault() == false and rowsNow() == 8, tostring(rowsNow()))
+    G_reader_settings:saveSetting(RK, nil); setRows(nil)
+    check("rows: none stored (Bookshelf's Auto) gets 5", BS.applyRowsDefault() == true and rowsNow() == 5, tostring(rowsNow()))
+    local others_before = {}
+    for _i, t in ipairs(TabModel.load()) do if t.id ~= "amboss" then others_before[t.id] = t.list_rows end end
+    G_reader_settings:saveSetting(RK, nil); setRows(1)
+    local r1 = BS.applyRowsDefault()
+    local others_same = true
+    for _i, t in ipairs(TabModel.load()) do
+        if t.id ~= "amboss" and others_before[t.id] ~= t.list_rows then others_same = false end
+    end
+    check("... 1 is raised too, and no other tab is touched", r1 == true and rowsNow() == 5 and others_same, tostring(rowsNow()))
+    setRows(nil)
+    G_reader_settings:saveSetting(RK, nil)
+    check("(the tab is at 5 for the shelf part, as shipped)", BS.applyRowsDefault() == true and rowsNow() == 5)
+
     -- The plan: two groups whose names start alike, six lectures in the first.
     local articles, sessions = {}, {}
     local function article(eid, title, course, block)
@@ -265,6 +299,8 @@ step(2.5, function()
     shot("03-lectures")
     check("inside the group", depth(shelf) == 2, tostring(depth(shelf)))
     check("... shown as a list", shelf:_isListMode() == true)
+    local okp, plan = pcall(shelf._listBandPlan, shelf, false, shelf._chip_bar_hidden)
+    check("... five rows a page", okp and type(plan) == "table" and plan.rows == 5, okp and tostring(plan and plan.rows) or tostring(plan))
     readPage(1)
     shelf:_paginateNext()
 end)
@@ -279,10 +315,11 @@ step(2, function()
         local s = seen[name]
         lines[#lines + 1] = string.format("%d chars: %s%s", chars(name), s and s.state or "not on a page",
             s and (" (page " .. s.page .. ", " .. s.how .. ")") or "")
-        if not (s and s.state == "whole") then whole = false end
+        -- Five rows a page leave room for a name of about 75 characters on a row; a longer one is cut with an ellipsis.
+        if not (s and (s.state == "whole" or (chars(name) > 50 and s.state == "cut"))) then whole = false end
     end
     info("lecture rows: " .. table.concat(lines, "; "))
-    check("... every lecture name is on its row whole, from 16 to 115 characters", whole, table.concat(lines, "; "))
+    check("... every lecture is on a row, whole up to 50 characters (a longer one whole or cut)", whole, table.concat(lines, "; "))
 end)
 
 -- 5. Turned on its side, the way the Verta is often held: still a list.
@@ -296,6 +333,8 @@ step(2.5, function()
     shot("05-lectures-landscape")
     check("in landscape: still inside the group, as a list", shelf and shelf.name == "bookshelf" and depth(shelf) == 2
         and shelf:_isListMode() == true, tostring(shelf and shelf.name) .. " depth " .. tostring(shelf and depth(shelf)))
+    local okl, planl = pcall(shelf._listBandPlan, shelf, false, shelf._chip_bar_hidden)
+    check("... still five rows a page", okl and type(planl) == "table" and planl.rows == 5, okl and tostring(planl and planl.rows) or tostring(planl))
 end)
 
 run(1)

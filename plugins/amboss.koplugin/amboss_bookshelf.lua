@@ -228,6 +228,56 @@ function BS.applyViewDefault()
     return changed
 end
 
+--- Rows a page in what is opened from the AMBOSS tab (the list of lectures a group holds, of groups a course holds).
+BS.LIST_ROWS = 5
+
+--- Once (amboss_bookshelf_setup_v3): the AMBOSS tab's list shows BS.LIST_ROWS rows a page.
+-- Bookshelf sizes a list row from the number of rows asked for: the count is chosen and the height follows, so a
+-- tab set to 2 rows shows two cards a page, each a third of the screen, with the lecture name in the middle of a
+-- lot of white (Asir, Dec 28, photo of PHD Unit 1 class cut, 16 pages for 30 lectures: "So much wasted space. I
+-- could have like 4-6 different days showing in the same spot"). His tab had been set to 2 that night (the start
+-- line "SHELF 5/6 AMBOSS" has "rows 2" from Dec 28, 01:42 on, none before). Five is the middle of what he asked for:
+-- in landscape it still leaves room for a lecture name of up to about 75 characters on a row, a longer one is cut
+-- with an ellipsis (two of the 30 PHD names, 109 characters). A tab with 4 rows or more stays as it is, so does
+-- one he sets after this; only an unset count (Bookshelf's Auto, three rows in landscape) or 1 to 3 is raised.
+-- The key comes from Bookshelf's own module (ViewMode.densityKeys), not written as a literal.
+-- Returns true when the tab was changed.
+function BS.applyRowsDefault()
+    local KEY = "amboss_bookshelf_setup_v3"
+    if G_reader_settings:readSetting(KEY) then
+        local okh, Hooks = pcall(require, "crossplay_hooks")
+        if okh and type(Hooks) == "table" then
+            pcall(Hooks.probe, "amboss.view_mode", { noload = true, idle = { "n/a", "already applied" } })
+        end
+        return false
+    end
+    local ViewMode, viewOk = hookModule("amboss.view_mode", "lib/bookshelf_view_mode",
+        { "CHIP_KEY", "AUTO", "chipOverride", "densityKeys" })
+    if not ViewMode then return false end
+    local TabModel = hookModule("amboss.tab_model", "lib/bookshelf_tab_model", { "load", "save" })
+    if not TabModel then return false end
+    viewOk()
+    local tabs = TabModel.load()
+    local changed = false
+    for _i, tab in ipairs(tabs) do
+        local sk = type(tab.source) == "table" and tab.source.kind or ""
+        if tab.id == "amboss" or sk == BS.SOURCE_ID then
+            local key = ViewMode.densityKeys(tab, "list_rows", 1)
+            local cur = tab[key]
+            if type(key) == "string" and (cur == nil or (type(cur) == "number" and cur < 4)) then
+                tab[key] = BS.LIST_ROWS
+                changed = true
+            end
+        end
+    end
+    if changed then TabModel.save(tabs) end
+    G_reader_settings:saveSetting(KEY, true)
+    G_reader_settings:flush()
+    logger.info("AMBOSS: Bookshelf tab rows: " .. (changed and ("set to " .. BS.LIST_ROWS .. " a page")
+        or "left as they are (4 or more chosen, or there is no AMBOSS tab)"))
+    return changed
+end
+
 local function makeBookRecord(meta, lecture_ctx)
     local bdir = Store.booksDir()
     local rel = meta.relpath
@@ -949,6 +999,7 @@ function BS.register(ui)
     report("ok")
     BS.applyOneTimeSetup()
     BS.applyViewDefault()
+    BS.applyRowsDefault()
     local added, err = pcall(addRadsTab, bs)
     if not added then logger.warn("Radiology tab setup:", err) end
     return true

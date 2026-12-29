@@ -137,7 +137,7 @@ Hooks.SPECS = {
     -- The AMBOSS tab's style (amboss_bookshelf.lua applyViewDefault): the key a shelf's style is stored under and
     -- the Auto value are read from Bookshelf's own module, never written as literals.
     ["amboss.view_mode"] = { plugin = "bookshelf", module = "lib/bookshelf_view_mode",
-        needs = { "CHIP_KEY:string", "AUTO:string", "chipOverride" } },
+        needs = { "CHIP_KEY:string", "AUTO:string", "chipOverride", "densityKeys" } },
     -- No module to load: the Bookshelf plugin object the file manager carries (checked where it registers).
     ["amboss.source_api"] = { plugin = "bookshelf", inline = true },
 }
