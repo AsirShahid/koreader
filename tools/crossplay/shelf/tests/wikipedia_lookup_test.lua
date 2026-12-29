@@ -110,7 +110,11 @@ H.run({
         if not s then return "wait" end
         H.check("Wi-Fi on and the pack has it: the pack, not wikipedia.org", title(s) == "Test hub" and #online_asked == 1)
         done(s)
+        -- Only a legacy German pack: it must not intercept a book lookup or ask for a choice.
+        local copied_de = os.execute("cp -r '" .. ROOT .. "/tools/crossplay/shelf/gen/wikipedia/fixture-host/de' '" .. EMPTY .. "/'")
         Cls.root_dir = EMPTY
+        H.check("German alone is not an offline lookup source", (copied_de == 0 or copied_de == true) and not Lookup.open("Test hub", { isOnline = function() return false end }))
+        if screen() then done(screen()) end
         net.up = false
         RW:lookupWikipedia("Test hub")
     end },

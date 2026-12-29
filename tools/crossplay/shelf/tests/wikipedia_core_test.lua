@@ -321,7 +321,14 @@ do
     T.eq(I.formatBytes(11.5e9), "11.5 GB", "format GB")
 
     local langs = I.parseLanguages('[{"code":"en","name":"English","dir":""},{"code":"de","name":"Deutsch","dir":"de"},{"code":"../x","name":"bad"}]')
-    T.ok(#langs == 2 and langs[2].dir == "de", "languages parse and a bad code is dropped")
+    T.ok(#langs == 1 and langs[1].code == "en", "German and a bad code are dropped from the host list")
+    local alt = I.parseLanguages('[{"code":"de-at","name":"Deutsch"},{"code":"fr","name":"French"}]')
+    T.ok(#alt == 1 and alt[1].code == "fr", "German variants excluded, unrelated languages preserved")
+    local blocked = I.new{}
+    local contacted = false
+    blocked.fetchText = function() contacted = true end
+    local skip = blocked:manifest({code="de", dir="de"})
+    T.ok(not skip and not contacted, "a stale selection never requests a German manifest")
     T.eq(I.parseLanguages("not json")[1].code, "en", "an unreadable list falls back to English")
 end
 
@@ -1009,15 +1016,15 @@ do
     sh("rm -rf '" .. sub .. "' && cp -r '" .. HOST .. "/de' '" .. sub .. "'")
     sh("mkdir -p '" .. CARD .. "/wikipedia/shards-extra'")
     local packs = P.discover(CARD .. "/wikipedia", lister)
-    T.eq(#packs, 2, "two packs are found")
-    T.ok(packs[1].dir == "" and packs[1].name == "English" and packs[2].dir == "de" and packs[2].name == "Deutsch", "root pack first, then folders by name")
-    T.ok(packs[2].shards_present == 1 and packs[2].shards_total == 1 and packs[2].articles == 18, "German pack summary")
+    T.eq(#packs, 1, "a previous German install does not add a chooser")
+    T.ok(packs[1].dir == "" and packs[1].name == "English", "root English remains available")
     T.eq(packs[1].continue_title, sample.title, "the summary carries the CONTINUE title")
-    local de = assert(P.open(CARD .. "/wikipedia", "de"))
-    T.ok(de:warm() and #de:prefix("a", 9) >= 0, "the German pack opens and reads")
-    local first = de:random()
-    T.ok(first ~= nil, "random in the second pack")
-    de:close()
+    T.ok(not P.open(CARD .. "/wikipedia", "de"), "direct open ignores a previous German install")
+    local old = assert(P.readWhole(sub .. "/manifest.json"))
+    T.ok(not I.parseManifest(old), "a German manifest under another code cannot be installed")
+    T.ok(not fakeInstaller():start(assert(P.parseManifest(old)), "essentials", "de"), "no German copy job")
+    T.ok(P.readWhole(sub .. "/manifest.json") == old, "old files untouched")
+    T.ok(not P.open(sub, ""), "a German pack at the root is also ignored")
     p:close()
 end
 

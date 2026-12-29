@@ -168,13 +168,9 @@ H.run({
         H.check("opens on the install screen when no pack is installed", S.view == "install" or S.inst ~= nil)
     end },
     { 0.5, function()
-        if S.inst.stage ~= "langs" or not S.inst.langs then return "wait" end
-        H.check("the host's languages are listed", #S.inst.langs == 2 and S.inst.langs[2].name == "Deutsch" and S.inst.reachable)
-        H.shot("wk-01-empty-install-languages")
-        tapRow("lang", function(r) return r.i == 1 end)
-    end },
-    { 0.5, function()
         if S.inst.stage ~= "detail" then return "wait" end
+        H.check("only English, straight to sizes despite Deutsch in the catalog", #S.inst.langs == 1 and S.inst.langs[1].code == "en" and S.inst.reachable)
+        H.shot("wk-01-english-direct")
         H.check("the English manifest loaded with both tiers", S.inst.manifest.pack == "en" and #S.inst.manifest.tiers == 2)
         local tiers = {}
         for _i, r in ipairs(S:installRows(S:bodySize())) do tiers[#tiers + 1] = r.tier end
@@ -492,12 +488,7 @@ H.run({
         H.check("a recent row opens its article", S.view == "article")
         S:close()
         H.shot("wk-19-home-recent")
-        tapRow("parts")
-    end },
-    -- A fast manifest followed by a slow card (the Verta spent 142 s counting medicine).
-    -- Delay just the set walk, not the HTTP request. A queued Back must run between blocks.
-    { 0.5, function()
-        if S.inst.stage ~= "langs" or not S.inst.langs then return "wait" end
+        -- Install the slow-card probe before the single language opens automatically.
         local socket = require("socket")
         local each = Medicine.each
         S.test_walk = { calls = 0, original = each }
@@ -518,20 +509,19 @@ H.run({
                 fn(b)
             end, first, last)
         end
-        tapRow("lang", function(r) return r.i == 1 end)
+        tapRow("parts")
     end },
     { 0.3, function()
         local walk = S.test_walk
         if not walk.elapsed then return "wait" end
         H.check("English shows the sizes and handles Back before the slow count finishes", walk.ready and walk.elapsed < 0.8 and walk.at_back < 9,
             string.format("%.2f s, %d of 9", walk.elapsed, walk.at_back))
-        H.check("Back leaves the English sizes and cancels the scan", S.inst.stage == "langs" and walk.calls == walk.at_back and walk.calls < 9)
+        H.check("Back leaves the English sizes and cancels the scan", S.view == "search" and walk.calls == walk.at_back and walk.calls < 9)
         Medicine.each = walk.original
         S.test_walk = nil
     end },
     { 0.5, function()
-        if S.inst.stage ~= "langs" then return "wait" end
-        tapRow("lang", function(r) return r.i == 1 end)
+        S:enterInstall("en")
     end },
     { 0.5, function()
         if S.inst.stage ~= "detail" then return "wait" end
@@ -632,10 +622,9 @@ H.run({
         S:enterInstall("en")
     end },
     { 0.5, function()
-        if S.inst.stage ~= "langs" then return "wait" end
-        H.check("the language list marks what is on the device", S.inst.have[""] ~= nil and S.inst.have[""].shards_present == 1)
+        if S.inst.stage ~= "detail" then return "wait" end
+        H.check("English sizes know what is on the device", S.inst.have[""] ~= nil and S.inst.have[""].shards_present == 1)
         H.shot("wk-20-install-with-pack")
-        tapRow("lang", function(r) return r.i == 1 end)
     end },
     { 0.5, function()
         if S.inst.stage ~= "detail" then return "wait" end
@@ -659,37 +648,19 @@ H.run({
         H.check("it is open", S.view == "article" and S.article.title == NOT_YET)
         H.shot("wk-22-second-tier-article")
         S:close()
+        local copy = os.execute("cp -r '" .. HOST .. "/de' '" .. CARD .. "/'")
+        H.check("a legacy German pack is present", (copy == 0 or copy == true) and Pack.fileSize(CARD .. "/de/manifest.json") ~= nil)
         S:enterInstall("en")
     end },
     { 0.5, function()
-        if S.inst.stage ~= "langs" then return "wait" end
-        tapRow("lang", function(r) return r.i == 2 end)
-    end },
-    { 0.5, function()
         if S.inst.stage ~= "detail" then return "wait" end
-        H.check("the German pack has only the essentials tier", #S.inst.manifest.tiers == 1 and S.inst.manifest.name == "Deutsch")
-        H.shot("wk-23-german-detail")
-        tapRow("tier", function(r) return r.tier == "essentials" end)
-    end },
-    { 0.6, function() H.press("Download") end },
-    { 0.3, function()
-        if S.inst.stage ~= "done" and S.inst.stage ~= "failed" then return "wait" end
-        H.check("the German pack installs into its own folder", S.inst.stage == "done" and Pack.fileSize(CARD .. "/de/manifest.json") ~= nil, S.inst.message)
-        H.press("Open Wikipedia")
+        H.check("no German card or network option", #S.packs == 1 and #S.inst.langs == 1 and S.inst.lang.code == "en" and logCount("/de/") == 0)
+        H.press("Back")
     end },
     { 0.5, function()
-        H.check("two packs: the new language opens", #S.packs == 2 and S.pack.manifest.pack == "de", S.pack and S.pack.manifest.pack)
-        H.check("the band names the pack", S.band_title == "Wikipedia DE", S.band_title)
-        H.shot("wk-24-german-home")
-        S:close()    -- Back from a home with several packs goes to the chooser
-    end },
-    { 0.5, function()
-        H.check("Back goes to the language chooser", S.view == "chooser")
-        H.shot("wk-25-chooser")
-        H.tapBody(300, require("shelf/lib/draw").S(84) / 2)
-    end },
-    { 0.5, function()
-        H.check("choosing English opens it with its own state", S.view == "search" and S.pack.manifest.pack == "en" and S.state.current.title == NOT_YET, S.state and S.state.current.title)
+        H.check("Back goes directly to the English search", S.view == "search" and S.pack.manifest.pack == "en" and S.state.current.title == NOT_YET)
+        local menu = S:getMenuItems()
+        for _, item in ipairs(menu) do H.check("no language switch: " .. item.text, not item.text:lower():find("language", 1, true)) end
         S:showMenu()
     end },
     { 0.8, function()
@@ -700,17 +671,11 @@ H.run({
     { 0.8, function()
         H.shot("wk-27-rules")
         H.closeDialogs()
-        S:close()    -- to the chooser
-    end },
-    { 0.5, function()
-        S:close()    -- leaves the app
+        S:close()
     end },
     { 0.8, function()
-        -- Reopen: still two packs, and English still continues where it was.
         S = H.open("wikipedia")
-        H.check("reopened on the chooser", S.view == "chooser" and #S.packs == 2)
-        S:openPack(1)
-        S:go("search")
+        H.check("reopens in English, no chooser and no deletion", S.view == "search" and #S.packs == 1 and Pack.fileSize(CARD .. "/de/manifest.json") ~= nil)
         H.check("English continues on the last article after a restart", S.state.current.title == NOT_YET)
         H.shot("wk-28-reopened")
     end },
@@ -891,19 +856,15 @@ H.run({
             and #S.inst.langs == 1 and S.inst.langs[1].code == "en", tostring(S.inst.message))
         H.shot("wk-31-packs-stopped")
         curl("/test/delay?prefix=languages.json&seconds=0")
-        S:installLoadLanguages()
-    end },
-    { 0.8, function()
-        if S.inst.stage ~= "langs" or not S.inst.langs then return "wait" end
-        H.check("the host answering again: the list is there", #S.inst.langs == 2 and S.inst.reachable == true)
         curl("/test/delay?prefix=manifest.json&seconds=20")
         LOOK_T0 = require("socket").gettime()
-        tapRow("lang", function(r) return r.i == 1 end)
+        S:installLoadLanguages()
     end },
     { 0.7, function()
         local gap = require("socket").gettime() - LOOK_T0
         local top = H.top()
         if not (top ~= nil and top.name == "crossplay_meter") and S.inst.stage == "loading" and gap < 6 then return "wait" end
+        H.check("the list reloads with English only", #S.inst.langs == 1 and S.inst.reachable == true)
         H.check("the manifest is late: the reader kept answering (a step set 0.7 s on ran within 4 s)", gap < 4, string.format("%.1f s", gap))
         H.check("... the download box is up, with Cancel", top ~= nil and top.name == "crossplay_meter", tostring(top and top.name))
         H.check("... and the screen says it is looking up English", S.inst.stage == "loading" and (S.inst.message or ""):find("Looking up English", 1, true) ~= nil,

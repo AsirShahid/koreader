@@ -42,11 +42,9 @@ Reading: tap the right two thirds of the page (or press the page button, or tap 
 
 An article that is not on the device is marked WI-FI in the search. Open it and it is fetched by itself (a few seconds, about 16 KB) and kept. With Wi-Fi off you are asked to turn it on first, and the article opens once it is connected. While it comes, Back or Cancel stops it and leaves you where you were. This needs a size that carries every title: anything bigger than the essentials.
 
-Get Wikipedia (menu, or the empty screen): pick a language and a size: the essentials (a few hundred megabytes; in English, Wikipedia's own list of its 50,000 vital articles), the essentials with every title (about 150 MB more: every other article is fetched when you open it), up to 1, 2 or 4 GB (the essentials, then the rest by how often they are read), or everything (many gigabytes). Each size includes the smaller ones, so a bigger one later only adds parts. The device downloads over Wi-Fi, checks every part against the published checksum and keeps what it has if you stop; start again to continue. Anything bigger than the essentials leaves at least 1 GB free for your books. A copy keeps the reader awake and Wi-Fi on until it ends, and a part that fails on the way is tried again after a short wait (the screen says so), so leave it on a charger.
+Get Wikipedia (menu, or the empty screen): pick a size: the essentials (a few hundred megabytes; in English, Wikipedia's own list of its 50,000 vital articles), the essentials with every title (about 150 MB more: every other article is fetched when you open it), up to 1, 2 or 4 GB (the essentials, then the rest by how often they are read), or everything (many gigabytes). Each size includes the smaller ones, so a bigger one later only adds parts. The device downloads over Wi-Fi, checks every part against the published checksum and keeps what it has if you stop; start again to continue. Anything bigger than the essentials leaves at least 1 GB free for your books. A copy keeps the reader awake and Wi-Fi on until it ends, and a part that fails on the way is tried again after a short wait (the screen says so), so leave it on a charger.
 
-ADD THE MEDICINE ARTICLES (the last row once a size is on the device, English): about 95,000 articles of medicine, anatomy, pharmacology, microbiology, physiology, neuroscience and related subjects, chosen by the English Wikipedia's own project tags. The ones that are in the parts you have are already here; the rest are fetched from the parts you do not have, a block at a time, and kept, for a few hundred megabytes (about 640 MB beside the 4 GB size, up to 950 MB beside the essentials). The row says how much is still to fetch; it can be stopped and started again.
-
-A second language is another pack. With more than one pack, the app opens on the list of languages.]]),
+ADD THE MEDICINE ARTICLES (the last row once a size is on the device, English): about 95,000 articles of medicine, anatomy, pharmacology, microbiology, physiology, neuroscience and related subjects, chosen by the English Wikipedia's own project tags. The ones that are in the parts you have are already here; the rest are fetched from the parts you do not have, a block at a time, and kept, for a few hundred megabytes (about 640 MB beside the 4 GB size, up to 950 MB beside the essentials). The row says how much is still to fetch; it can be stopped and started again.]]),
 }
 
 -- Folders -----------------------------------------------------------------------
@@ -706,7 +704,7 @@ function Wikipedia:paintSearch(bb, x, y, w, h)
         elseif r.kind == "parts" then
             Draw.text(bb, string.upper(self.parts_line) .. "  >", rx + r.w / 2, ry + r.h / 2, { size = Draw.px2size(34), align = "center", valign = "middle" })
         elseif r.kind == "install" then
-            Draw.text(bb, self.parts_line and _("GET THE REST OR A NEWER PACK  >") or _("GET A NEWER PACK OR ANOTHER LANGUAGE  >"),
+            Draw.text(bb, self.parts_line and _("GET THE REST OR A NEWER PACK  >") or _("GET A NEWER PACK  >"),
                 rx + r.w / 2, ry + r.h / 2, { size = Draw.px2size(32), align = "center", valign = "middle", color = Draw.DARK, maxw = r.w })
         end
     end
@@ -832,7 +830,7 @@ function Wikipedia:installBack()
         if inst.job and inst.job.status == "working" then inst.job:stop() end
         return
     end
-    if inst.stage == "detail" then
+    if inst.stage == "detail" and #(inst.langs or {}) > 1 then
         inst.stage = "langs"
         self:go("install")
         return
@@ -884,7 +882,12 @@ function Wikipedia:installLoadLanguages()
                 inst.have = {}
                 for _i, p in ipairs(Pack.discover(self.root)) do inst.have[p.dir] = p end
                 inst.stage = "langs"
-                if reachable then
+                -- Go straight to sizes for a single choice. On cancellation or failure
+                -- leave the retry screen in place instead of starting another lookup.
+                if reachable and #langs == 1 then
+                    self:installPickLanguage(langs[1])
+                    return
+                elseif reachable then
                     inst.message = ""
                 elseif why == "stopped" then
                     inst.message = _("Stopped. Check Wi-Fi and try again.")
@@ -1234,7 +1237,9 @@ function Wikipedia:paintInstall(bb, x, y, w, h)
     end
     if inst.stage == "langs" then
         local intro
-        if self.packs and #self.packs == 0 then
+        if #(inst.langs or {}) == 1 then
+            intro = _("Tap the pack to see download options.")
+        elseif self.packs and #self.packs == 0 then
             intro = _("There is no Wikipedia on this device yet. Choose a language to download it over Wi-Fi.")
         else
             intro = _("Choose a language. A language you have already is checked and completed, not copied again.")
@@ -1530,7 +1535,7 @@ function Wikipedia:getMenuItems()
     if #(self.packs or {}) > 1 then
         items[#items + 1] = { text = _("Languages"), callback = function() self:closePack() self:go("chooser") end }
     end
-    items[#items + 1] = { text = _("Get Wikipedia or another language"), callback = function() self:enterInstall(self.summary and self.summary.pack) end }
+    items[#items + 1] = { text = _("Get Wikipedia"), callback = function() self:enterInstall(self.summary and self.summary.pack) end }
     items[#items + 1] = { text = _("Text size: larger"), callback = function() self:changeTextSize(4) end }
     items[#items + 1] = { text = _("Text size: smaller"), callback = function() self:changeTextSize(-4) end }
     return items

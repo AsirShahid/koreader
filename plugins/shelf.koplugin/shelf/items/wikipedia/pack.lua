@@ -4,7 +4,7 @@ docs/apps/wikipedia-pack-format.md (version 1). Pure Lua except the zstd binding
 
     local Pack = require("shelf/items/wikipedia/pack")
     local packs = Pack.discover(root)               -- { {dir, pack, name, snapshot, articles, shards_present, ...} }
-    local p, err = Pack.open(root, dir)             -- dir "" is `root` itself, "de" is root/de
+    local p, err = Pack.open(root, dir)             -- dir "" is `root` itself, "fr" is root/fr
     p:prefix("new y", 9)  p:find("Earth")  p:random()  p:readArticle(locator)
 
 A locator is block << 12 | slot. Nothing here draws or touches the network.
@@ -113,6 +113,18 @@ function M.factsHeading(m) return m.facts ~= "" and m.facts or "Quick facts" end
 function M.packLanguage(m) return m.lang ~= "" and m.lang or m.pack end
 
 -- Many packs -------------------------------------------------------------------
+
+-- German is retired from the offline app. Use the same rule for catalog entries,
+-- old folders and manifest identities; never remove a pack or its reading state.
+local function german(code)
+    if type(code) ~= "string" then return false end
+    local tag = code:lower()
+    return tag == "de" or tag:match("^de[-_]") ~= nil
+end
+
+function M.supported(m, dir)
+    return not (german(dir) or german(m.code) or german(m.pack) or german(m.lang))
+end
 
 function M.packPath(root, dir)
     if dir == nil or dir == "" then return root end
@@ -464,7 +476,7 @@ function M.discover(root, lister)
     local dirs = { "" }
     local found = {}
     for _i, name in ipairs((lister or listDirs)(root)) do
-        if M.isPackDirName(name) then found[#found + 1] = name end
+        if M.isPackDirName(name) and not german(name) then found[#found + 1] = name end
     end
     table.sort(found)
     for _i, d in ipairs(found) do dirs[#dirs + 1] = d end
@@ -474,7 +486,7 @@ function M.discover(root, lister)
         local path = M.packPath(root, dir)
         local text = readWhole(path .. "/manifest.json", 256 * 1024)
         local m = text and M.parseManifest(text)
-        if m then
+        if m and M.supported(m, dir) then
             local present = 0
             for _j, shard in ipairs(m.shards) do
                 if fileSize(path .. "/" .. shard.file) == shard.bytes then present = present + 1 end
@@ -500,6 +512,7 @@ function M.open(root, dir)
     if not text then return nil, "no manifest" end
     self.manifest = M.parseManifest(text)
     if not self.manifest then return nil, "the manifest did not parse" end
+    if not M.supported(self.manifest, dir) then return nil, "unsupported language" end
     -- Indexes: later tiers may not have arrived yet.
     self.indexes = {}
     self.sources = {}

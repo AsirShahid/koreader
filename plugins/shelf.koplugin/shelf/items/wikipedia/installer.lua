@@ -14,8 +14,8 @@ was rebuilt while this ran, the copy says so instead of calling it damage.
     local I = require("shelf/items/wikipedia/installer")
     local inst = I.new{ root = "/mnt/ext1/wikipedia" }
     local langs = inst:languages()                    -- { {code, name, dir}, ... }
-    local m = inst:manifest("de")                     -- parsed manifest (+ m.text), or nil, message
-    local job = inst:start(m, "essentials", "de")     -- nil, message when it cannot start
+    local m = inst:manifest(langs[1])                     -- parsed manifest (+ m.text), or nil, message
+    local job = inst:start(m, "essentials", langs[1].dir)     -- nil, message when it cannot start
     repeat local s = job:step() until s ~= "working"  -- "done" | "error" | "stopped"; job.bytes_done, job.message ...
 
 Everything but the network calls is pure Lua over files, so it is tested against a local Range-capable server.
@@ -159,7 +159,7 @@ function Installer.parseLanguages(text)
         for _i, l in ipairs(v) do
             if type(l) == "table" and validCode(l.code) and type(l.name) == "string" and l.name ~= "" then
                 local dir = type(l.dir) == "string" and l.dir or (l.code == "en" and "" or l.code)
-                if dir == "" or validCode(dir) then
+                if (dir == "" or validCode(dir)) and Pack.supported(l, dir) then
                     out[#out + 1] = { code = l.code, name = l.name, dir = dir }
                 end
             end
@@ -185,6 +185,7 @@ end
 function Installer.parseManifest(text)
     local m = Pack.parseManifest(text)
     if not m then return nil, "the manifest is not a pack this reader can read" end
+    if not Pack.supported(m) then return nil, "unsupported language" end
     local function check(f)
         if not safeFile(f.file) then return false end
         if #f.sha256 ~= 64 or not f.sha256:match(SHA_RE) then return false end
@@ -198,7 +199,7 @@ function Installer.parseManifest(text)
 end
 
 function Installer:manifest(lang, opts)
-    local dir = lang.dir
+    if not Pack.supported(lang, lang.dir) then return nil, "unsupported language" end
     local url = self.host .. lang.code .. "/manifest.json"
     local text, why = self:fetchText(url, opts)
     if not text then return nil, why end
@@ -578,8 +579,15 @@ Installer.Job = Job
 
 --- Starts installing `tier_name` of manifest `m` into <root>/<dir>. Returns the job, or nil and a sentence.
 function Installer:start(m, tier_name, dir, preview)
+    if not Pack.supported(m or {}, dir) then return nil, "unsupported language" end
     if tier_name == Installer.MEDICINE then return self:startMedicine(dir, preview) end
     local folder = Pack.packPath(self.root, dir)
+    -- Do not let the English fallback replace a manually installed German root pack.
+    local prior = Pack.readWhole(folder .. "/manifest.json", 256 * 1024)
+    local installed = prior and Pack.parseManifest(prior)
+    if installed and not Pack.supported(installed, dir) then
+        return nil, "Another pack already uses this folder. Nothing was changed."
+    end
     mkdirs(folder)
     local existing = {}
     local files = Installer.filesForTier(m, tier_name)
@@ -976,7 +984,7 @@ function Installer:startMedicine(dir, preview)
     -- space again before writing. Continue after Stop makes a fresh count, not this one.
     local plan, pwhy = preview
     if plan then
-        local changed = "The pack changed. Choose the language again."
+        local changed = "The pack changed. Open Get Wikipedia again."
         if plan.folder ~= pack.folder or plan.key ~= pack:fetchedKey() or plan.block_size ~= Installer.blockSize(pack.folder)
                 or set.blocks ~= pack.blocksdir.count then return out(changed) end
         for i, present in pairs(pack.shard_present) do
