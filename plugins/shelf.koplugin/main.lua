@@ -71,23 +71,54 @@ function Shelf:init()
         local ok, err = pcall(function() return require("shelf/items/calculator/reader").install(self.ui) end)
         if not (ok and err) then logger.warn("Shelf UNITS: conversions in books are not hooked in: " .. tostring(err)) end
     end
-    -- A post opened from HOOPS or RSS was just closed: back to the list it came from.
-    local NewsApp = package.loaded["shelf/lib/newsapp"]
-    local ret = NewsApp and NewsApp.pending_return
-    if ret and not self.ui.document then
-        NewsApp.pending_return = nil
-        -- ret.closed: the post's reader just closed (CloseDocument below). Posts do not stay in the reading
-        -- history (crossplay_books.lua), so "lastfile" is no longer the post and cannot say that.
-        if ret.closed or G_reader_settings:readSetting("lastfile") == ret.path then
-            UIManager:scheduleIn(0.3, function()
-                -- Under the list, what it was opened over (the post left the file browser in its folder).
-                local ok, did = pcall(NewsApp.restoreOrigin, ret.origin)
-                logger.info("Shelf: back to " .. tostring(ret.group) .. " after reading a post ("
-                    .. (ok and tostring(did) or ("could not restore: " .. tostring(did))) .. ")")
-                NewsApp.open(self, ret.group, ret.folder, ret.page, ret.origin)
-            end)
-        end
+end
+
+-- Feed posts are EPUBs, but they have their own read flag and a return destination.
+-- Override just this reader's status handler, not the action for ordinary books or
+-- even the same file opened manually. Kinda declining a post otherwise falls back
+-- to KOReader's end_document menu, including Delete file and Open next file.
+function Shelf:onReaderReady()
+    local news = package.loaded["shelf/lib/newsapp"]
+    local ret = news and news.pending_return
+    local ui = self.ui
+    if not (ret and ui.document and ui.status) then return end
+    if ui.document.file ~= ret.path then
+        news.pending_return = nil -- another book took over instead of returning to the list
+        return
     end
+    ret.closed = nil
+    -- Back configured to leave the reader dispatches Home. Bookshelf normally
+    -- parks a book under the library instead of closing it. Only for this post,
+    -- let the event reach ReaderUI:onHome so the feed can resume on Show.
+    if ui.bookshelf and ui.bookshelf.onHome then ui.bookshelf.onHome = function() end end
+    local closing = false
+    ui.status.onEndOfBook = function(status)
+        if closing then return true end
+        closing = true
+        if G_reader_settings:isTrue("end_document_auto_mark") then status:markBook(true) end
+        -- Let the page-turn event finish using the document before it is closed.
+        UIManager:nextTick(function()
+            if news.pending_return == ret and ui.document and ui.document.file == ret.path then
+                ui:onHome()
+            end
+        end)
+        return true
+    end
+end
+
+-- The file manager has its instance and children when Show is dispatched, but has
+-- not painted yet. Put the list on top now, not on a timer after the News folder
+-- has reached the panel. Consume the return first: restoring Bookshelf may show UI.
+function Shelf:onShow()
+    local news = package.loaded["shelf/lib/newsapp"]
+    local ret = news and news.pending_return
+    if not ret or self.ui.document or not self.ui.file_chooser then return end
+    news.pending_return = nil
+    if not ret.closed and G_reader_settings:readSetting("lastfile") ~= ret.path then return end
+    local ok, did = pcall(news.restoreOrigin, ret.origin)
+    logger.info("Shelf: back to " .. tostring(ret.group) .. " after reading a post ("
+        .. (ok and tostring(did) or ("could not restore: " .. tostring(did))) .. ")")
+    news.open(self, ret.group, ret.folder, ret.page, ret.origin, ret.view)
 end
 
 --- The reader of a post opened from HOOPS or RSS closes: remember it, for the return to the list above.

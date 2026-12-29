@@ -28,7 +28,7 @@ local News = require("shelf/lib/news")
 
 local NewsApp = {
     TITLES = { hoops = "HOOPS", rss = "RSS" },
-    -- Set when a post is opened; the shelf reopens the list when the book is closed (see Shelf:init).
+    -- Set when a post is opened; the shelf reopens the list when the book is closed (see Shelf:onShow).
     pending_return = nil,
 }
 
@@ -467,7 +467,7 @@ end
 
 function NewsScreen:openPost(post)
     markRead({ post.rel })
-    NewsApp.pending_return = { group = self.group, folder = self.folder, page = self.page, path = post.path,
+    NewsApp.pending_return = { group = self.group, view = self.view, folder = self.folder, page = self.page, path = post.path,
         origin = self.origin or NewsApp.origin() }
     logger.info("CrossPlay NEWS open " .. self.title .. ": " .. post.rel)
     self:leave()
@@ -526,9 +526,9 @@ end
 
 --- Opens HOOPS ("hoops") or RSS ("rss"). shelf: the Shelf plugin instance. folder, page: where to start.
 -- origin: what the list was first opened over (NewsApp.origin), carried from post to post.
-function NewsApp.open(shelf, group, folder, page, origin)
+function NewsApp.open(shelf, group, folder, page, origin, view)
     local screen = NewsScreen:new{ shelf = shelf, ui = shelf.ui, group = group, folder = folder, page = page or 0,
-        item_id = "news_" .. group, origin = origin }
+        item_id = "news_" .. group, origin = origin, view = view or "all" }
     screen:show()
     return screen
 end

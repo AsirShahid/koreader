@@ -131,9 +131,28 @@ local function run()
     end)
 end
 
--- How a finished post closes on the Verta: Kinda's Before you go, its X calls the reader's onHome
--- (crossplay_books.lua, Books.finishedGoesHome), not the Home event Bookshelf would take first.
-local function closePost() ReaderUI.instance:onHome() end
+-- Check what actually paints between the post and the list. Waiting for the final
+-- stack alone missed a whole frame of the News directory on the Verta.
+local trace
+local paint = FM.paintTo
+FM.paintTo = function(self, ...)
+    if trace and top() == "file browser" then trace.browser = trace.browser + 1 end
+    return paint(self, ...)
+end
+local show = UIManager.show
+UIManager.show = function(self, widget, ...)
+    if trace and widget and (widget.name == "end_document" or widget.name == "kinda_before_you_go") then
+        trace.dialog = widget.name
+    end
+    return show(self, widget, ...)
+end
+local function watch() trace = { browser = 0 } end
+local function returned(how)
+    check(how .. ": no intervening file browser paint", trace.browser == 0, tostring(trace.browser))
+    check(how .. ": no end dialog", trace.dialog == nil, tostring(trace.dialog))
+    trace = nil
+end
+local function closePost() watch(); ReaderUI.instance:onHome() end
 
 -- A. Bookshelf, HOOPS over it, a post, closed the way a finished post closes.
 step(0.2, function()
@@ -148,9 +167,34 @@ end)
 step(2.5, function()
     check("the post is open", ReaderUI.instance and ReaderUI.instance.document ~= nil, stack())
     lines = {}
-    closePost()
+    local ui = ReaderUI.instance
+    ui:handleEvent(Event:new("GotoPage", ui.document:getPageCount()))
 end)
-step(2.5, function()
+step(0.6, function()
+    local ui = ReaderUI.instance
+    check("on the last page", ui and ui.document:getCurrentPage() == ui.document:getPageCount())
+    local InfoMessage = require("ui/widget/infomessage")
+    for i = #UIManager._window_stack, 1, -1 do
+        local w = UIManager._window_stack[i].widget
+        if getmetatable(w) == InfoMessage then UIManager:close(w) end
+    end
+    G_reader_settings:saveSetting("end_document_action", "pop-up")
+    watch()
+    local Key = require("device/key")
+    UIManager:sendEvent(Event:new("KeyPress", Key:new("RPgFwd", {})))
+    UIManager:sendEvent(Event:new("KeyRelease", Key:new("RPgFwd", {})))
+end)
+step(1.5, function()
+    check("page forward past the end goes straight to HOOPS", top() == "HOOPS" and not ReaderUI.instance, stack())
+    -- On the old code dismiss the pop-up to exercise the independent return bug too.
+    if ReaderUI.instance then
+        local dialog = UIManager:getTopmostVisibleWidget()
+        if dialog and dialog.name == "end_document" then UIManager:close(dialog) end
+        ReaderUI.instance:onHome()
+    end
+end)
+step(1.0, function()
+    returned("finish")
     local _s, hk = hoops()
     local bk = bookshelfAt()
     check("back on HOOPS after the post", top() == "HOOPS", stack())
@@ -161,14 +205,20 @@ step(2.5, function()
         logged("after reading a post"))
     shot("a1-hoops-after-post")
     -- A second post from the list it came back to: the same origin is carried.
+    hoops():show_view("unread", nil)
     hoops():openPost(post)
 end)
 step(2.5, function()
-    closePost()
+    watch()
+    G_reader_settings:saveSetting("back_in_reader", "filebrowser")
+    ReaderUI.instance:handleEvent(Event:new("Back"))
 end)
 step(2.5, function()
+    returned("early exit")
+    check("the Unread tab stays selected", hoops() and hoops().view == "unread")
     check("second post: HOOPS again, Bookshelf under it", top() == "HOOPS" and bookshelfAt() ~= nil, stack())
     check("... the file browser still where it was", fmPath() == home, tostring(fmPath()))
+    hoops():show_view("all", nil)
     check("X tapped on HOOPS", tapX(hoops()) ~= nil)
 end)
 step(1.0, function()
@@ -190,6 +240,7 @@ step(2.5, function()
     closePost()
 end)
 step(2.5, function()
+    returned("plain file manager origin")
     check("B: back on HOOPS, no Bookshelf brought in", top() == "HOOPS" and bookshelfAt() == nil, stack())
     check("B: the file browser is back where it was", fmPath() == home, tostring(fmPath()))
     tapX(hoops())
