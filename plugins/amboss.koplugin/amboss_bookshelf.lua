@@ -374,6 +374,7 @@ local function makeBookRecord(meta, lecture_ctx)
         book_pct = pct,
         percent_finished = pct,
         status = status,
+        raw_status = info and info.raw_status,
         read_status = status,
         format = "EPUB",
         pose_key = meta.book_id or meta.eid or fp,
@@ -399,6 +400,70 @@ local function walkLocalAmbossEpubs()
     end
     walk(root)
     table.sort(out)
+    return out
+end
+
+-- Continue is a queue of unfinished editions, not a title-sorted slice of All.
+-- A local position can survive a finish (or a later lookup). The server puts
+-- read_status on lecture matches, not the article catalog. Never match by title.
+local function continueReading(plan, records, order)
+    local finished = {}
+    local function done(status)
+        return status == "finished" or status == "completed" or status == "complete"
+    end
+    for _, group in ipairs({ "all_sessions", "this_week", "completed_sessions" }) do
+        for _, session in ipairs(plan[group] or {}) do
+            for _, m in ipairs(session.matches or {}) do
+                if m.book_id and m.book_id ~= "" and done(m.read_status) then finished[m.book_id] = true end
+            end
+        end
+    end
+    local queue = Store.loadReturnQueue().books or {}
+    local ui = ReaderUI.instance
+    local active = ui and ui.document and ui.document.file
+    local summary = active and ui.doc_settings and ui.doc_settings:readSetting("summary") or {}
+    local out, seen = {}, {}
+    for _, r in ipairs(records) do
+        local path = r.local_path
+        local status = path and path == active and summary.status or r.raw_status
+        local q = queue[r.book_id] or queue[r.relpath]
+        local art = plan.articles and plan.articles[r.eid]
+        if path and not seen[path] and r.status == "reading" and status ~= "abandoned" and status ~= "on_hold"
+                and not done(status) and not (q and done(q.status)) and not finished[r.book_id]
+                and not (art and done(art.read_status)) then
+            seen[path] = true
+            out[#out + 1] = r
+        end
+    end
+    if not order or #out < 2 then return out end
+    -- KOReader records when the reader used the file. A download or sync can change
+    -- the EPUB's own mtime, so never sort by that. Resolve ties in history order.
+    local history, rank = {}, {}
+    local hist = require("readhistory").hist or {}
+    for i, item in ipairs(hist) do
+        if item.file and not rank[item.file] then
+            history[item.file], rank[item.file] = tonumber(item.time), i
+        end
+    end
+    local DocSettings = require("docsettings")
+    local realpath = require("ffi/util").realpath
+    for _, r in ipairs(out) do
+        local path = r.local_path
+        local key = rank[path] and path or realpath(path) or path
+        local q = queue[r.book_id] or queue[r.relpath]
+        local ts = history[key] or (q and tonumber(q.queued_at))
+        if not ts then
+            local sidecar = DocSettings:findSidecarFile(path)
+            ts = sidecar and lfs.attributes(sidecar, "modification")
+        end
+        r.last_opened, r.history_rank = ts or 0, rank[key] or (#hist + 1)
+    end
+    table.sort(out, function(a, b)
+        if a.last_opened ~= b.last_opened then return a.last_opened > b.last_opened end
+        if a.history_rank ~= b.history_rank then return a.history_rank < b.history_rank end
+        if a.title ~= b.title then return a.title < b.title end
+        return a.local_path < b.local_path
+    end)
     return out
 end
 
@@ -435,6 +500,7 @@ local function buildLevelItems(drill)
             all_records_by_rel[rel] = rec
         end
     end
+    if drill and drill.kind == "continue" then return continueReading(plan, all_records, true) end
     table.sort(all_records, function(a, b) return tostring(a.title) < tostring(b.title) end)
 
     local function sessionRecords(sess)
@@ -476,11 +542,7 @@ local function buildLevelItems(drill)
     end
 
     if not drill then
-        -- Count Continue
-        local cont_n, cont_fin = 0, 0
-        for _i, r in ipairs(all_records) do
-            if r.status == "reading" then cont_n = cont_n + 1 end
-        end
+        local cont_n = #continueReading(plan, all_records, false)
         -- Count This week totals
         local tw_total, tw_fin = 0, 0
         local seen_tw = {}
@@ -520,7 +582,7 @@ local function buildLevelItems(drill)
                 is_folder = true,
                 title = _("Continue reading"),
                 book_count = cont_n,
-                finished_count = cont_fin,
+                finished_count = 0,
                 drill = { kind = "continue", label = _("Continue") },
             },
             {
@@ -561,14 +623,6 @@ local function buildLevelItems(drill)
             })
         end
         return top_items
-    end
-
-    if drill.kind == "continue" then
-        local out = {}
-        for _i, r in ipairs(all_records) do
-            if r.status == "reading" then out[#out + 1] = r end
-        end
-        return out
     end
 
     if drill.kind == "this_week" then
@@ -789,6 +843,9 @@ BS.Spec = {
     end,
 
     empty = function(_source, drill)
+        if drill and drill.kind == "continue" then
+            return _("No articles in progress"), _("Start an article in Courses & blocks or All AMBOSS articles.")
+        end
         if drill and drill.gap_note and drill.gap_note ~= "" then
             return _("No high-confidence AMBOSS article"), tostring(drill.gap_note)
         end

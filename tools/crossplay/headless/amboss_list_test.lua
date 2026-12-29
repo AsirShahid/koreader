@@ -565,4 +565,55 @@ step(2.5, function()
     check("... each lesson of it is on its row, whole", state == "whole", tostring(state))
 end)
 
+-- Continue is a reading queue, not the alphabetical All articles folder. Include a stale
+-- local position for a finished edition and a different edition that is still underway.
+local resumed = { kind = "continue" }
+step(0.5, function()
+    local doc, history = require("docsettings"), require("readhistory")
+    local root = Store.booksDir() .. "/"
+    require("util").makePath(root .. "AMBOSS/Fixture")
+    local articles, matches = {}, {}
+    local function add(id, title, status, ago)
+        local rel = "AMBOSS/Fixture/" .. title .. "--r1.epub"
+        local path = root .. rel
+        local f = assert(io.open(path, "wb")); f:write(title); f:close()
+        articles[id] = { book_id = id, relpath = rel, title = title, delivered = true }
+        local ds = doc:open(path)
+        ds:saveSetting("summary", { status = status })
+        ds:saveSetting("percent_finished", 0.42)
+        ds:flush()
+        if ago then history:addItem(path, os.time() - ago, true) end
+    end
+    add("A", "Alpha", "reading", 900)
+    add("Z", "Zebra", "reading", 20)
+    add("B", "Bravo", "complete", 5)
+    add("C", "Charlie", "reading", 6)
+    add("D", "Delta", "reading", 7)
+    add("E", "Echo", "abandoned", 10)
+    add("F2", "Foxtrot", "reading", 120)
+    matches[1] = { book_id = "C", read_status = "finished" }
+    matches[2] = { book_id = "F1", read_status = "finished" }
+    Store.savePlan({ articles = articles, all_sessions = { { matches = matches } }, this_week = {}, completed_sessions = {} })
+    Store.saveReturnQueue({books={D={status="finished", path=articles.D.relpath, queued_at=os.time()}}})
+    local list, n = BS.Spec.fetch(nil, resumed, 0, 100)
+    local names = table.concat(titlesOf(list), ",")
+    check("Continue: newest first, only in progress, exact editions", n == 3 and names == "Zebra,Foxtrot,Alpha", names)
+    local page, count = BS.Spec.fetch(nil, resumed, 1, 1)
+    check("Continue: sort and filter before paging", count == 3 and #page == 1 and page[1].title == "Foxtrot")
+    shelf:_selectChip("amboss")
+    shelf:_rebuild()
+end)
+step(1, function()
+    clearNotices(); shelf = top()
+    local folder = exact(shelf, "Continue reading")
+    check("Continue: badge agrees with rows", folder and folder.book_count == 3, tostring(folder and folder.book_count))
+    if folder then shelf:_expandOpdsNav(folder) end
+end)
+step(1, function()
+    clearNotices(); shelf = top()
+    shot("10-continue")
+    local names = table.concat(titlesOf(shelf._page_items or {}), ",")
+    check("Continue: Bookshelf displays the ordered unfinished rows", names == "Zebra,Foxtrot,Alpha", names)
+end)
+
 run(1)
