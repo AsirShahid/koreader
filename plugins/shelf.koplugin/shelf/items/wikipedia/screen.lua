@@ -173,6 +173,7 @@ function Wikipedia:updateTitle()
 end
 
 function Wikipedia:go(view)
+    if view ~= "install" then self:stopMedicineScan() end
     self.view = view
     self:updateTitle()
     if self.title_bar then
@@ -825,6 +826,7 @@ end
 local function clock() return require("socket").gettime() end
 
 function Wikipedia:installBack()
+    self:stopMedicineScan()
     local inst = self.inst or {}
     if inst.stage == "copy" then
         if inst.job and inst.job.status == "working" then inst.job:stop() end
@@ -849,6 +851,7 @@ function Wikipedia:installBack()
 end
 
 function Wikipedia:enterInstall(want)
+    self:stopMedicineScan()
     if self.pack then self:saveState() end
     self:installHold(false)
     self.packs = Pack.discover(self.root)
@@ -923,9 +926,11 @@ function Wikipedia:installPickLanguage(lang)
             inst.manifest = m
             inst.stage = "detail"
             inst.message = ""
-            -- The detail screen works out its sizes and the medicine set when it is drawn: the time it takes is logged.
+            -- go() only schedules the paint. Offer the sizes before doing optional card work.
+            self:scanMedicine(false)
             local t1 = clock()
             self:go("install")
+            UIManager:forceRePaint()
             Installer.log(string.format("install: the detail screen for %s was drawn in %.1f s", tostring(lang.code), clock() - t1))
         end)
     end)
@@ -1007,34 +1012,67 @@ function Wikipedia:installFits(name)
     return inst.free >= need + Installer.keepFree(name)
 end
 
---- What the medicine set (medicine.lua) would still fetch for the pack that is on the device: { articles, bytes,
--- count } (count blocks, 0 when everything is here), or nil when there is no pack yet or no list for its build (a
--- language other than English; a pack rebuilt since the list was made). Worked out once per manifest: it reads the
--- block directory and looks at each fetched block once, a second or two.
+-- The English pack used to spend over two minutes inside paintInstall while the e-ink
+-- panel still said "Looking up English". Never walk the set from paint, hit testing or Fetch.
+function Wikipedia:stopMedicineScan()
+    local inst = self.inst
+    if not inst then return end
+    local scan = inst.med_scan
+    if scan then
+        if scan.timer then self:cancel(scan.timer) end
+        if scan.pack then scan.pack:close() end
+        inst.med_scan = nil
+    end
+    inst.medicine = nil -- also drops the list of blocks when leaving the detail screen
+end
+
+function Wikipedia:scanMedicine(resume)
+    self:stopMedicineScan()
+    local inst = self.inst
+    local dir = inst.lang.dir or ""
+    if not resume and not (inst.have and inst.have[dir]) then return end
+    local scan = {}
+    inst.med_scan = scan
+    local started, deadline = clock()
+    local function checkpoint()
+        if clock() >= deadline then coroutine.yield() end
+    end
+    local co = coroutine.create(function()
+        local pack, why = Pack.open(self.root, dir)
+        if not pack then return nil, why end
+        scan.pack = pack
+        local set, err = Medicine.load(pack:fetchedKey())
+        if not set then return nil, err end
+        checkpoint()
+        return Installer.medicinePlan(pack, set, checkpoint)
+    end)
+    local function step()
+        if self.inst ~= inst or inst.med_scan ~= scan then return end
+        scan.timer = nil
+        deadline = clock() + 0.020
+        local ok, plan, why = coroutine.resume(co)
+        if ok and coroutine.status(co) == "suspended" then
+            scan.timer = self:later(0.01, step)
+            return
+        end
+        self:stopMedicineScan()
+        if not ok then why, plan = plan, nil end
+        Installer.log(string.format("install: the medicine count took %.1f s (%s)", clock() - started,
+            plan and (plan.count .. " missing, " .. plan.kept .. " kept") or tostring(why)))
+        inst.medicine = plan
+        if resume then
+            if plan then self:installRun(Installer.MEDICINE) return end
+            inst.stage, inst.message = "detail", tostring(why)
+            self:go("install")
+        elseif plan or inst.lang.code == "en" then
+            self:refreshBody()
+        end
+    end
+    scan.timer = self:later(0.05, step)
+end
+
 function Wikipedia:installMedicine()
     local inst = self.inst
-    if inst.medicine_for ~= inst.manifest then
-        inst.medicine_for, inst.medicine = inst.manifest, nil
-        local t0 = clock()
-        local ok, info = pcall(function()
-            local pack = Pack.open(self.root, inst.lang and inst.lang.dir or "")
-            if not pack then return nil end
-            local out
-            if pack:warm() then
-                local set = Medicine.load(pack:fetchedKey())
-                local plan = set and Installer.medicinePlan(pack, set)
-                if plan then out = { articles = set.articles, bytes = plan.bytes, disk = plan.disk, count = plan.count } end
-            end
-            pack:close()
-            return out
-        end)
-        if ok then
-            inst.medicine = info
-        else
-            require("logger").warn("wikipedia: the medicine list could not be read:", tostring(info))
-        end
-        Installer.log(string.format("install: the medicine count took %.1f s", clock() - t0))
-    end
     if inst.medicine then
         -- Each block is a file of its own and a card hands room out in clusters: what the files take. Set each
         -- time: installSizes starts the table over whenever it works the sizes out again.
@@ -1046,14 +1084,22 @@ end
 
 function Wikipedia:installRun(tier_name)
     local inst = self.inst
+    if tier_name == Installer.MEDICINE and not inst.medicine then
+        -- Continue and Try again must account for newly saved blocks. Back can interrupt this too.
+        inst.stage, inst.message = "loading", _("Checking the medicine articles on the device...")
+        self:go("install")
+        self:scanMedicine(true)
+        return
+    end
     local installer = self:installer()
-    local job, why = installer:start(inst.manifest, tier_name, inst.lang.dir)
+    local job, why = installer:start(inst.manifest, tier_name, inst.lang.dir, inst.medicine)
     if not job then
         inst.stage = "detail"
         inst.message = why
         self:go("install")
         return
     end
+    self:stopMedicineScan()
     inst.job, inst.tier, inst.stage, inst.message = job, tier_name, "copy", ""
     inst.painted_at = 0
     self:installHold(true)
@@ -1086,6 +1132,7 @@ function Wikipedia:installHold(on)
 end
 
 function Wikipedia:onCloseWidget()
+    self:stopMedicineScan()
     self.lookup_gen = (self.lookup_gen or 0) + 1 -- a lookup that comes back after this has nothing to put back
     self:installHold(false)
     return GameScreen.onCloseWidget(self)
@@ -1158,7 +1205,11 @@ function Wikipedia:installRows(w, h)
         if all then list[#list + 1] = { name = "all", info = all } end
         -- The medicine articles of the pack that is on the device, fetched apart from its parts (see installStart).
         local med = self:installMedicine()
-        if med then list[#list + 1] = { name = Installer.MEDICINE, info = { medicine = true, articles = med.articles, bytes = med.bytes, disk = med.disk, count = med.count } } end
+        if med then
+            list[#list + 1] = { name = Installer.MEDICINE, info = { medicine = true, articles = med.articles, bytes = med.bytes, disk = med.disk, count = med.count } }
+        elseif inst.med_scan and inst.lang.code == "en" then
+            list[#list + 1] = { name = Installer.MEDICINE, info = { medicine = true, pending = true, bytes = 0 } }
+        end
         -- Six rows fit a portrait screen at full height; turned to landscape they are made shorter (one line each
         -- when two do not fit) so the last one stays on the screen.
         local step = Draw.S(90)
@@ -1220,7 +1271,8 @@ function Wikipedia:paintInstall(bb, x, y, w, h)
                 or r.tier == Installer.INDEX and _("ESSENTIALS + ALL TITLES")
                 or r.info.medicine and _("ADD THE MEDICINE ARTICLES")
                 or string.format(_("UP TO %d GB"), math.floor((r.info.target or bytes) / 1e9 + 0.5))
-            local sub = r.info.medicine and (r.info.count == 0
+            local sub = r.info.pending and _("Checking what is on the device...")
+                or r.info.medicine and (r.info.count == 0
                     and string.format(_("%s articles, all on the device"), Pack.withCommas(r.info.articles))
                     or string.format(_("%s articles, %s still to fetch"), Pack.withCommas(r.info.articles), Installer.formatBytes(bytes)))
                 or r.info.index and string.format(_("The other %s over Wi-Fi when opened, %s"), Pack.withCommas(r.info.rest), Installer.formatBytes(bytes))
@@ -1229,12 +1281,12 @@ function Wikipedia:paintInstall(bb, x, y, w, h)
             if not fits then sub = sub .. _(", does not fit") end
             if r.h >= Draw.S(66) then
                 Draw.text(bb, head, x + r.x + Draw.S(16), y + r.y + Draw.S(10),
-                    { size = Draw.px2size(42), bold = true, color = fits and Draw.BLACK or Draw.DARK })
+                    { size = Draw.px2size(42), bold = true, color = fits and not r.info.pending and Draw.BLACK or Draw.DARK })
                 Draw.text(bb, sub, x + r.x + Draw.S(16), y + r.y + r.h - Draw.S(10), { size = Draw.px2size(36), valign = "bottom", color = Draw.DARK })
             else
                 -- A short row (landscape): the name on the left, the size on the right, one line.
                 Draw.text(bb, head, x + r.x + Draw.S(16), y + r.y + r.h / 2,
-                    { size = Draw.px2size(40), bold = true, valign = "middle", color = fits and Draw.BLACK or Draw.DARK })
+                    { size = Draw.px2size(40), bold = true, valign = "middle", color = fits and not r.info.pending and Draw.BLACK or Draw.DARK })
                 Draw.text(bb, sub, x + r.x + r.w - Draw.S(16), y + r.y + r.h / 2,
                     { size = Draw.px2size(34), align = "right", valign = "middle", color = Draw.DARK, maxw = r.w * 0.6 })
             end

@@ -577,8 +577,8 @@ Job.__index = Job
 Installer.Job = Job
 
 --- Starts installing `tier_name` of manifest `m` into <root>/<dir>. Returns the job, or nil and a sentence.
-function Installer:start(m, tier_name, dir)
-    if tier_name == Installer.MEDICINE then return self:startMedicine(dir) end
+function Installer:start(m, tier_name, dir, preview)
+    if tier_name == Installer.MEDICINE then return self:startMedicine(dir, preview) end
     local folder = Pack.packPath(self.root, dir)
     mkdirs(folder)
     local existing = {}
@@ -895,9 +895,8 @@ Installer.MEDICINE_RANGES = 40
 --- The blocks of `set` that are not on the device yet, for the pack on it: { list = { record, ... }, bytes, count,
 -- in_set (blocks of the set the pack has), on_parts (already in a part on the device), kept (fetched before) }.
 -- A record is { block, shard, offset, csize, usize } as BlocksDir gives it; the list is by part, then offset, so
--- blocks that lie side by side go in one range. Reads the block directory in slices (10.5 MB for English), a second
--- or two on the reader.
-function Installer.medicinePlan(pack, set)
+-- blocks that lie side by side go in one range. The screen supplies a checkpoint so the walk can yield for input.
+function Installer.medicinePlan(pack, set, checkpoint)
     if not pack:ensureWarm() then return nil, "the pack's directory could not be read" end
     local count = pack.blocksdir.count
     if set.blocks ~= count then return nil, "the medicine list is for a pack of another size" end
@@ -908,36 +907,52 @@ function Installer.medicinePlan(pack, set)
     local plan = { list = {}, bytes = 0, disk = 0, count = 0, in_set = 0, on_parts = 0, kept = 0, articles = set.articles }
     local bs = Installer.blockSize(pack.folder)
     plan.block_size = bs
-    local per = 4096
-    local first = 0
-    while first < count do
-        local last = math.min(first + per, count) - 1
-        -- Only slices that hold a block of the set are read.
-        local want = {}
-        set:each(function(b) want[#want + 1] = b end, first, last)
-        if #want > 0 then
-            for _i, b in ipairs(want) do
-                local rec = pack.blocksdir:record(b)
-                if rec then
-                    plan.in_set = plan.in_set + 1
-                    if pack.shard_present[rec.shard] then
-                        plan.on_parts = plan.on_parts + 1
-                    elseif have_dir and Pack.fileSize(pack:fetchedPath(b)) == rec.csize then
-                        plan.kept = plan.kept + 1
-                    else
-                        plan.list[#plan.list + 1] = { block = b, shard = rec.shard, offset = rec.offset, csize = rec.csize, usize = rec.usize }
-                        plan.bytes = plan.bytes + rec.csize
-                        plan.disk = plan.disk + math.ceil(rec.csize / bs) * bs
-                    end
-                end
-            end
+    plan.key, plan.folder, plan.present = key, pack.folder, pack.shard_present
+    -- Without a downloaded part, only complete files belonging to this build count. Skip absent
+    -- thousand-block folders, rather than trying to open tens of thousands of non-existent files.
+    local bucket, exists
+    local function kept(b, size)
+        if not have_dir then return false end
+        local next_bucket = math.floor(b / 1000)
+        if bucket ~= next_bucket then
+            bucket = next_bucket
+            exists = lfs.attributes(fetched_dir .. "/" .. bucket, "mode") == "directory"
         end
-        first = last + 1
+        return exists and Pack.fileSize(pack:fetchedPath(b)) == size
     end
-    table.sort(plan.list, function(a, b)
+    local function before(a, b)
         if a.shard ~= b.shard then return a.shard < b.shard end
         return a.offset < b.offset
-    end)
+    end
+    local ordered = true
+    -- One sequential read per 64 KiB, not one seek/read per tagged block. Same 16-byte
+    -- records as BlocksDir:record. Never silently omit a slice that failed to read.
+    local per = 4096
+    for first = 0, count - 1, per do
+        local last = math.min(first + per, count) - 1
+        local data = pack.blocksdir.source:read(12 + first * 16, (last - first + 1) * 16)
+        if not data then return nil, "the pack's directory could not be read" end
+        set:each(function(b)
+            local i = (b - first) * 16 + 1
+            local shard, size = Pack.u16(data, i), Pack.u32(data, i + 8)
+            plan.in_set = plan.in_set + 1
+            if pack.shard_present[shard] then
+                plan.on_parts = plan.on_parts + 1
+            elseif kept(b, size) then
+                plan.kept = plan.kept + 1
+            else
+                local rec = { block = b, shard = shard, offset = Pack.u32(data, i + 4), csize = size, usize = Pack.u32(data, i + 12) }
+                local prev = plan.list[#plan.list]
+                if prev and before(rec, prev) then ordered = false end
+                plan.list[#plan.list + 1] = rec
+                plan.bytes = plan.bytes + size
+                plan.disk = plan.disk + math.ceil(size / bs) * bs
+            end
+            if checkpoint then checkpoint() end
+        end, first, last)
+        if checkpoint then checkpoint() end
+    end
+    if not ordered then table.sort(plan.list, before) end
     plan.count = #plan.list
     return plan
 end
@@ -948,7 +963,7 @@ Installer.MJob = MJob
 
 --- Starts fetching the medicine set for the pack in <root>/<dir>. Returns the job, or nil and a sentence. The job
 -- answers what the install screen asks of any job (step, stop, delay, bytesDone, the counts and `retrying`).
-function Installer:startMedicine(dir)
+function Installer:startMedicine(dir, preview)
     local pack, why = Pack.open(self.root, dir or "")
     if not pack then return nil, "Wikipedia is not on the device yet (" .. tostring(why) .. ")." end
     local function out(msg) pack:close() return nil, msg end
@@ -957,7 +972,19 @@ function Installer:startMedicine(dir)
     local Medicine = require("shelf/items/wikipedia/medicine")
     local set, swhy = Medicine.load(pack:fetchedKey())
     if not set then return out(swhy) end
-    local plan, pwhy = Installer.medicinePlan(pack, set)
+    -- Reuse only this screen's completed count. Check the installed build, parts and free
+    -- space again before writing. Continue after Stop makes a fresh count, not this one.
+    local plan, pwhy = preview
+    if plan then
+        local changed = "The pack changed. Choose the language again."
+        if plan.folder ~= pack.folder or plan.key ~= pack:fetchedKey() or plan.block_size ~= Installer.blockSize(pack.folder)
+                or set.blocks ~= pack.blocksdir.count then return out(changed) end
+        for i, present in pairs(pack.shard_present) do
+            if plan.present[i] ~= present then return out(changed) end
+        end
+    else
+        plan, pwhy = Installer.medicinePlan(pack, set)
+    end
     if not plan then return out(pwhy) end
     if plan.count == 0 then return out("The medicine articles are all on the device already.") end
     local keep = Installer.keepFree("medicine")

@@ -494,12 +494,48 @@ H.run({
         H.shot("wk-19-home-recent")
         tapRow("parts")
     end },
+    -- A fast manifest followed by a slow card (the Verta spent 142 s counting medicine).
+    -- Delay just the set walk, not the HTTP request. A queued Back must run between blocks.
+    { 0.5, function()
+        if S.inst.stage ~= "langs" or not S.inst.langs then return "wait" end
+        local socket = require("socket")
+        local each = Medicine.each
+        S.test_walk = { calls = 0, original = each }
+        local walk = S.test_walk
+        Medicine.each = function(set, fn, first, last)
+            return each(set, function(b)
+                walk.calls = walk.calls + 1
+                if walk.calls == 1 then
+                    walk.t0 = socket.gettime()
+                    UIManager:scheduleIn(0.05, function()
+                        walk.elapsed, walk.at_back = socket.gettime() - walk.t0, walk.calls
+                        walk.ready = S.inst.stage == "detail" and H.top() == S and #S:installRows(S:bodySize()) >= 3
+                        H.shot("wk-19a-checking-card")
+                        H.press("Back")
+                    end)
+                end
+                socket.sleep(0.12)
+                fn(b)
+            end, first, last)
+        end
+        tapRow("lang", function(r) return r.i == 1 end)
+    end },
+    { 0.3, function()
+        local walk = S.test_walk
+        if not walk.elapsed then return "wait" end
+        H.check("English shows the sizes and handles Back before the slow count finishes", walk.ready and walk.elapsed < 0.8 and walk.at_back < 9,
+            string.format("%.2f s, %d of 9", walk.elapsed, walk.at_back))
+        H.check("Back leaves the English sizes and cancels the scan", S.inst.stage == "langs" and walk.calls == walk.at_back and walk.calls < 9)
+        Medicine.each = walk.original
+        S.test_walk = nil
+    end },
     { 0.5, function()
         if S.inst.stage ~= "langs" then return "wait" end
         tapRow("lang", function(r) return r.i == 1 end)
     end },
     { 0.5, function()
         if S.inst.stage ~= "detail" then return "wait" end
+        if S.inst.med_scan then return "wait" end
         -- With the essentials on the device the detail screen offers the medicine articles as a last row.
         local w, h = S:bodySize()
         local rows = S:installRows(w, h)
@@ -561,7 +597,18 @@ H.run({
         if not (top and type(top.text) == "string" and top.text:find("Fetch the 31 medicine", 1, true)) then return "wait" end
         H.check("the question names the articles, the language and the size", top.text:find("of English", 1, true) ~= nil and top.text:find("KB", 1, true) ~= nil, top.text)
         H.shot("wk-20b-medicine-ask")
+        local original, scans = Installer.medicinePlan, 0
+        Installer.medicinePlan = function(...) scans = scans + 1 return original(...) end
         H.press("Fetch")
+        Installer.medicinePlan = original
+        H.check("Fetch starts from the counted plan without another blocking scan", scans == 0 and S.inst.stage == "copy", scans)
+        H.press("Stop")
+    end },
+    { 0.3, function()
+        if S.inst.stage == "copy" then return "wait" end
+        H.check("Stop releases the medicine copy", S.inst.stage == "failed" and S.inst.job.status == "stopped" and not S.inst.held)
+        H.press("Continue")
+        H.check("Continue schedules a fresh count before resuming", S.inst.stage == "loading" and S.inst.med_scan ~= nil and S.inst.medicine == nil)
     end },
     { 0.3, function()
         if S.inst.stage ~= "done" and S.inst.stage ~= "failed" then return "wait" end
