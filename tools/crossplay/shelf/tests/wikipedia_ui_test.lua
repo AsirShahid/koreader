@@ -48,7 +48,7 @@ Cls.chunk = 16000
 
 local S
 local NOT_YET, BASE_000, READ_AT, READ_PAGE, SEVEN_FIT
-local FOUND, LOG0, OTHER
+local FOUND, LOG0, OTHER, LOOK_T0
 local function waitFor(cond) if not cond() then return "wait" end end
 
 local Installer = require("shelf/items/wikipedia/installer")
@@ -814,6 +814,69 @@ H.run({
             os.rename(CARD .. "/" .. name .. ".away", CARD .. "/" .. name)
         end
         S:close()
+    end },
+    -- The two lookups of the install screen (Asir, Dec 28: "Wiki got stuck at looking up English ... back wasn't
+    -- responding", twice, until the reader was reset). They ran in place, so a host that took the connection and then
+    -- said nothing held the whole reader for every wait of the request. Now they run behind the download meter: the
+    -- screen keeps answering, the box is up, and Back (or Cancel) stops the lookup. The host answers 20 s late here.
+    { 0.4, function()
+        Cls.pack_host = BASE .. "/"
+        S = H.open("wikipedia")
+        curl("/test/delay?prefix=languages.json&seconds=20")
+        LOOK_T0 = require("socket").gettime()
+        S:enterInstall("en")
+    end },
+    { 0.7, function()
+        local gap = require("socket").gettime() - LOOK_T0
+        local top = H.top()
+        if not (top ~= nil and top.name == "crossplay_meter") and S.inst.stage == "loading" and gap < 6 then return "wait" end
+        H.check("the pack list is late: the reader kept answering (a step set 0.7 s on ran within 4 s)", gap < 4, string.format("%.1f s", gap))
+        H.check("... the download box is up, with Cancel", top ~= nil and top.name == "crossplay_meter", tostring(top and top.name))
+        H.check("... and the screen says it is looking up the packs", S.inst.stage == "loading" and (S.inst.message or ""):find("Looking up", 1, true) ~= nil,
+            tostring(S.inst.stage) .. ": " .. tostring(S.inst.message))
+        H.shot("wk-30-packs-late")
+        H.key("Back")
+    end },
+    { 0.8, function()
+        H.check("Back stops the pack list lookup: the box is gone, the install screen is back", H.top() == S and S.inst.stage == "langs",
+            tostring(H.top() and H.top().name) .. ", " .. tostring(S.inst.stage))
+        H.check("... it says it stopped, and English is still listed", (S.inst.message or ""):find("Stopped", 1, true) ~= nil
+            and #S.inst.langs == 1 and S.inst.langs[1].code == "en", tostring(S.inst.message))
+        H.shot("wk-31-packs-stopped")
+        curl("/test/delay?prefix=languages.json&seconds=0")
+        S:installLoadLanguages()
+    end },
+    { 0.8, function()
+        if S.inst.stage ~= "langs" or not S.inst.langs then return "wait" end
+        H.check("the host answering again: the list is there", #S.inst.langs == 2 and S.inst.reachable == true)
+        curl("/test/delay?prefix=manifest.json&seconds=20")
+        LOOK_T0 = require("socket").gettime()
+        tapRow("lang", function(r) return r.i == 1 end)
+    end },
+    { 0.7, function()
+        local gap = require("socket").gettime() - LOOK_T0
+        local top = H.top()
+        if not (top ~= nil and top.name == "crossplay_meter") and S.inst.stage == "loading" and gap < 6 then return "wait" end
+        H.check("the manifest is late: the reader kept answering (a step set 0.7 s on ran within 4 s)", gap < 4, string.format("%.1f s", gap))
+        H.check("... the download box is up, with Cancel", top ~= nil and top.name == "crossplay_meter", tostring(top and top.name))
+        H.check("... and the screen says it is looking up English", S.inst.stage == "loading" and (S.inst.message or ""):find("Looking up English", 1, true) ~= nil,
+            tostring(S.inst.stage) .. ": " .. tostring(S.inst.message))
+        H.shot("wk-32-manifest-late")
+        H.press("Cancel")
+    end },
+    { 0.8, function()
+        H.check("Cancel stops the manifest lookup: the box is gone, the language list is back", H.top() == S and S.inst.stage == "langs",
+            tostring(H.top() and H.top().name) .. ", " .. tostring(S.inst.stage))
+        H.check("... it says it stopped and that nothing was touched", (S.inst.message or ""):find("Stopped", 1, true) ~= nil
+            and (S.inst.message or ""):find("Nothing on the device was touched", 1, true) ~= nil, tostring(S.inst.message))
+        H.shot("wk-33-manifest-stopped")
+        curl("/test/delay?prefix=manifest.json&seconds=0")
+        tapRow("lang", function(r) return r.i == 1 end)
+    end },
+    { 0.8, function()
+        if S.inst.stage ~= "detail" then return "wait" end
+        H.check("the host answering again: the manifest loads and the detail screen is up", S.inst.manifest ~= nil and S.inst.manifest.pack == "en")
+        H.check("the late answers of the two stopped lookups changed nothing", S.inst.stage == "detail" and S.inst.lang ~= nil and S.inst.lang.code == "en")
     end },
     { 0.5, function()
         -- Unreachable host: a sentence, not a crash.

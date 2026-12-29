@@ -816,6 +816,14 @@ function Wikipedia:installer()
     return Installer.new{ root = self.root, host = self.pack_host, chunk = self.chunk }
 end
 
+--- The installer for the two small lookups of the install screen (the pack list, a pack's manifest): short waits, as
+-- the article fetch has (reach), since a screen that is waiting on them is waiting on a host it cannot get an answer from.
+function Wikipedia:lookupInstaller()
+    return Installer.new{ root = self.root, host = self.pack_host, timeout = { 8, 20 } }
+end
+
+local function clock() return require("socket").gettime() end
+
 function Wikipedia:installBack()
     local inst = self.inst or {}
     if inst.stage == "copy" then
@@ -828,6 +836,7 @@ function Wikipedia:installBack()
         return
     end
     -- Leave the install screen: back to the packs on the device (re-read, a pack may have just arrived).
+    self.lookup_gen = (self.lookup_gen or 0) + 1 -- a lookup still running puts nothing back on a screen that was left
     if inst.timer then self:cancel(inst.timer) inst.timer = nil end
     local had_pack = self.packs and #self.packs > 0
     self:openStart()
@@ -855,17 +864,32 @@ function Wikipedia:installLoadLanguages()
     inst.message = _("Looking up the packs\u{2026}")
     self:go("install")
     UIManager:forceRePaint()
+    local gen = self.lookup_gen or 0
     require("shelf/lib/netmeter").runOnline(function()
         inst.timer = self:later(0.05, function()
             inst.timer = nil
-            local langs, reachable = self:installer():languages()
-            inst.langs, inst.reachable = langs, reachable
-            -- Mark what is on the device already.
-            inst.have = {}
-            for _i, p in ipairs(Pack.discover(self.root)) do inst.have[p.dir] = p end
-            inst.stage = "langs"
-            inst.message = reachable and "" or _("Could not reach the pack server. Check Wi-Fi and try again.")
-            self:go("install")
+            -- Behind the download meter (Installer:fetchText): a subprocess with its box, so the screen answers and Back
+            -- or Cancel stops the lookup (nil, "stopped" below) instead of the reader waiting on the host.
+            require("shelf/lib/netmeter").wrap(function()
+                local t0 = clock()
+                local langs, reachable, why = self:lookupInstaller():languages({ meter = { title = "Wikipedia", detail = _("The list of packs") } })
+                Installer.log(string.format("install: the pack list %s in %.1f s", reachable and "was read" or ("was not read (" .. tostring(why) .. ")"), clock() - t0))
+                -- The screen was closed while it came (onCloseWidget), or started over: nothing to put back.
+                if self.inst ~= inst or (self.lookup_gen or 0) ~= gen then return end
+                inst.langs, inst.reachable = langs, reachable
+                -- Mark what is on the device already.
+                inst.have = {}
+                for _i, p in ipairs(Pack.discover(self.root)) do inst.have[p.dir] = p end
+                inst.stage = "langs"
+                if reachable then
+                    inst.message = ""
+                elseif why == "stopped" then
+                    inst.message = _("Stopped. Check Wi-Fi and try again.")
+                else
+                    inst.message = _("Could not reach the pack server. Check Wi-Fi and try again.")
+                end
+                self:go("install")
+            end)
         end)
     end)
 end
@@ -877,19 +901,33 @@ function Wikipedia:installPickLanguage(lang)
     inst.message = string.format(_("Looking up %s\u{2026}"), lang.name)
     self:go("install")
     UIManager:forceRePaint()
+    local gen = self.lookup_gen or 0
     inst.timer = self:later(0.05, function()
         inst.timer = nil
-        local m, why = self:installer():manifest(lang)
-        if not m then
-            inst.stage = "langs"
-            inst.message = string.format(_("The pack could not be reached (%s). Nothing on the device was touched."), tostring(why))
+        -- Behind the download meter, as the pack list is (installLoadLanguages).
+        require("shelf/lib/netmeter").wrap(function()
+            local t0 = clock()
+            local m, why = self:lookupInstaller():manifest(lang, { meter = { title = "Wikipedia", detail = lang.name } })
+            Installer.log(string.format("install: the %s manifest %s in %.1f s", tostring(lang.code), m and "was read" or ("was not read (" .. tostring(why) .. ")"), clock() - t0))
+            if self.inst ~= inst or (self.lookup_gen or 0) ~= gen then return end
+            if not m then
+                inst.stage = "langs"
+                if why == "stopped" then
+                    inst.message = _("Stopped. Nothing on the device was touched.")
+                else
+                    inst.message = string.format(_("The pack could not be reached (%s). Nothing on the device was touched."), tostring(why))
+                end
+                self:go("install")
+                return
+            end
+            inst.manifest = m
+            inst.stage = "detail"
+            inst.message = ""
+            -- The detail screen works out its sizes and the medicine set when it is drawn: the time it takes is logged.
+            local t1 = clock()
             self:go("install")
-            return
-        end
-        inst.manifest = m
-        inst.stage = "detail"
-        inst.message = ""
-        self:go("install")
+            Installer.log(string.format("install: the detail screen for %s was drawn in %.1f s", tostring(lang.code), clock() - t1))
+        end)
     end)
 end
 
@@ -977,6 +1015,7 @@ function Wikipedia:installMedicine()
     local inst = self.inst
     if inst.medicine_for ~= inst.manifest then
         inst.medicine_for, inst.medicine = inst.manifest, nil
+        local t0 = clock()
         local ok, info = pcall(function()
             local pack = Pack.open(self.root, inst.lang and inst.lang.dir or "")
             if not pack then return nil end
@@ -994,6 +1033,7 @@ function Wikipedia:installMedicine()
         else
             require("logger").warn("wikipedia: the medicine list could not be read:", tostring(info))
         end
+        Installer.log(string.format("install: the medicine count took %.1f s", clock() - t0))
     end
     if inst.medicine then
         -- Each block is a file of its own and a card hands room out in clusters: what the files take. Set each
@@ -1046,6 +1086,7 @@ function Wikipedia:installHold(on)
 end
 
 function Wikipedia:onCloseWidget()
+    self.lookup_gen = (self.lookup_gen or 0) + 1 -- a lookup that comes back after this has nothing to put back
     self:installHold(false)
     return GameScreen.onCloseWidget(self)
 end

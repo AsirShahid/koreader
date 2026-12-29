@@ -110,16 +110,41 @@ function Installer:plainGet(url, req)
 end
 
 --- GET a small text. Returns the body, or nil and a sentence.
-function Installer:fetchText(url)
+-- With `opts.meter` ({ title =, detail = }) the request goes behind the CrossPlay download meter, as fetchBlock's does:
+-- run from GameScreen:think or netmeter.wrap it is a subprocess, so the screen keeps answering and Back or Cancel stops
+-- it (nil, "stopped"); anywhere else it runs in place, as it always did. (Asir, Dec 28: the install screen stuck at
+-- "Looking up English" with Back dead, twice, until the reader was reset: the lookup ran in place, and a host that took
+-- the connection and then said nothing held the whole reader for every wait of the request in turn.)
+function Installer:fetchText(url, opts)
     local ltn12 = require("ltn12")
-    local out = {}
-    local code = self:get(url, { sink = ltn12.sink.table(out), sink_factory = function() out = {} return ltn12.sink.table(out) end,
-        headers = { ["Cache-Control"] = "no-cache" } })
+    local function request()
+        local out = {}
+        local c = self:get(url, { sink = ltn12.sink.table(out), sink_factory = function() out = {} return ltn12.sink.table(out) end,
+            headers = { ["Cache-Control"] = "no-cache" } })
+        return c, table.concat(out)
+    end
+    local code, body
+    if opts and opts.meter then
+        code, body = require("shelf/lib/netmeter").offload(function()
+            local c, b = request()
+            return c == nil and "no answer" or c, b
+        end, {
+            tag = "WIKIPEDIA", url = url, title = opts.meter.title or "Wikipedia", detail = opts.meter.detail, quiet = true,
+            outcome = function(t, c)
+                if c == 200 then return "complete" end
+                return t.status and ("failed (" .. tostring(c) .. ")") or ("no answer (" .. tostring(c) .. ")")
+            end,
+        })
+        if code == nil then return nil, "stopped" end
+        if code == "no answer" then code = nil end
+    else
+        code, body = request()
+    end
     if code ~= 200 then
         if type(code) == "number" then return nil, "the pack's host answered " .. code end
         return nil, tostring(code or "the connection dropped")
     end
-    return table.concat(out)
+    return body
 end
 
 local function validCode(code)
@@ -144,9 +169,10 @@ function Installer.parseLanguages(text)
     return out
 end
 
-function Installer:languages()
-    local text = self:fetchText(self.host .. "languages.json")
-    return Installer.parseLanguages(text), text ~= nil
+--- The language list, whether the host could be read, and why not (a sentence, or "stopped").
+function Installer:languages(opts)
+    local text, why = self:fetchText(self.host .. "languages.json", opts)
+    return Installer.parseLanguages(text), text ~= nil, why
 end
 
 local function safeFile(name)
@@ -171,10 +197,10 @@ function Installer.parseManifest(text)
     return m
 end
 
-function Installer:manifest(lang)
+function Installer:manifest(lang, opts)
     local dir = lang.dir
     local url = self.host .. lang.code .. "/manifest.json"
-    local text, why = self:fetchText(url)
+    local text, why = self:fetchText(url, opts)
     if not text then return nil, why end
     local m, bad = Installer.parseManifest(text)
     if not m then return nil, bad end
