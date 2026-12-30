@@ -126,6 +126,34 @@ function ReaderUX.installOpensAsHeld(Device)
     return true
 end
 
+--- Books whose place came from the history sync of 0.6.2 to 0.6.4 were opened in "legacy" rendering, and KOReader saved
+--- that: chapters ran on in the middle of a page. A book really opened years ago has an old DOM version, those have a
+--- current one. Put right when the book opens, once per book, so that legacy chosen by hand afterwards is kept.
+function ReaderUX.installRenderModeRepair()
+    local ok, ReaderTypeset = pcall(require, "apps/reader/modules/readertypeset")
+    if not ok or type(ReaderTypeset) ~= "table" or ReaderTypeset.crossplay_mode_repair then return false end
+    ReaderTypeset.crossplay_mode_repair = true
+    local inner = ReaderTypeset.onReadSettings
+    ReaderTypeset.onReadSettings = function(self, config, ...)
+        local okr, err = pcall(function()
+            if not (self.ui and self.ui.rolling) or config:readSetting("crossplay_render_mode_checked") then return end
+            local dom = tonumber(config:readSetting("cre_dom_version"))
+            local mode = config:readSetting("copt_block_rendering_mode")
+            local want = G_reader_settings:readSetting("copt_block_rendering_mode") or 3
+            if dom and dom >= self.ui.document:getDomVersionWithNormalizedXPointers()
+                    and config:readSetting("last_xpointer") and (mode == nil or mode == 0) and want ~= 0 then
+                config:saveSetting("copt_block_rendering_mode", want)
+                if self.configurable then self.configurable.block_rendering_mode = want end
+                logger.info("CrossPlay READER UX: the book was in legacy rendering from a synced place, now mode " .. want)
+            end
+            config:saveSetting("crossplay_render_mode_checked", true)
+        end)
+        if not okr then logger.warn("CrossPlay READER UX: rendering mode not checked:", err) end
+        return inner(self, config, ...)
+    end
+    return true
+end
+
 --- The reading text settings in one log line, so that one reader's can be given to the other.
 function ReaderUX.layoutLine()
     local parts = {}
