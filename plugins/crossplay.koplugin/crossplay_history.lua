@@ -216,6 +216,9 @@ function History.seedSidecar(item)
         if ok and dom then
             ds:saveSetting("cre_dom_version", dom)
             ds:saveSetting("last_xpointer", item.progress)
+            -- and with a rendering mode: without one KOReader takes a book with a place for an old one and lays it out
+            -- in "legacy" mode, where chapters do not start on a new page (Asir, Dec 30, Immune on the Libra).
+            ds:saveSetting("copt_block_rendering_mode", G_reader_settings:readSetting("copt_block_rendering_mode") or 3)
         end
     end
     ds:saveSetting("summary", { status = item.status == "finished" and "complete" or "reading",
