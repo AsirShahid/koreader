@@ -172,6 +172,7 @@ function CrossPlay:init()
     pcall(KindaFix.installLayoutKeep)
     -- Kinda's Settings list gets CrossPlay as its first row (crossplay_kinda.lua).
     pcall(KindaFix.installSettingsRow)
+    pcall(KindaFix.installHomeUnderApps)
     -- Kinda's time/date/quote over the sleep screen: off on the Verta while never set (crossplay_kinda.lua).
     pcall(KindaFix.installLockScreenDefault, require("device"))
     -- Kinda 2.7.0+ opens every book in the Library's rotation; on the Verta each book keeps its own (crossplay_kinda.lua).

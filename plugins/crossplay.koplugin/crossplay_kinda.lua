@@ -249,6 +249,59 @@ function Kinda.installSettingsRow()
     return true
 end
 
+--- Kinda's Home stays under what lies over it when the screen turns (item 195). Kinda rebuilds its Home with the file
+--- browser: it closes it and shows a new one on the next tick, as the top window. Up to 2.7 that never ran for a turn
+--- (KOReader's FileManager.rotate still pointed at the unwrapped function); 2.8 wraps it too, so a turn inside
+--- Reading Stats or a game left the reader on Home, with the app hidden behind it. The new Home goes back below the
+--- windows that were over the old one.
+function Kinda.installHomeUnderApps()
+    local KH = Hooks.target("kinda.home")
+    if not KH then return false end
+    if KH.crossplay_under_apps then Hooks.confirm("kinda.home") return true end
+    local FileManager = require("apps/filemanager/filemanager")
+    KH.crossplay_under_apps = true
+    local over -- the windows over Home at the last rebuild, until the new Home is up
+    local function indexOf(what)
+        for i, entry in ipairs(UIManager._window_stack) do
+            if entry.widget == what or entry.widget.name == what then return i end
+        end
+        return nil
+    end
+    for _i, name in ipairs({ "reinit", "rotate" }) do
+        local orig = FileManager[name]
+        if type(orig) == "function" then
+            FileManager[name] = function(...)
+                local at = indexOf("kinda_home")
+                if at then
+                    over = {}
+                    for i = at + 1, #UIManager._window_stack do over[#over + 1] = UIManager._window_stack[i].widget end
+                end
+                return orig(...)
+            end
+        end
+    end
+    local show = KH.show
+    KH.show = function(...)
+        local was_shown, above = KH.is_shown(), over
+        over = nil
+        local home = show(...)
+        if was_shown or not above or type(home) ~= "table" then return home end
+        local from, to = indexOf(home), nil
+        for _i, w in ipairs(above) do
+            local at = indexOf(w)
+            if at and (not to or at < to) then to = at end
+        end
+        if from and to and to < from then
+            table.insert(UIManager._window_stack, to, table.remove(UIManager._window_stack, from))
+            logger.info("CrossPlay KINDA Home rebuilt after a turn, under "
+                .. tostring(UIManager._window_stack[to + 1].widget.name or "a window"))
+        end
+        return home
+    end
+    Hooks.confirm("kinda.home")
+    return true
+end
+
 --- Kinda's lock screen (time, date and a quote drawn over KOReader's sleep screen) is on by default. It never
 -- showed on the Verta while PocketBook's firmware drew the lock; once the direct-boot lock drew KOReader's sleep
 -- screen (0.3.26), it covered the Wallpapers picture (Asir, Dec 14: "I don't like the time/date/quote over the

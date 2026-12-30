@@ -316,6 +316,8 @@ UIManager:scheduleIn(1.5, function()
             pre = function() Hooks.SPECS["kinda.settings_row"].text[5] = { "_no_refs_", "_no_parts_" } end,
             post = function() Hooks.SPECS["kinda.settings_row"].text[5] = { "row.refs", "cat.parts" } end,
             run = function() KindaFix.installSettingsRow() end, want = '"_no_refs_" or "_no_parts_" not in settings_page' },
+        { id = "kinda.home", mods = { ["kinda/home"] = without("kinda/home", { "show" }) },
+            run = function() KindaFix.installHomeUnderApps() end, want = "home.show missing" },
         { id = "kinda.before_you_go", mods = { ["kinda/before_you_go"] = without("kinda/before_you_go", { "show" }) },
             run = function() Books.installBeforeYouGo() end, want = "before_you_go.show missing" },
         { id = "kinda.lock_screen", mods = { ["kinda/settings"] = without("kinda/settings", {}, { "lock_screen" }) },

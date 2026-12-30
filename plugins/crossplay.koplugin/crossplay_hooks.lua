@@ -42,6 +42,8 @@ Hooks.SPECS = {
     ["kinda.settings_row"] = { plugin = "kinda", module = "kinda/settings_page", needs = { "show", "is_shown" },
         -- The list of entries of a row: `refs` up to Kinda 2.7, `parts` from 2.8.0 (Kinda.SETTINGS_ROW has both).
         text = { "kinda_settings", "header_h", "row_h", "rows", { "row.refs", "cat.parts" } } },
+    ["kinda.home"] = { plugin = "kinda", module = "kinda/home", needs = { "show", "is_shown" },
+        text = { 'name = "kinda_home"', "UIManager:nextTick(M.show)" } },
     ["kinda.before_you_go"] = { plugin = "kinda", module = "kinda/before_you_go", needs = { "show" },
         text = { "kinda_before_you_go", "read_next", "summary", "toggle_finished" } },
     ["kinda.lock_screen"] = { plugin = "kinda", module = "kinda/settings", needs = { "get", "DEFAULTS.lock_screen:any" } },
