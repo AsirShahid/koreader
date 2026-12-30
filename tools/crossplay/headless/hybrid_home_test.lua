@@ -343,9 +343,11 @@ elseif phase == "b" then
         check("toolbar menu button opens Kinda's Settings list", SP.is_shown(), stack())
         shot("hybrid-settings")
         local page = top()
+        -- Inside a book Kinda 2.8.0 starts its list with Reading; Wi-Fi and Sync is then the row after that.
+        local wifi = page.rows[2].key == "reading" and 3 or 2
         check("Wi-Fi and Sync is directly below CrossPlay, not inside it", page.rows[1].title == "CrossPlay"
-            and page.rows[2].title == "Wi-Fi and Sync")
-        tapAt(300, page.header_h + math.floor(page.row_h * 1.5))
+            and page.rows[wifi].title == "Wi-Fi and Sync", page.rows[2].title .. " / " .. page.rows[3].title)
+        tapAt(300, page.header_h + math.floor(page.row_h * (wifi - 0.5)))
     end)
     step(0.5, function()
         local list = top()

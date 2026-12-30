@@ -278,6 +278,15 @@ local steps = {
         local page = H.top()
         local idx
         for i, r in ipairs(page.rows or {}) do if r.title == "Reading stats" then idx = i end end
+        if not idx then
+            -- Kinda 2.8.0: the entry is inside Settings > Reading.
+            for i, r in ipairs(page.rows or {}) do if r.key == "reading" then idx = i end end
+            if idx then H.tap(300, page.header_h + math.floor(page.row_h * (idx - 0.5))) end
+            page, idx = H.top(), nil
+            for i, item in ipairs(page and page.items or {}) do
+                if item.text == "Reading stats" and i <= page.per_page then idx = i end
+            end
+        end
         H.check("Kinda's Settings still has its Reading stats row", idx ~= nil)
         if idx then H.tap(300, page.header_h + math.floor(page.row_h * (idx - 0.5))) end
         UIManager:forceRePaint()

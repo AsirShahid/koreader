@@ -3,7 +3,8 @@
 #   tools/crossplay/controlcentre/run_e2e.sh [SHOTS]
 # Headless KOReader at the Verta's size, twice (tools/crossplay/headless/controlcentre_test.lua):
 #   fixed  CrossPlay's hook on: must pass.
-#   orig   Kinda's own show: must FAIL on the swipe checks (so the test shows the bug it guards against).
+#   orig   Kinda's own show: must FAIL on the swipe checks (so the test shows the bug it guards against). Kinda 2.8.0
+#          has a guard of its own (Panel.armed); with it this run must pass as well.
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 SHOTS=${1:-$(mktemp -d)}
@@ -43,8 +44,12 @@ for mode in fixed orig; do
         grep -q "^CC fixed PASS" "$SHOTS/phase-fixed.log" || { rc=1; grep -E '^CC ' "$SHOTS/phase-fixed.log"; }
     else
         # The unfixed run must show the bug: the swipe checks fail (and the run reports FAIL).
-        grep -q "^CC orig FAIL" "$SHOTS/phase-orig.log" && grep -E "^CHECK .*(swipe down leaves the light off).*FAIL" "$SHOTS/phase-orig.log" > /dev/null \
+        if grep -q "self.armed = false" "$TP/kinda.koplugin/kinda/control_centre.lua"; then
+            echo "Kinda guards the slider itself: its own run must pass"
+            grep -q "^CC orig PASS" "$SHOTS/phase-orig.log" || { rc=1; grep -E '^CC ' "$SHOTS/phase-orig.log"; }
+        else grep -q "^CC orig FAIL" "$SHOTS/phase-orig.log" && grep -E "^CHECK .*(swipe down leaves the light off).*FAIL" "$SHOTS/phase-orig.log" > /dev/null \
             || { rc=1; echo "orig run did not reproduce the bug"; }
+        fi
     fi
     rm -rf "$HM"
     sleep 1

@@ -32,14 +32,16 @@ Hooks.MARKER = ".crossplay-thirdparty"
 
 -- What each hook needs. `needs`: "path" (a function), "path:table", "path:any" (anything set), "path=text" (set,
 -- and tostring of it is that text); dotted paths are
--- looked up inside the module. `text`: names the module's own source must still contain. `text_in`: the same
--- for other modules. `also`: more modules the hook calls into. `lazy`: only looked at when already loaded
--- (the hook's target is not CrossPlay's to load at start), unless the caller asks for a load.
+-- looked up inside the module. `text`: names the module's own source must still contain; a table of names is met by
+-- any one of them (upstream versions that differ, all of them supported). `text_in`: the same for other modules
+-- (a module this version does not have is not checked). `also`: more modules the hook calls into. `lazy`: only
+-- looked at when already loaded (the hook's target is not CrossPlay's to load at start), unless the caller asks for a load.
 Hooks.SPECS = {
     ["kinda.control_centre"] = { plugin = "kinda", module = "kinda/control_centre", needs = { "show", "is_shown" },
         text = { "kinda_control_centre", "onPan", "onPanRelease", "onSwipe", "onTap" } },
     ["kinda.settings_row"] = { plugin = "kinda", module = "kinda/settings_page", needs = { "show", "is_shown" },
-        text = { "kinda_settings", "header_h", "row_h", "rows" } },
+        -- The list of entries of a row: `refs` up to Kinda 2.7, `parts` from 2.8.0 (Kinda.SETTINGS_ROW has both).
+        text = { "kinda_settings", "header_h", "row_h", "rows", { "row.refs", "cat.parts" } } },
     ["kinda.before_you_go"] = { plugin = "kinda", module = "kinda/before_you_go", needs = { "show" },
         text = { "kinda_before_you_go", "read_next", "summary", "toggle_finished" } },
     ["kinda.lock_screen"] = { plugin = "kinda", module = "kinda/settings", needs = { "get", "DEFAULTS.lock_screen:any" } },
@@ -59,10 +61,12 @@ Hooks.SPECS = {
     ["kinda.reader"] = { plugin = "kinda", module = "kinda/reader",
         needs = { "install" }, text = { "kinda_bottom_swipe", "kinda_bottom_pan" } },
     -- Kinda's Reading stats (its Settings row and library menu) opens the one Reading Stats screen
-    -- (crossplay_stats.lua installKinda wraps show; both callers require the module at the tap).
+    -- (crossplay_stats.lua installKinda wraps show; both callers require the module at the tap). From Kinda 2.8.0
+    -- the Settings page only names the entry, and kinda/menu_items makes the call.
     ["kinda.reading_stats"] = { plugin = "kinda", module = "kinda/reading_stats", needs = { "show", "load_stats" },
         text = { "kinda_reading_stats" },
-        text_in = { ["kinda/settings_page"] = { 'require("kinda/reading_stats").show()' },
+        text_in = { ["kinda/settings_page"] = { { 'require("kinda/reading_stats").show()', '"kinda:reading_stats"' } },
+                    ["kinda/menu_items"] = { 'require("kinda/reading_stats").show()' },
                     ["kinda/library_menu"] = { 'require("kinda/reading_stats").show()' } } },
     -- The star of Kinda's toolbar opens the bookmarks (crossplay_bookmarks.lua): KOReader's ReaderBookmark is
     -- what is wrapped, and it knows the star by the toolbar being the window on top when the page's bookmark is
@@ -240,7 +244,12 @@ local function missingText(modname, names)
     local src, missing = sourceOf(modname), {}
     if not src then return missing end -- no source to read (a packed build): nothing to say
     for _i, name in ipairs(names or {}) do
-        if not src:find(name, 1, true) then missing[#missing + 1] = '"' .. name .. '" not in ' .. modname:match("[^/]+$") end
+        local any = type(name) == "table" and name or { name }
+        local found = false
+        for _j, n in ipairs(any) do found = found or src:find(n, 1, true) ~= nil end
+        if not found then
+            missing[#missing + 1] = '"' .. table.concat(any, '" or "') .. '" not in ' .. modname:match("[^/]+$")
+        end
     end
     return missing
 end

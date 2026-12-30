@@ -15,7 +15,8 @@ level from the finger's x position and lit the light.
 
 A new panel now ignores pans until the swipe that opened it has ended (its swipe, pan release or a tap arrives),
 with a 3 s limit in case the end of that swipe never reaches the panel. A tap or drag started afterwards works as
-before. Library swipes, which open the panel after the swipe has ended, are not affected.
+before. Library swipes, which open the panel after the swipe has ended, are not affected. Kinda 2.8.0 has a guard of
+its own (Panel.armed: no drag until the next touch); this one stays for the Kinda versions before it.
 ]]
 
 local UIManager = require("ui/uimanager")
@@ -143,8 +144,33 @@ end
 --- (Asir, Dec 12). Kinda builds that list from a fixed table of rows with a `refs` lookup in KOReader's menu
 --- ("crossplay/*" = the entries of CrossPlay's own menu), so a row of the same shape opens CrossPlay's menu as a
 --- Kinda list, with its checkmarks, submenus and callbacks working as they do elsewhere in Settings.
-Kinda.SETTINGS_ROW = { title = "CrossPlay", icon = "appbar.tools", summary = "Send log, sync books, updates",
-    refs = { "crossplay/*" } }
+--- Kinda 2.8.0 renamed `refs` to `parts` and reads it without a check: a tap on a row that has only `refs` ends
+--- KOReader ("bad argument #1 to 'ipairs'"). A row of ours carries its entries under both names (rowEntries).
+local function rowEntries(row, entries)
+    row.refs, row.parts = entries, entries
+    return row
+end
+Kinda.SETTINGS_ROW = rowEntries({ title = "CrossPlay", icon = "appbar.tools", summary = "Send log, sync books, updates" },
+    { "crossplay/*" })
+
+--- Kinda 2.8.0 starts Settings > Tools with entries of its own (the plugin store, a Dictionary and Wikipedia group),
+--- ahead of KOReader's Tools tab, which Home.menuOrder has start with Games, Apps, CrossPlay and Home screen. The
+--- Tools row gets a stand-in that names those first; everything Kinda lists follows, each entry once. Kinda's own
+--- table of categories is not changed. Up to 2.7 the row has no `parts` and is left alone. True when it was done.
+function Kinda.toolsFirst(rows)
+    local okh, Home = pcall(require, "crossplay_home")
+    if not (okh and type(Home) == "table" and type(Home.TOOLS_FIRST) == "table") then return false end
+    for i, r in ipairs(rows) do
+        if r.key == "tools" and type(r.parts) == "table" then
+            local parts = {}
+            for _j, id in ipairs(Home.TOOLS_FIRST) do parts[#parts + 1] = id end
+            for _j, part in ipairs(r.parts) do parts[#parts + 1] = part end
+            rows[i] = setmetatable({ parts = parts }, { __index = r })
+            return true
+        end
+    end
+    return false
+end
 
 function Kinda.addSettingsRow(page)
     if type(page) ~= "table" or type(page.rows) ~= "table" then return false end
@@ -155,6 +181,7 @@ function Kinda.addSettingsRow(page)
     row.title = _(row.title)
     row.summary = _(row.summary)
     table.insert(page.rows, 1, row)
+    Kinda.toolsFirst(page.rows)
     local ok_pl, PL = pcall(require, "pluginloader")
     local has_bs = ok_pl and PL and type(PL.getPluginInstance) == "function" and PL:getPluginInstance("bookshelf") ~= nil
     if has_bs then
@@ -173,7 +200,7 @@ function Kinda.addSettingsRow(page)
             local has_bs_row = false
             for _i, r in ipairs(page.rows) do if r.crossplay_bookshelf_row then has_bs_row = true break end end
             if not has_bs_row then
-                table.insert(page.rows, math.min(#page.rows + 1, 3), {
+                table.insert(page.rows, math.min(#page.rows + 1, 3), rowEntries({
                     title = _("Bookshelf settings"),
                     -- IconWidget looks in resources/icons/mdlight by name: the house is "home", not the SVGs' old
                     -- "appbar.home" file name (that showed icon-not-found).
@@ -182,9 +209,8 @@ function Kinda.addSettingsRow(page)
                     -- Bookshelf's main-menu entries live in its own top-level tab, id "bookshelf_tab" (the menu
                     -- order module inserts that tab with Bookshelf.MENU_ORDER); "bookshelf/*" collected nothing,
                     -- so the list page was empty and the row did nothing on tap.
-                    refs = { "bookshelf_tab/*" },
                     crossplay_bookshelf_row = true,
-                })
+                }, { "bookshelf_tab/*" }))
             end
         end
     end
@@ -197,10 +223,11 @@ function Kinda.addSettingsRow(page)
 end
 
 --- Wraps Kinda's Settings page `show` once. False when Kinda is not loaded or has changed beyond this hook
--- (crossplay_hooks.lua: kinda.settings_row).
+-- (crossplay_hooks.lua: kinda.settings_row). Also when only a name its source must hold is missing: a row Kinda
+-- cannot read ends KOReader at the tap, and without the row CrossPlay is still in Settings > Tools.
 function Kinda.installSettingsRow()
     local SP = Hooks.target("kinda.settings_row")
-    if not SP then return false end
+    if not SP or Hooks.failed["kinda.settings_row"] then return false end
     if SP.crossplay_wrapped then Hooks.confirm("kinda.settings_row") return true end
     SP.crossplay_wrapped = true
     local show = SP.show

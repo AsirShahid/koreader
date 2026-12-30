@@ -1,6 +1,7 @@
 -- Kinda's control centre must not touch the front light while the swipe that opened it is still going on.
 -- Driven by tools/crossplay/controlcentre/run_e2e.sh (CC_MODE=fixed: CrossPlay's hook on; CC_MODE=orig: Kinda's own
--- show, which must reproduce the bug, so the test cannot pass by accident).
+-- show, which must reproduce the bug, so the test cannot pass by accident; from Kinda 2.8.0, which fixed it, that run
+-- must pass too).
 -- Prints CHECK lines and "CC <mode> PASS" / "CC <mode> FAIL n".
 local UIManager = require("ui/uimanager")
 local Event = require("ui/event")
@@ -116,6 +117,7 @@ step(1.5, function()
         -- a drag that starts after the opening swipe is over: this is the slider doing its job
         local x = p.track_x + math.floor(p.track_w / 2)
         local y = p.bright_y + 10
+        ges("touch", x - 40, y) -- a finger that comes down is a touch first, and Kinda 2.8.0 waits for it
         ges("pan", x - 30, y, { direction = "east", relative = { x = 10, y = 0 } })
         ges("pan", x, y, { direction = "east", relative = { x = 30, y = 0 } })
         ges("pan_release", x, y, { direction = "east" })
@@ -147,6 +149,7 @@ step(3.2, function()
     if p then
         local x = p.track_x + math.floor(p.track_w * 0.8)
         local y = p.bright_y + 10
+        ges("touch", x - 10, y)
         ges("pan", x, y, { direction = "east", relative = { x = 10, y = 0 } })
     end
     check("after the 3 s limit a drag sets the light (about 80%)", pd:isFrontlightOn() == true and math.abs(pd:frontlightIntensity() - 80) <= 6, state())

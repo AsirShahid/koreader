@@ -297,6 +297,11 @@ UIManager:scheduleIn(1.5, function()
     local verta = { model = "PB635" }
     local real_add = Home.addBookshelfShortcuts
 
+    -- Kinda's Settings page as Kinda ships it, so a case can tell whether CrossPlay wrapped its show.
+    local unwrapped_sp = without("kinda/settings_page", { "crossplay_wrapped" })
+    unwrapped_sp.show = unwrapped_sp.crossplay_orig_show or unwrapped_sp.show
+    local kinda_show = unwrapped_sp.show
+
     -- Each case: the hook id, what to swap into package.loaded (name -> stub), what runs the hook, what the summary says.
     local cases = {
         { id = "kinda.control_centre", mods = { ["kinda/control_centre"] = without("kinda/control_centre", { "show" }) },
@@ -305,6 +310,12 @@ UIManager:scheduleIn(1.5, function()
             run = function() KindaFix.installControlCentre() end, want = "control_centre.is_shown missing" },
         { id = "kinda.settings_row", mods = { ["kinda/settings_page"] = without("kinda/settings_page", { "is_shown" }) },
             run = function() KindaFix.installSettingsRow() end, want = "settings_page.is_shown missing" },
+        -- Kinda renames the list of a row's entries again (`refs`, then `parts`): a row it cannot read must not be
+        -- added, as the tap on it ends KOReader (Kinda 2.8.0 with CrossPlay 0.5.27).
+        { id = "kinda.settings_row", label = "(row entries renamed)", mods = { ["kinda/settings_page"] = unwrapped_sp },
+            pre = function() Hooks.SPECS["kinda.settings_row"].text[5] = { "_no_refs_", "_no_parts_" } end,
+            post = function() Hooks.SPECS["kinda.settings_row"].text[5] = { "row.refs", "cat.parts" } end,
+            run = function() KindaFix.installSettingsRow() end, want = '"_no_refs_" or "_no_parts_" not in settings_page' },
         { id = "kinda.before_you_go", mods = { ["kinda/before_you_go"] = without("kinda/before_you_go", { "show" }) },
             run = function() Books.installBeforeYouGo() end, want = "before_you_go.show missing" },
         { id = "kinda.lock_screen", mods = { ["kinda/settings"] = without("kinda/settings", {}, { "lock_screen" }) },
@@ -457,6 +468,9 @@ UIManager:scheduleIn(1.5, function()
         check("drift " .. label .. ": the summary names it",
             Hooks.summary():sub(1, 16 + #case.id) == "hooks=skipped: " .. case.id .. " ", Hooks.summary())
     end
+    check("a Settings page whose rows CrossPlay cannot fill is left as Kinda made it",
+        unwrapped_sp.show == kinda_show and unwrapped_sp.crossplay_wrapped == nil)
+    KindaFix.installSettingsRow() -- the real page is wrapped already
     -- Whole again (every module back as it was): the same hooks report ok.
     Hooks.reset()
     freshFlags()
