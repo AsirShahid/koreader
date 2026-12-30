@@ -1,0 +1,106 @@
+--[[--
+The Kobo set up as Asir's Verta is, once (Asir, Dec 30: "the default view should be bookshelf+kinda and the correct
+bookshelf", "Hamburger menu and apps menu thingy are swapped", "Auto rotate is also on, turn off in case I wanna read
+in bed").
+
+The setup file a USB install carries (crossplay_setup.lua) holds logins and KOReader's own settings, not Bookshelf's,
+so the Kobo came up with Bookshelf's defaults: Kinda's home, a shelf of spines, an automatic grid, the start menu on the
+left. What is written here is what the Verta's log says it has (crossplay_shelflog.lua, Dec 30 10:25): the home screen,
+four shelves, a grid of 6 by 2, the start menu on the right; and the accelerometer off. Once per revision
+(crossplay_kobosetup_rev), so whatever is changed on the Kobo afterwards stays.
+
+Bookshelf's part waits for AMBOSS's own one-time shelf setup (amboss_bookshelf.lua), which adds the AMBOSS and Rads
+shelves and leaves AMBOSS out of all the others.
+]]
+
+local logger = require("logger")
+local Caps = require("crossplay_device")
+
+local KoboSetup = { REV = 1, SETTING = "crossplay_kobosetup_rev" }
+
+KoboSetup.GRID = { bookshelf_columns = 6, bookshelf_rows = 2, start_menu_position = "right" }
+
+-- By Bookshelf's shelf id. amboss: whether the AMBOSS folder is among the shelf's books.
+KoboSetup.SHELVES = {
+    all = { amboss = false, set = { view_mode = "covers",
+        sort_priority = { { key = "author_surname" }, { key = "series_name" }, { key = "series_index" } } } },
+    recent = { amboss = true, set = { view_mode = "covers", list_rows = 2, series_boxes = true, group_display = "stack",
+        sort_priority = { { key = "last_opened", reverse = true } } } },
+    series = { amboss = true, set = { group_display = "collage",
+        sort_priority = { { key = "last_opened", reverse = true }, { key = "series_index", reverse = false } } } },
+    genres = { amboss = false, set = { group_display = "ribbon", sort_priority = { { key = "book_count", reverse = true } } } },
+}
+
+function KoboSetup.applies(Device)
+    return Device ~= nil and Caps.has("verta_twin", Device)
+        and (tonumber(G_reader_settings:readSetting(KoboSetup.SETTING)) or 0) < KoboSetup.REV
+end
+
+--- The shelves as on the Verta, in place. amboss_dir: the AMBOSS folder, or nil.
+function KoboSetup.shelves(tabs, amboss_dir)
+    local n = 0
+    for _i, tab in ipairs(tabs) do
+        local want = KoboSetup.SHELVES[tab.id]
+        if want then
+            for k, v in pairs(want.set) do tab[k] = type(v) == "table" and require("util").tableDeepCopy(v) or v end
+            if amboss_dir then
+                tab.filter = type(tab.filter) == "table" and tab.filter or {}
+                local f = type(tab.filter.folders) == "table" and tab.filter.folders or {}
+                f.exclude = type(f.exclude) == "table" and f.exclude or {}
+                f.exclude[amboss_dir] = (not want.amboss) and true or nil
+                tab.filter.folders = (next(f.exclude) or (type(f.include) == "table" and next(f.include))) and f or nil
+            end
+            n = n + 1
+        end
+    end
+    return n
+end
+
+--- The accelerometer off: the screen turns only when it is told to (a held page button, the rotation menu).
+function KoboSetup.stillScreen(Device)
+    if not (Device.hasGSensor and Device:hasGSensor()) then return end
+    G_reader_settings:makeTrue("input_ignore_gsensor")
+    Device:toggleGSensor(false)
+end
+
+--- Everything, once. dir: the plugins folder. Returns true when done, and whether KOReader must restart for it.
+function KoboSetup.run(Device, dir)
+    if not KoboSetup.applies(Device) then return false end
+    local Home = require("crossplay_home")
+    local amboss = Home.installed(dir, "amboss")
+    if amboss and not G_reader_settings:readSetting("amboss_bookshelf_setup_v1") and Home.installed(dir, "bookshelf")
+            and Home.current(dir):find("^bookshelf") then
+        return false -- AMBOSS adds its shelves a few seconds into a start; the next look finds them
+    end
+    KoboSetup.stillScreen(Device)
+    local restart = false
+    if Home.installed(dir, "bookshelf") and Home.installed(dir, "kinda") and Home.current(dir) ~= "bookshelf_kinda" then
+        Home.set("bookshelf_kinda", dir)
+        logger.info("CrossPlay KOBO setup: the home screen is Bookshelf with Kinda's reading menus from the next start")
+        restart = true
+        -- Bookshelf has not run yet, or not as the home screen: its shelves are set at that start.
+        if amboss and not G_reader_settings:readSetting("amboss_bookshelf_setup_v1") then return false, true end
+    end
+    local okt, TabModel = pcall(require, "lib/bookshelf_tab_model")
+    local oks, Store = pcall(require, "lib/bookshelf_settings_store")
+    if not (okt and oks and type(TabModel) == "table" and type(Store) == "table") then return false, restart end
+    local amboss_dir
+    local oka, AStore = pcall(require, "amboss_store")
+    if oka and type(AStore) == "table" and AStore.ambossDir then amboss_dir = AStore.ambossDir():gsub("/+$", "") end
+    local tabs = TabModel.load()
+    local n = KoboSetup.shelves(tabs, amboss_dir)
+    for k, v in pairs(KoboSetup.GRID) do Store.save(k, v) end
+    TabModel.save(tabs)
+    G_reader_settings:saveSetting(KoboSetup.SETTING, KoboSetup.REV)
+    G_reader_settings:flush()
+    logger.info(string.format("CrossPlay KOBO setup: %d shelves, a grid of 6 by 2 and the start menu on the right, as on the Verta; auto-rotate off", n))
+    local bw = package.loaded["lib/bookshelf_widget"]
+    local live = type(bw) == "table" and bw.live or nil
+    if type(live) == "table" and not live._closed and live._rebuild then
+        pcall(live._rebuild, live)
+        require("ui/uimanager"):setDirty(live, "ui")
+    end
+    return true, restart
+end
+
+return KoboSetup

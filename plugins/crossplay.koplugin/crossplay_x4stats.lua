@@ -298,7 +298,7 @@ end
 -- opts: { db, timezone (IANA name), push_after (cursor), net }; spans: { [md5] = { {from, to}, ... } }.
 X4Stats.PUSH_ROWS = 5000 -- per request; the server takes 20,000 records a book and 4 MB a body
 
-function X4Stats.pushRows(conn, after, spans, now)
+function X4Stats.pushRows(conn, after, spans, now, known)
     now = now or os.time()
     local stmt = conn:prepare([[SELECT b.md5, b.title, b.authors, p.page, p.total_pages, p.start_time, p.duration
         FROM page_stat_data p JOIN book b ON b.id = p.id_book
@@ -308,7 +308,8 @@ function X4Stats.pushRows(conn, after, spans, now)
     for row in stmt:rows() do
         local md5 = tostring(row[1]):lower()
         local page, total, start, dur = tonumber(row[4]), tonumber(row[5]), tonumber(row[6]), tonumber(row[7])
-        local x4 = false
+        -- Rows another reader sent (crossplay_history.lua): the server has them.
+        local x4 = known ~= nil and known[md5] ~= nil and known[md5][tostring(page) .. ":" .. tostring(start)] == true
         for _i, sp in ipairs(spans and spans[md5] or {}) do
             if start >= sp[1] and start < sp[2] then x4 = true break end
         end
@@ -337,7 +338,7 @@ function X4Stats.push(creds, opts, spans)
     local okc, conn = pcall(SQ3.open, opts.db)
     if not okc or not conn then return { ok = false, err = "statistics database: " .. tostring(conn) } end
     local after = tonumber(opts.push_after) or 0
-    local okr, books, left_out = pcall(X4Stats.pushRows, conn, after, spans)
+    local okr, books, left_out = pcall(X4Stats.pushRows, conn, after, spans, nil, opts.known)
     conn:close()
     if not okr then return { ok = false, err = "statistics database: " .. tostring(books) } end
     local r = { ok = true, books = 0, rows = 0, left_out = left_out or 0, refused = {}, cursor = after }
@@ -372,6 +373,20 @@ function X4Stats.push(creds, opts, spans)
     return r
 end
 
+--- The other readers' history first (crossplay_history.lua), so that a book read there has its statistics row when the
+-- X4's sessions for it come in. Its result is r.history; a failure there does not stop the X4's.
+function X4Stats.runWithHistory(creds, opts)
+    local h
+    if opts.books_dir then
+        local ok, res, known = pcall(function() return require("crossplay_history").run(creds, opts) end)
+        h = ok and res or { ok = false, err = tostring(res), list = {} }
+        opts.known = ok and known or nil
+    end
+    local r = X4Stats.run(creds, opts)
+    if type(r) == "table" then r.history = h end
+    return r
+end
+
 --- Both ways: the X4's sessions in, then this reader's reading up. Runs in a subprocess. Up only after a good
 -- way in: without the export's X4 sessions it cannot tell the X4's rows from this reader's.
 -- opts: as X4Stats.run, plus push = true, push_after, timezone.
@@ -379,7 +394,7 @@ function X4Stats.sync(creds, opts)
     opts = opts or {}
     local spans = {}
     opts.spans = spans
-    local r = X4Stats.run(creds, opts)
+    local r = X4Stats.runWithHistory(creds, opts)
     opts.spans = nil
     if opts.push and r and r.ok then
         r.push = X4Stats.push(creds, opts, spans)

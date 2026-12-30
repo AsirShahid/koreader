@@ -309,6 +309,8 @@ function SyncAll.stageStats(cp, ctx)
         db = DataStorage:getSettingsDir() .. "/statistics.sqlite3",
         cache = require("crossplay_tmp").dir(),
         max_sec = tonumber(stats_settings.max_sec) or X4Stats.MAX_SEC,
+        books_dir = cp.settings.books_dir,
+        info_db = DataStorage:getSettingsDir() .. "/bookinfo_cache.sqlite3",
         push = true,
         push_after = cp.settings.x4_push_cursor,
         timezone = cp.settings.stats_timezone or "America/New_York",
@@ -318,6 +320,8 @@ function SyncAll.stageStats(cp, ctx)
     })
     if not completed then return "skipped", _("Stopped.") end
     res = res or { ok = false, err = _("no answer") }
+    local h = res.history
+    if type(h) == "table" and cp.applyHistory then cp:applyHistory(h) end
     local line = X4Stats.summary(res)
     Meter.log("CrossPlay STATS X4 " .. line)
     cp.settings.x4_stats_last = os.time()
@@ -335,6 +339,9 @@ function SyncAll.stageStats(cp, ctx)
     local down = (res.imported or 0) > 0
         and T(_("%1 X4 session(s) added (%2 min)."), res.imported, math.floor((res.seconds or 0) / 60 + 0.5))
         or _("No new X4 sessions.")
+    if type(h) == "table" and (h.rows or 0) > 0 then
+        down = down .. " " .. T(_("%1 min read on your other reader added."), math.floor((h.seconds or 0) / 60 + 0.5))
+    end
     local p = res.push
     if p and not p.ok then return "failed", down .. " " .. T(_("Sending this reader's time failed: %1"), tostring(p.err)), detail end
     local upt = (p and (p.rows or 0) > 0) and T(_("This reader's time sent for %1 book(s)."), p.books or 0)

@@ -66,6 +66,28 @@ local TURNS = {
     { icon = "rotate-right", label = _("Rotate right"), step = 1 },
 }
 
+--- Auto-rotate is the accelerometer where there is one. The row used to flip only KOReader's lock_rotation, which keeps
+-- the rotation from one view to the next and leaves the accelerometer turning the screen (Asir's Kobo, Dec 30).
+-- Without an accelerometer lock_rotation is all there is.
+local function gsensorDevice()
+    local Device = require("device")
+    return type(Device.hasGSensor) == "function" and Device:hasGSensor() and Device or nil
+end
+
+function Corner.autoRotateOff()
+    return G_reader_settings:isTrue(gsensorDevice() and "input_ignore_gsensor" or "lock_rotation")
+end
+
+--- Flips it; returns true when auto-rotate is now off.
+function Corner.toggleAutoRotate()
+    local Device = gsensorDevice()
+    if not Device then return G_reader_settings:flipNilOrFalse("lock_rotation") and G_reader_settings:isTrue("lock_rotation") end
+    G_reader_settings:flipNilOrFalse("input_ignore_gsensor")
+    local off = G_reader_settings:isTrue("input_ignore_gsensor")
+    Device:toggleGSensor(not off)
+    return off
+end
+
 --- The menu itself: a 54 px icon and a label per row, its own rows rather than a ButtonDialog,
 -- because a Button draws either its text or its icon and never both, and the icon is what tells the
 -- three turns apart at a glance. Icons are generic turn arrows, not a page preview: a page shrunk to a
@@ -122,7 +144,7 @@ local function rotationMenu(apply)
         rows[#rows + 1] = item
     end
     do
-        local locked = G_reader_settings:isTrue("lock_rotation")
+        local locked = Corner.autoRotateOff()
         local auto_lbl = locked and _("Auto-rotate: Off") or _("Auto-rotate: On")
         local auto_w = TextWidget:new{ face = label_face, text = auto_lbl, max_width = text_w }
         local auto_item
@@ -139,7 +161,7 @@ local function rotationMenu(apply)
             TapRow = { GestureRange:new{ ges = "tap", range = function() return auto_item.dimen end } },
         }
         function auto_item:onTapRow()
-            local now_locked = G_reader_settings:flipNilOrFalse("lock_rotation")
+            local now_locked = Corner.toggleAutoRotate()
             UIManager:close(holder)
             logger.info("CrossPlay CORNER: auto-rotate " .. (now_locked and "off" or "on"))
             return true

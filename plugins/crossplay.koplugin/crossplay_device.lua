@@ -13,7 +13,7 @@ up by itself?") and this table answers. A new model is one profile below, not a 
 `Device` is optional and defaults to KOReader's own. Two layers, the second over the first:
   1. FAMILY: every PocketBook (Device:isPocketBook() is true).
   2. PROFILES: one per model string (Device.model), over the family layer.
-A reader that is neither (the emulator, a Kobo, a Kindle) gets an empty table: every capability is off, so the
+A reader that is neither (the emulator, another Kobo, a Kindle) gets an empty table: every capability is off, so the
 plugins behave there exactly as stock KOReader.
 
 A profile is matched by the model string alone, so a test can pass `{ model = "PB635" }` without a full Device.
@@ -58,6 +58,14 @@ local PROFILES = {
         supports_guarded_boot = true,     -- PocketBook's desktop can be reached and left again without a restart
         touch_toggle = true,              -- InkView's touch switch: the buttons can turn the touch panel off and on
         fast_autostandby = true,          -- PocketBook RK3566: suspend between page turns even above 60% battery
+    },
+    -- Kobo Libra Colour, firmware 4.46: Asir's second reader, kept like the Verta where that is a matter of taste.
+    Kobo_monza = {
+        verta_twin = true,                -- the Verta's home screen, shelves and menu side, once (crossplay_kobosetup)
+        kinda_lock_overlay_off = true,    -- Kinda's time, date and quote stay off the sleep picture
+        disable_wipe_anim = true,         -- Bookshelf's start menu opens in one refresh, no "Closing book..." box
+        shelf_follows_rotation = true,    -- leaving a book turned in another orientation parks it
+        list_tap_opens = true,            -- one tap on a book in a Bookshelf list opens it (no preview tap first)
     },
 }
 

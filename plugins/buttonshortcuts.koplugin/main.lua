@@ -37,7 +37,7 @@ Button navigation (nav_keys, on by default), for readers whose only keys are Hom
     from the home screen, an app, a menu or a dialog; the first press still does what it does there.
 
 Settings are stored in G_reader_settings under "buttonshortcuts":
-  { hold_time = 0.7, undo_first_turn = true, nav_keys = true, defaults_rev = 2,
+  { hold_time = 0.5, undo_first_turn = true, nav_keys = true, defaults_rev = 4,
     actions = { hold_home = <dispatcher table>, hold_menu = ..., hold_page_back = ...,
                 hold_page_fwd = ..., combo = ..., hold_combo = ... } }
 The dispatcher tables are the same format gestures and profiles use.
@@ -97,7 +97,7 @@ local _ = require("gettext")
 local T = ffiUtil.template
 
 local SETTING = "buttonshortcuts"
-local DEFAULT_HOLD_TIME = 0.7
+local DEFAULT_HOLD_TIME = 0.5 -- 0.7 until revision 4 (Asir, Dec 30: "make the rotate to hold button a bit shorter")
 local STALE_MS = 15000 -- ignore a "held" key we have not heard about for this long (lost release)
 
 local DEFAULTS = {
@@ -105,7 +105,7 @@ local DEFAULTS = {
     undo_first_turn = true,
     nav_keys = true,
     instant_page_turn = false,
-    defaults_rev = 3,
+    defaults_rev = 4,
     actions = {
         combo = { full_refresh = true },
         hold_page_fwd = { crossplay_rotate_right = true },
@@ -116,7 +116,8 @@ local DEFAULTS = {
 -- a hold the user had already assigned is kept.
 -- Revision 3 turned the holds into Rotate right / Rotate left. Only a hold still on its old default (exactly
 -- next chapter / previous chapter) is changed; anything the user assigned or cleared is kept.
-local DEFAULTS_REV = 3
+-- Revision 4 shortened the hold from 0.7 s to 0.5 s, only where it was still 0.7.
+local DEFAULTS_REV = 4
 local REV3_REPLACES = {
     hold_page_fwd = "next_chapter",
     hold_page_back = "prev_chapter",
@@ -211,6 +212,7 @@ local function getConf()
                 end
             end
         end
+        if rev < 4 and conf.hold_time == 0.7 then conf.hold_time = DEFAULT_HOLD_TIME end
         conf.defaults_rev = DEFAULTS_REV
         G_reader_settings:saveSetting(SETTING, conf)
     end
@@ -841,7 +843,28 @@ function Core.adoptTurnedHold(name)
 end
 
 -- A page button kept down this long after its hold turned the screen turns it once more.
-Core.SECOND_TURN_S = 1.5
+Core.SECOND_TURN_S = 1.0 -- 1.5 until Dec 30
+
+--- A note on the screen when a held button turned it, up while the button can still turn it again (Asir, Dec 30:
+-- "there's no in screen indicator when I hold to rotate"). A toast: it takes no taps, goes by itself, and the
+-- button's own repeats do not reach it. The one from the first turn goes before the second, which moves everything.
+Core.TURN_NOTICE_S = 1.5
+function Core.turnNotice(trigger, turns)
+    local ok, err = pcall(function()
+        if Core.turn_toast then UIManager:close(Core.turn_toast) end
+        Core.turn_toast = nil
+        if not turns then return end
+        local a = getConf().actions[trigger] or {}
+        local left = a.crossplay_rotate_left or a.iterate_rotation_ccw
+        local text
+        if turns == 2 then text = _("Turned halfway around")
+        elseif left then text = _("↺ Turned left. Keep holding to turn again.")
+        else text = _("↻ Turned right. Keep holding to turn again.") end
+        Core.turn_toast = require("ui/widget/notification"):new{ text = text, timeout = Core.TURN_NOTICE_S }
+        UIManager:show(Core.turn_toast)
+    end)
+    if not ok then logger.warn("ButtonShortcuts ROTATION notice failed:", err) end
+end
 
 --- An extra-long hold is a half turn: the button still held Core.SECOND_TURN_S after its hold turned the screen
 -- turns it a second time, the same way (Asir, Dec 26: "Maybe an extra long hold can be a double change of
@@ -864,7 +887,9 @@ function Core.secondTurn(st, name, now)
     st.rota_fired = currentRota() -- this turn can rename the key again (Core.adoptTurnedHold)
     logger.info(string.format("ButtonShortcuts ROTATION %s still held %.1f s after its turn: a second turn (%s)",
         tostring(name), (now - st.held_since) / 1000, st.trigger))
+    Core.turnNotice()
     Core.execute(st.trigger)
+    Core.turnNotice(st.trigger, 2)
     return true
 end
 
@@ -1596,8 +1621,12 @@ function Core.onKey(handler, event)
                         name, tostring(st.rota_fired), PAGE_DIR[Core.portraitName(name, st.rota_fired)] == "fwd" and "right-hand"
                         or "left-hand", trigger))
                 end
+                if turns then Core.turnNotice() end
                 Core.execute(trigger)
-                if turns then st.turns = 1 end
+                if turns then
+                    st.turns = 1
+                    Core.turnNotice(trigger, 1)
+                end
             end
             wait(getConf().hold_time)
             return true
@@ -2066,7 +2095,7 @@ function ButtonShortcuts:genMenu()
                 title_text = _("Hold time"),
                 info_text = _("How long to hold Home, Menu or a page button before the hold action runs."),
                 value = self.conf.hold_time,
-                value_min = 0.5,
+                value_min = 0.3,
                 value_max = 1.5,
                 value_step = 0.1,
                 value_hold_step = 0.5,

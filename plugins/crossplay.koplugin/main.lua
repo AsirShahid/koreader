@@ -248,6 +248,21 @@ function CrossPlay:init()
     pcall(ShelfTweaks.installStartMenuMark)
     -- One tap on a book in a Bookshelf list opens it; covers keep preview-then-open (crossplay_shelf_tweaks.lua).
     pcall(ShelfTweaks.installListTapOpens, require("device"))
+    -- The Kobo gets the Verta's home screen, shelves and menu side, once (crossplay_kobosetup.lua). A few seconds in:
+    -- AMBOSS adds its own shelves first.
+    if not CrossPlay.kobosetup_scheduled and self.ui.name ~= "ReaderUI" then
+        CrossPlay.kobosetup_scheduled = true
+        local KoboSetup = require("crossplay_kobosetup")
+        if KoboSetup.applies(require("device")) then
+            UIManager:scheduleIn(5, function()
+                local okk, _done, restart = pcall(KoboSetup.run, require("device"), self:pluginsDir())
+                if not okk then logger.warn("CrossPlay KOBO setup failed:", _done) end
+                if okk and restart and not CrossPlay.core_restart_pending then
+                    UIManager:askForRestart(_("The home screen is now Bookshelf with Kinda's reading menus, as on your Verta. It shows after a restart."))
+                end
+            end)
+        end
+    end
     -- A steady tap on the Verta passed KOReader's 500 ms hold line and opened the shelf editor or a book's
     -- details (crossplay_touch.lua). 900 ms, once, before any viewer reads it.
     pcall(Touch.install, require("device"))
@@ -1089,6 +1104,18 @@ function CrossPlay:downloadBooksBackground(creds, queue, have, after)
     if not started and after then after() end
 end
 
+--- What the other readers read, once the worker has it: the Recent shelf and the places (crossplay_history.lua).
+function CrossPlay:applyHistory(h)
+    if type(h) ~= "table" then return nil end
+    local History = require("crossplay_history")
+    local ok, entries, seeded = pcall(History.apply, h.list)
+    if not ok then logger.warn("CrossPlay HISTORY could not be shown:", entries) entries, seeded = 0, 0 end
+    local line = History.summary(h, entries, seeded)
+    Meter.log("CrossPlay HISTORY " .. tostring(line))
+    if entries > 0 or seeded > 0 then self:refreshFileBrowser() end
+    return line, entries, seeded
+end
+
 --- Reading time from the X4 Pro (crossplay_x4stats.lua), in the background. By hand, the result is shown.
 function CrossPlay:importX4Stats(auto)
     local creds, why = self:getCredentials()
@@ -1109,9 +1136,12 @@ function CrossPlay:importX4Stats(auto)
         db = DataStorage:getSettingsDir() .. "/statistics.sqlite3",
         cache = require("crossplay_tmp").dir(), -- not <data>/cache itself: see crossplay_tmp.lua
         max_sec = tonumber(stats_settings.max_sec) or X4Stats.MAX_SEC,
+        books_dir = self.settings.books_dir,
+        info_db = DataStorage:getSettingsDir() .. "/bookinfo_cache.sqlite3",
     }
-    local started = Bg.start("x4stats", function() return X4Stats.run(creds, opts) end, function(res, err)
+    local started = Bg.start("x4stats", function() return X4Stats.runWithHistory(creds, opts) end, function(res, err)
         res = res or { ok = false, err = err }
+        self:applyHistory(res.history)
         local line = X4Stats.summary(res)
         Meter.log("CrossPlay STATS X4 " .. line)
         self.settings.x4_stats_last = os.time()
