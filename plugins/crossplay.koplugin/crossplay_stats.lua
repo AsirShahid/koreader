@@ -31,6 +31,10 @@ How, without touching KOReader's plugin or Kinda's files (both update themselves
     "KOReader's own screens", where each still opens KOReader's own.
   * Kinda's reading_stats.show is wrapped (crossplay_hooks.lua: kinda.reading_stats).
 
+One count of the streak as well (item 197): Bookshelf's Reading streak card counted any day with a page row, Reading
+Stats only days with a whole minute, so the start menu said 24 days and Reading Stats 23 (Asir, Dec 29; the first day
+of his statistics holds 36 seconds). The card now leaves out the same days (Stats.countedDays, hook bookshelf.streak).
+
 Tools > Reading statistics > KOReader's own screens > "Everything opens Reading Stats" turns the sending off:
 the actions, Kinda's row and Bookshelf's taps then open what they opened before. Reading Stats itself stays in
 the menu and in Apps. When Reading Stats cannot open (the shelf plugin is off), the original screen opens.
@@ -231,11 +235,98 @@ function Stats.installKinda()
     return true
 end
 
+-- Bookshelf's Reading streak card ------------------------------------------------------------------------
+
+--- The days of `list` (as Bookshelf keeps them: the local date at midnight, as if it were UTC) that hold at least
+--- `least` seconds of reading. `known`: days found to be long enough already, not asked for again. Each day is one
+--- look at the index on start_time, so a long history costs little and only once per start.
+function Stats.countedDays(conn, list, least, known)
+    local stmt = conn:prepare("SELECT SUM(duration) FROM page_stat_data WHERE start_time >= ? AND start_time < ?")
+    local out = {}
+    for _i, day in ipairs(list) do
+        if not known[day] then
+            local d = os.date("!*t", day)
+            local from = os.time({ year = d.year, month = d.month, day = d.day, hour = 0 })
+            local to = os.time({ year = d.year, month = d.month, day = d.day + 1, hour = 0 })
+            local row = stmt:reset():bind(from, to):step()
+            if row and (tonumber(row[1]) or 0) >= least then known[day] = true end
+        end
+        if known[day] then out[#out + 1] = day end
+    end
+    stmt:close()
+    return out
+end
+
+--- The function `fn` closes over under `name`, looked for through the functions it closes over in turn: that
+--- function, the one that holds it, and its place there.
+local function closedOver(fn, name, depth, seen)
+    seen = seen or {}
+    if type(fn) ~= "function" or seen[fn] or depth < 0 then return nil end
+    seen[fn] = true
+    local inner = {}
+    for i = 1, 255 do
+        local n, v = debug.getupvalue(fn, i)
+        if not n then break end
+        if n == name and type(v) == "function" then return v, fn, i end
+        if type(v) == "function" then inner[#inner + 1] = v end
+    end
+    for _i, f in ipairs(inner) do
+        local v, holder, i = closedOver(f, name, depth - 1, seen)
+        if v then return v, holder, i end
+    end
+    return nil
+end
+
+--- Bookshelf's streak module makes everything on its card (days, weeks, best) from the one list its collectDays
+--- returns: that list loses the days Reading Stats does not count.
+function Stats.patchStreakCard(def)
+    if type(def) ~= "table" or def.crossplay_counted then return false end
+    local collect, holder, place = closedOver(def.render, "collectDays", 4)
+    if not collect then return false end
+    local okc, Core = pcall(require, "shelf/items/readingstats/core")
+    local least = okc and type(Core) == "table" and tonumber(Core.COUNTED_SECONDS) or 60
+    local known, newest = {}, nil
+    debug.setupvalue(holder, place, function(conn, prev, now)
+        local res = collect(conn, prev, now)
+        if type(res) ~= "table" or type(res.list) ~= "table" then return res end
+        -- Counted from the start again (its rule for deleted rows): a day may have become shorter.
+        if res.full_at ~= newest then known, newest = {}, res.full_at end
+        local ok, list = pcall(Stats.countedDays, conn, res.list, least, known)
+        if ok then res.list = list
+        else logger.warn("CrossPlay STATS streak: Bookshelf's own count is kept:", list) end
+        return res
+    end)
+    def.crossplay_counted = true
+    return true
+end
+
+--- Bookshelf loads its modules when a menu first shows them, through this one function.
+function Stats.installBookshelfStreak()
+    local Modules = Hooks.target("bookshelf.streak")
+    if not Modules or Hooks.failed["bookshelf.streak"] then return false end
+    if Modules.crossplay_streak then Hooks.confirm("bookshelf.streak") return true end
+    Modules.crossplay_streak = true
+    local get = Modules.get
+    Modules.get = function(key, ...)
+        local def = get(key, ...)
+        if key == "reading_streak" and def and not def.crossplay_counted and not Modules.crossplay_streak_told then
+            if not Stats.patchStreakCard(def) then
+                Modules.crossplay_streak_told = true
+                Hooks.note("bookshelf.streak", "skipped", "reading_streak has no collectDays to wrap")
+            end
+        end
+        return def
+    end
+    Hooks.confirm("bookshelf.streak")
+    return true
+end
+
 --- At every start of a UI (CrossPlay:init): Kinda now, KOReader's plugin once every plugin of this UI is made
 --- (CrossPlay loads before Statistics).
 function Stats.install(cp, UIManager)
     Stats.cp = cp
     pcall(Stats.installKinda)
+    pcall(Stats.installBookshelfStreak)
     local ui = cp and cp.ui
     local function later()
         local ok, done, why = pcall(Stats.installStatistics, ui)

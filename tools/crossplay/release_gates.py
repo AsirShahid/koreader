@@ -87,6 +87,9 @@ def jobs():
     out.append(("headless article_tables_test", [str(RUN), str(T / "headless/article_tables_test.lua"), str(W / "article_tables"), "300"], {}))
     out.append(("headless shelf_tweaks_test", [str(RUN), str(T / "headless/shelf_tweaks_test.lua"), str(W / "shelf_tweaks"), "90"],
                 {"KO_EXTRA_PLUGINS": str(TP / "bookshelf.koplugin")}))
+    # Bookshelf's Reading streak card and Reading Stats count the same days (item 197).
+    out.append(("headless streak_card_test", [str(RUN), str(T / "headless/streak_card_test.lua"), str(W / "streak_card"), "90"],
+                {"KO_EXTRA_PLUGINS": str(TP / "bookshelf.koplugin")}))
     # HOOPS after a post lands back over what it was opened from (Bookshelf, the file browser's folder).
     out.append(("headless news_return_test", [str(RUN), str(T / "headless/news_return_test.lua"), str(W / "news_return"), "150"],
                 {"KO_EXTRA_PLUGINS": str(TP / "bookshelf.koplugin")}))

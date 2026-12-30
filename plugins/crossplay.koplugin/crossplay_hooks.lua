@@ -22,8 +22,8 @@ local Hooks = {}
 -- Versions pinned in tools/crossplay/thirdparty.txt (a logic test compares this with the file). The order is
 -- the order they are listed in.
 Hooks.PINNED = {
-    { folder = "kinda.koplugin", name = "kinda", version = "2.5.0" },
-    { folder = "bookshelf.koplugin", name = "bookshelf", version = "6.9.0" },
+    { folder = "kinda.koplugin", name = "kinda", version = "2.8.1" },
+    { folder = "bookshelf.koplugin", name = "bookshelf", version = "7.0.2" },
     { folder = "glimpse.koplugin", name = "glimpse", version = "1.6.0" },
     { folder = "audiobook.koplugin", name = "audiobook", version = "0.6.20" },
 }
@@ -79,6 +79,12 @@ Hooks.SPECS = {
         needs = { "forgetBook", "invalidateWalkCache", "reloadLightMeta", "invalidateLightMeta", "invalidateBookCache",
                   "invalidateProgressCache" },
         also = { { module = "lib/bookshelf_scaled_cover_cache", needs = { "drop" } } } },
+    -- The start menu's Reading streak card counts the days Reading Stats counts (crossplay_stats.lua
+    -- installBookshelfStreak): Bookshelf hands out its modules through `get`, and the card makes its figures from the
+    -- one list collectDays returns (Bookshelf 7; the versions before it kept the query inside queryStreak).
+    ["bookshelf.streak"] = { plugin = "bookshelf", module = "lib/bookshelf_start_menu_modules", needs = { "get" },
+        text_in = { ["micromodules/reading_streak"] = { "local function collectDays(conn, prev, now)",
+            "_days = collectDays(conn, _days, os.time())", "return { list = list, max = max, top = top, full_at = full_at }" } } },
     ["bookshelf.settings_defaults"] = { plugin = "bookshelf", module = "lib/bookshelf_settings_store",
         needs = { "read", "save" }, text = { "show_close_msg" },
         text_in = { ["lib/bookshelf_page_wipe"] = { "start_menu_animation" } } },
@@ -382,7 +388,7 @@ function Hooks.pluginsDir()
     return src:match("^@(.*)/[^/]+%.koplugin/[^/]+%.lua$")
 end
 
---- "kinda 2.5.0, bookshelf 6.10.0 (pinned 6.9.0)": the third-party plugins installed, with the version in each
+--- "kinda 2.8.1, bookshelf 7.1.0 (pinned 7.0.2)": the third-party plugins installed, with the version in each
 -- folder's _meta.lua; a copy that updated itself (or is older) names the version CrossPlay pins.
 -- Folders: the pinned ones, and any other folder carrying the .crossplay-thirdparty marker.
 function Hooks.versions(dir)
