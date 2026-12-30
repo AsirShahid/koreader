@@ -269,6 +269,7 @@ function CrossPlay:init()
     if not CrossPlay.kobosetup_scheduled and self.ui.name ~= "ReaderUI" then
         CrossPlay.kobosetup_scheduled = true
         local KoboSetup = require("crossplay_kobosetup")
+        pcall(KoboSetup.articles, require("device")) -- on its own: the setup below has already run on his Libra
         if KoboSetup.applies(require("device")) then
             UIManager:scheduleIn(5, function()
                 local okk, _done, restart = pcall(KoboSetup.run, require("device"), self:pluginsDir())

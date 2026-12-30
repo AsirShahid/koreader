@@ -68,6 +68,18 @@ if phase == "a" then
             check("this start was on Kinda's home", G_reader_settings:readSetting("start_with") == "bookshelf"
                 and require("crossplay_home").current(dir) == "bookshelf_kinda", Home.current(dir))
             check("a restart is asked for, once", (dialogText() or ""):find("Verta", 1, true) ~= nil, dialogText())
+            local layout = G_reader_settings:readSetting("amboss_article_layout_v1") or {}
+            check("articles are left-aligned and hyphenated", layout.hyphenation == true and (layout.alignment or {}).text_align_most_left == true)
+            do -- his own choice in Aa is kept, and the setup does not come back
+                local KS = require("crossplay_kobosetup")
+                G_reader_settings:saveSetting("amboss_article_layout_v1", { hyphenation = false, copt_font_size = 31 })
+                check("... once only", KS.articles(Device) == false and G_reader_settings:readSetting("amboss_article_layout_v1").alignment == nil)
+                G_reader_settings:delSetting(KS.ARTICLES)
+                KS.articles(Device)
+                local l = G_reader_settings:readSetting("amboss_article_layout_v1")
+                check("... and what he chose himself stays", l.hyphenation == false and l.copt_font_size == 31 and l.alignment.text_align_most_left == true)
+                G_reader_settings:saveSetting("amboss_article_layout_v1", layout)
+            end
             check("the accelerometer is off", G_reader_settings:isTrue("input_ignore_gsensor") and Device.test_gsensor == false)
             shot("a-restart-question")
             closeDialogs()

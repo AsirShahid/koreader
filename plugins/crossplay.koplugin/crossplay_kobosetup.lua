@@ -31,6 +31,29 @@ KoboSetup.SHELVES = {
     genres = { amboss = false, set = { group_display = "ribbon", sort_priority = { { key = "book_count", reverse = true } } } },
 }
 
+KoboSetup.ARTICLES = "crossplay_kobo_articles_rev"
+
+--- AMBOSS and Rads articles, once: left-aligned and hyphenated. Kinda's first start on the Kobo made every book justified
+--- with hyphenation off and wide margins (kinda/layout.lua, apply_defaults); with long drug names at a large size that
+--- left two words to a line and a hole between them (Asir, Dec 30, a photo of Atopic dermatitis: "Is the spacing on these
+--- amboss articles actually different on the libra or is that in my head?"). Written into the layout the articles share
+--- (amboss.koplugin main.lua), and only what he has not chosen there himself. Other books are left as they are.
+function KoboSetup.articles(Device)
+    if not (Device and Caps.has("verta_twin", Device)) then return false end
+    if (tonumber(G_reader_settings:readSetting(KoboSetup.ARTICLES)) or 0) >= 1 then return false end
+    local layout = G_reader_settings:readSetting("amboss_article_layout_v1")
+    if type(layout) ~= "table" then layout = {} end
+    if layout.hyphenation == nil then layout.hyphenation = true end
+    if type(layout.alignment) ~= "table" or next(layout.alignment) == nil then
+        layout.alignment = { text_align_most_left = true, text_align_most_justify = false }
+    end
+    G_reader_settings:saveSetting("amboss_article_layout_v1", layout)
+    G_reader_settings:saveSetting(KoboSetup.ARTICLES, 1)
+    G_reader_settings:flush()
+    logger.info("CrossPlay KOBO setup: AMBOSS and Rads articles are left-aligned and hyphenated")
+    return true
+end
+
 function KoboSetup.applies(Device)
     return Device ~= nil and Caps.has("verta_twin", Device)
         and (tonumber(G_reader_settings:readSetting(KoboSetup.SETTING)) or 0) < KoboSetup.REV
