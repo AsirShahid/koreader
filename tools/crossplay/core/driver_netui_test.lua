@@ -105,7 +105,7 @@ local function start()
     local ok, err = pcall(Device.init, Device)
     assert(not ok and err == GOT and captured and captured.handleMiscEv, "init did not reach device/input: " .. tostring(err))
     Device:UIManagerReady(UI)
-    local mgr = { isWifiOn = function() return true end }
+    local mgr = { isWifiOn = function() return true end, getWifiState = function() return false end }
     Device:initNetworkManager(mgr)
     local r = { mgr = mgr, misc = captured.handleMiscEv, input = captured }
     --- Delivers InkView events as input.lua does; returns what the driver made of them ("Suspend Resume").

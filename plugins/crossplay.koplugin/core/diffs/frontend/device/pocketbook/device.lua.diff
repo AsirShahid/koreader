@@ -1,8 +1,8 @@
 diff --git a/frontend/device/pocketbook/device.lua b/frontend/device/pocketbook/device.lua
-index ddc5da02d..6a4f7095d 100644
+index b28120d0d..a3a9c2207 100644
 --- a/frontend/device/pocketbook/device.lua
 +++ b/frontend/device/pocketbook/device.lua
-@@ -71,6 +71,10 @@ local PocketBook = Generic:extend{
+@@ -72,6 +72,10 @@ local PocketBook = Generic:extend{
      -- See https://github.com/koreader/koreader/issues/11033 for details.
      needs_orientation_sync_after_resume = false,
  
@@ -13,7 +13,7 @@ index ddc5da02d..6a4f7095d 100644
      -- Will be set appropriately at init
      isB288SoC = no,
  
-@@ -211,13 +215,23 @@ function PocketBook:init()
+@@ -212,13 +216,23 @@ function PocketBook:init()
              local ui = require("ui/uimanager")
              if ev.code == C.EVT_HIDE or ev.code == C.EVT_BACKGROUND then
                  ui:flushSettings()
@@ -39,7 +39,7 @@ index ddc5da02d..6a4f7095d 100644
                  if quasiSuspended then
                      quasiSuspended = false
                      return "Resume"
-@@ -361,6 +375,20 @@ function PocketBook:reboot()
+@@ -362,6 +376,20 @@ function PocketBook:reboot()
      inkview.iv_ipc_request(C.MSG_REBOOT, 1, nil, 0, 0)
  end
  
@@ -58,9 +58,9 @@ index ddc5da02d..6a4f7095d 100644
 +end
 +
  function PocketBook:initNetworkManager(NetworkMgr)
-     local function keepWifiAlive()
-         -- Make sure only one wifiKeepAlive is scheduled
-@@ -379,11 +407,31 @@ function PocketBook:initNetworkManager(NetworkMgr)
+     --- Returns the number of packets sent over the Wi-Fi interface, or nil if unavailable.
+     --- The interface is called eth0 on the PB635K3
+@@ -419,13 +447,33 @@ function PocketBook:initNetworkManager(NetworkMgr)
          end
      end
  
@@ -87,13 +87,15 @@ index ddc5da02d..6a4f7095d 100644
 +        local connected = inkview.NetConnect(nil) == C.NET_OK
 +        UIManager:nextTick(networkUIGuardExpire)
 +        if connected then
+             -- A new connection restarts the counters, and deserves a ping right away.
+             last_tx_packets = nil
              keepWifiAlive()
          else
 +            inkview.WiFiPower(0)
              logger.info("NetConnect failed")
          end
          if complete_callback then
-@@ -393,6 +441,7 @@ function PocketBook:initNetworkManager(NetworkMgr)
+@@ -435,6 +483,7 @@ function PocketBook:initNetworkManager(NetworkMgr)
  
      function NetworkMgr:turnOffWifi(complete_callback)
          inkview.NetDisconnect()

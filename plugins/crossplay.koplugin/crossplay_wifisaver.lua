@@ -2,19 +2,26 @@
 Wi-Fi off when it is not needed (PocketBook).
 
 On PocketBook, KOReader leaves Wi-Fi to the firmware ("the host system does things properly",
-NetworkListener:onSuspend acts only where KOReader manages Wi-Fi itself), but KOReader's own keep-alive
-(pocketbook/device.lua keepWifiAlive: inkview NetMgrPing every 30 s) resets the firmware's Wi-Fi power-off
-timer for as long as Wi-Fi is on. So once anything connects (Progress sync at a book open, wake or sleep,
-CrossPlay's jobs), Wi-Fi stays on, through sleep too. Device log, Dec 11 ET: 20 keep-alive pings during a
+NetworkListener:onSuspend acts only where KOReader manages Wi-Fi itself). Up to KOReader 463 its own keep-alive
+(pocketbook/device.lua keepWifiAlive: inkview NetMgrPing every 30 s) reset the firmware's Wi-Fi power-off
+timer for as long as Wi-Fi was on. So once anything connected (Progress sync at a book open, wake or sleep,
+CrossPlay's jobs), Wi-Fi stayed on, through sleep too. Device log, Dec 11 ET: 20 keep-alive pings during a
 10-minute sleep (22:06:31 -> 22:16:29). KOReader's own "Disable Wi-Fi connection when inactive" is not offered
-on PocketBook (no getNetworkInterfaceName), and its tx_packets test would count those pings as activity.
+on PocketBook (no getNetworkInterfaceName).
+Since upstream's #16589 (Dec 23, in nightly 464) the keep-alive pings only while packets move (more than 2 in 30 s),
+and the firmware switches an idle connection off itself, 60 to 90 s after the last ping. The saver stays: the few
+packets of a busy network are enough for a ping, the firmware does nothing about sleep, and a job that is quiet for a
+minute needs a ping of its own.
 
 Here:
   * sleep (the Suspend event; on PocketBook it also comes when KOReader goes to the background): Wi-Fi off,
     after the other Suspend handlers have run (Progress sync pushes first, or queues);
   * awake: every CHECK_S the bytes this reader sent on the Wi-Fi interface are read (/proc/net/dev); after
     IDLE_CHECKS quiet windows in a row (under IDLE_TX_BYTES each), with no CrossPlay job running, Wi-Fi off.
-    Real use (a sync, a download, browsing) sends far more than the firmware's pings.
+    Real use (a sync, a download, browsing) sends far more than the firmware's pings. While a job runs, each
+    check pings the firmware, so that it keeps the connection however quiet the job is;
+  * switched off by someone else (the firmware's own timer, or by hand): no longer counted as on, and the radio is
+    powered down, unless a job is running: then the firmware may still reconnect, and the checks go on.
 "Off" is KOReader's disableWifi (NetworkDisconnecting, so Progress sync pushes, then NetDisconnect) and then the
 radio's power (inkview WiFiPower(0), the counterpart of the WiFiPower(1) KOReader uses to switch it on).
 ]]
@@ -27,6 +34,8 @@ local WifiSaver = {
     IDLE_CHECKS = 2,            -- two quiet half-minutes after syncs/downloads finish
     IDLE_TX_BYTES = 4 * 1024,   -- per window; pings and DHCP stay far below, a sync or upload far above
     IDLE_RX_BYTES = 64 * 1024,  -- per window; campus LAN chatter stays below, any real download far above
+    on_since = nil,             -- when Wi-Fi came up, while it is counted as on
+    by_koreader = nil,          -- KOReader said it is switching Wi-Fi off (NetworkDisconnecting)
     holds = {},                 -- refcounted active-job holds (Sync Books, News, Updates, Log)
     force = nil,                -- tests: run off PocketBook
 }
@@ -196,17 +205,46 @@ local function iface(d)
     return w and w.iface or nil
 end
 
+--- Wi-Fi is not counted as on any more: the log line, with how long it was.
+local function ended(d, why)
+    local mins = WifiSaver.on_since and math.floor((d.now() - WifiSaver.on_since) / 60 + 0.5) or nil
+    WifiSaver.on_since = nil
+    logger.info(string.format("CrossPlay WIFI off: %s%s", why, mins and string.format(" (on %d min)", mins) or ""))
+end
+
+local function radioOff(d)
+    if d.inkview then pcall(function() d.inkview.WiFiPower(0) end) end
+end
+
 --- Switches Wi-Fi (and the radio) off. `why` goes in the log.
 function WifiSaver.off(why)
     local d = WifiSaver.deps()
     if not d.NetworkMgr:isWifiOn() then return false end
-    local mins = WifiSaver.on_since and math.floor((d.now() - WifiSaver.on_since) / 60 + 0.5) or nil
     WifiSaver.stopChecks()
-    d.NetworkMgr:disableWifi(function()
-        if d.inkview and d.inkview.WiFiPower then pcall(d.inkview.WiFiPower, 0) end
-    end)
-    logger.info(string.format("CrossPlay WIFI off: %s%s", why, mins and string.format(" (on %d min)", mins) or ""))
-    WifiSaver.on_since = nil
+    ended(d, why) -- first: disableWifi announces it, and onDisconnected must not take it for someone else's doing
+    d.NetworkMgr:disableWifi(function() radioOff(d) end)
+    return true
+end
+
+--- KOReader is about to switch Wi-Fi off (NetworkDisconnecting: the saver, or the menu).
+function WifiSaver.onDisconnecting()
+    WifiSaver.by_koreader = true
+end
+
+--- Wi-Fi is off: the NetworkDisconnected event, or a check that found it off. True when it was still counted as on,
+-- so when this was not the saver.
+function WifiSaver.onDisconnected()
+    local who = WifiSaver.by_koreader and "by hand" or "by the firmware"
+    WifiSaver.by_koreader = nil
+    if not WifiSaver.on_since then
+        WifiSaver.stopChecks()
+        return false
+    end
+    local d = WifiSaver.deps()
+    if WifiSaver.check_fn and d.busy() then return false end -- the checks go on, and pick a reconnection up
+    WifiSaver.stopChecks()
+    ended(d, who)
+    radioOff(d)
     return true
 end
 
@@ -239,11 +277,13 @@ function WifiSaver.startChecks()
     local function tick()
         WifiSaver.check_fn = nil
         local dd = WifiSaver.deps()
-        if not dd.NetworkMgr:isWifiOn() then WifiSaver.stopChecks() return end
+        local busy, on = dd.busy(), dd.NetworkMgr:isWifiOn()
+        if not on and not busy then WifiSaver.onDisconnected() return end
+        if busy and on and dd.inkview then pcall(function() dd.inkview.NetMgrPing() end) end
         local prev_net = WifiSaver.last_net
         local cur_net = WifiSaver.netBytes(dd.readFile("/proc/net/dev"), name)
         local off
-        WifiSaver.quiet, off = WifiSaver.step(prev_net, cur_net, WifiSaver.quiet, dd.busy())
+        WifiSaver.quiet, off = WifiSaver.step(prev_net, cur_net, WifiSaver.quiet, busy)
         WifiSaver.last_net = cur_net
         WifiSaver.last_tx = cur_net and cur_net.tx or nil
         if off then

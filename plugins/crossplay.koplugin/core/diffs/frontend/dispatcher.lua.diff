@@ -1,8 +1,8 @@
 diff --git a/frontend/dispatcher.lua b/frontend/dispatcher.lua
-index 720bcb10b..5aaf4acff 100644
+index e9a2a72b0..65ddcb367 100644
 --- a/frontend/dispatcher.lua
 +++ b/frontend/dispatcher.lua
-@@ -1284,10 +1284,12 @@ function Dispatcher:addSubMenu(caller, menu, location, settings)
+@@ -1286,10 +1286,12 @@ function Dispatcher:addSubMenu(caller, menu, location, settings)
          x = { [0] = _("left"), [1] = _("right") },
      }
      local function genPosMenuItem(axis, value)
@@ -16,7 +16,7 @@ index 720bcb10b..5aaf4acff 100644
                  if util.tableGetValue(actions, "settings", "anchor_quickmenu") then
                      return false
                  end
-@@ -1296,6 +1298,8 @@ function Dispatcher:addSubMenu(caller, menu, location, settings)
+@@ -1298,6 +1300,8 @@ function Dispatcher:addSubMenu(caller, menu, location, settings)
              end,
              radio = true,
              callback = function()

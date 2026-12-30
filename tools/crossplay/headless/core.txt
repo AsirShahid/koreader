@@ -4,4 +4,5 @@
 # Upstream builds each nightly for linux and for pocketbookhf from the same commit.
 # To move the Verta to a newer nightly: run the gates with CROSSPLAY_CORE=<that version> first, then change the
 # line below. The next release then brings that KOReader to the Verta.
-v2026.07.2-411-g0fddd7f_2026-12-12
+# moving from: v2026.07.2-411-g0fddd7f_2026-12-12
+v2026.07.2-464-g02980a8_2026-12-28

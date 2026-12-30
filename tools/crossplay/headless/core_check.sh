@@ -7,6 +7,10 @@
 # names its KOReader; core.sh names the one the suites run on (core.txt, or a CROSSPLAY_CORE in force). They must
 # be the same nightly. One of the release gates (release_gates.py), so a Verta that moved to another KOReader, or
 # gates run on another one, cannot pass for "tested on the Verta's".
+# A release that takes the Verta to a newer KOReader is the one exception, and core.txt has to say so by name:
+#   # moving from: v2026.07.2-411-g0fddd7f_2026-12-12
+# While that is what the Verta runs, the check passes and says which way it goes. Run the gates on the old one as well
+# (CROSSPLAY_CORE=<it>): a reader has the new plugins on the old KOReader when only the plugins of an update went in.
 # Where there is no such log (another checkout, the GitHub runner) the check passes and says it compared nothing.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -30,6 +34,12 @@ if [ -z "$device" ]; then
 fi
 if [ "$device" = "$suites" ]; then
     echo "CHECK the suites run on the Verta's KOReader                            PASS $suites (the Verta's start of $when)"
+    echo "CORE PASS"
+    exit 0
+fi
+moving=$(sed -n 's/^# moving from: *\([^ ]*\) *$/\1/p' "$HERE/core.txt" | head -1)
+if [ -n "$moving" ] && [ "$device" = "$moving" ]; then
+    echo "CHECK the suites run on the KOReader this release takes the Verta to     PASS $suites (from $device, as of $when)"
     echo "CORE PASS"
     exit 0
 fi

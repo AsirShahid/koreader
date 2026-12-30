@@ -1,6 +1,7 @@
 #!/bin/sh
-# Pure-logic tests for the download x4stats and news rules under KOReader's own LuaJIT (the cached linux nightly).
-#   tools/crossplay/x4stats/run_test.sh
+# The Wi-Fi saver's rules, and the saver with KOReader's PocketBook driver (the fork's device.lua) against a firmware
+# that switches idle Wi-Fi off by itself, under KOReader's own LuaJIT (the cached linux nightly).
+#   tools/crossplay/wifisaver/run_test.sh
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CACHE=${CROSSPLAY_CACHE:-$HOME/.cache/crossplay-headless}
@@ -10,4 +11,8 @@ if [ ! -x "$KO/luajit" ]; then
   exit 2
 fi
 cd "$KO"
-exec ./luajit -e "package.path = '$ROOT/plugins/crossplay.koplugin/?.lua;' .. package.path" "$ROOT/tools/crossplay/wifisaver/wifisaver_core_test.lua"
+P="package.path = '$ROOT/plugins/crossplay.koplugin/?.lua;' .. package.path"
+./luajit -e "$P" "$ROOT/tools/crossplay/wifisaver/wifisaver_core_test.lua" > /dev/null || {
+  ./luajit -e "$P" "$ROOT/tools/crossplay/wifisaver/wifisaver_core_test.lua"; exit 1; }
+DRIVER="$ROOT/frontend/device/pocketbook/device.lua" ./luajit -e "$P" "$ROOT/tools/crossplay/wifisaver/driver_idle_test.lua"
+exec ./luajit -e "$P" "$ROOT/tools/crossplay/wifisaver/wifisaver_core_test.lua"

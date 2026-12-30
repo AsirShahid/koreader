@@ -1363,9 +1363,13 @@ function CrossPlay:onSuspend()
     if self.settings.wifi_saver ~= false and WifiSaver.applies(require("device")) then pcall(WifiSaver.onSuspend) end
 end
 
+function CrossPlay:onNetworkDisconnecting()
+    pcall(WifiSaver.onDisconnecting)
+end
+
 function CrossPlay:onNetworkDisconnected()
     checkpoint(self, false)
-    pcall(WifiSaver.stopChecks)
+    pcall(WifiSaver.onDisconnected)
     pcall(Names.onNetwork, "down")
 end
 function CrossPlay:onResume()

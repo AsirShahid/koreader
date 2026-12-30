@@ -7,6 +7,6 @@
 # Remove a line when upstream has merged the fix, and delete the plugin workaround it replaced with it.
 #
 # module                     path                                      sha256 of upstream's file
-device/pocketbook/device     frontend/device/pocketbook/device.lua     da21dbb6e2b0bbf1ee0ff1138c031bb68735d9ac929ff47caafdbf8417fe1d60
-dispatcher                   frontend/dispatcher.lua                   ae5bd2e70a0f4155291df22c83c1381a77a6c66b36aa1b2575ede40ecc812108
+device/pocketbook/device     frontend/device/pocketbook/device.lua     7320586573e033b033aa32e789d12d70f35080f2557605143ffb62ce9f3cb3cb
+dispatcher                   frontend/dispatcher.lua                   e42b00acd37a7d3a97c264a88d2526c62578b3069bcaa4f007fbe8a58b68d569
 device/gesturedetector       frontend/device/gesturedetector.lua       eda71485de9e19b3487c71833e0d9b62a4cd56caa0d05b34a6256ccd1f5c6e34
