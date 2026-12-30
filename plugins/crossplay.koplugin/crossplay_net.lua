@@ -16,9 +16,23 @@ local url = require("socket.url")
 local Meter = require("crossplay_meter")
 local VERSION = require("crossplay_version")
 
-local Net = {
-    user_agent = "KOReader-CrossPlay/" .. VERSION,
-}
+local Net = {}
+
+--- The User-Agent CrossPlay sends. A colour screen adds " (screen=color)" (0.5.27, for the Kobo Libra Colour):
+-- reader-inbox then serves the colour editions of the AMBOSS books. A grayscale reader such as the Verta sends
+-- exactly what it sent before. Reads the device KOReader has already loaded and never loads one itself.
+-- @param device optional device table (tests); default package.loaded["device"]
+function Net.userAgent(device)
+    if device == nil then device = package.loaded["device"] end
+    local colour = false
+    if type(device) == "table" and type(device.hasColorScreen) == "function" then
+        local ok, has = pcall(device.hasColorScreen, device)
+        colour = ok and has == true
+    end
+    return "KOReader-CrossPlay/" .. VERSION .. (colour and " (screen=color)" or "")
+end
+
+Net.user_agent = Net.userAgent()
 
 --- Resolves a possibly relative URL against a base URL.
 function Net.absolute(base, ref)

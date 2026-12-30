@@ -306,3 +306,9 @@ The same plugins run on a Kobo. crossplay_device.lua gives a reader that is not 
 - Core updates: crossplay_updater.lua reads the reader's git-rev stamp (..._pocketbookhf, ..._kobo, ..._kobov5) and takes only koreader-ota.json, koreader-ota-kobo.json or koreader-ota-kobov5.json to match (tools/crossplay/headless/updater_platform_test.lua).
 - Upstream packages: tools/crossplay/core/fetch_upstream.sh fetches a nightly from build.koreader.rocks (checksum checked) or upstream's ota release, which keeps only its last three nightlies.
 - Kobo software: NickelMenu supports 4.x. On 5.x or the optional 6.0 beta use the kobov5 package and launch another way; KOReader on 6.0 has open reports of the battery reading 0% and the reader never sleeping.
+
+
+### Colour editions (0.5.27)
+
+crossplay_net.lua's User-Agent gains " (screen=color)" when the loaded device reports hasColorScreen (KoboMonza does; PB635 does not, so the Verta's User-Agent is unchanged). reader-inbox then serves the colour edition of an AMBOSS book (amboss-reader amboss_reader/colour_edition.py, books-colour/ beside books/, state/colour_editions.json) under the same id, path and url, with its own sha256 and size, and only while the edition was made from the grayscale file it would otherwise serve. Test: tools/crossplay/headless/net_colour_ua_test.lua.
+
