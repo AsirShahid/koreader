@@ -58,6 +58,11 @@ def jobs():
     for s in ["shelf_layout_ui_test", "sign_ui_test", "pomodoro_ui_test", "traintracks_ui_test", "wallpapers_fill_ui_test",
               "wallpapers_ui_test", "readingstats_ui_test", "calculator_ui_test"]:
         out.append(("shelf " + s, [str(RUN), str(T / "shelf/tests" / (s + ".lua")), str(W / s), "240"], {}))
+    # A Kobo Libra Colour's screen: the supplied set changed over to colour (and left gray on a gray screen), colour
+    # thumbnails; and the sleep screen over a page of a book, portrait and both landscapes, asleep and awake.
+    libra = {"KO_SCREEN_W": "1264", "KO_SCREEN_H": "1680"}
+    out.append(("shelf wallpapers_colour_ui_test", [str(RUN), str(T / "shelf/tests/wallpapers_colour_ui_test.lua"), str(W / "wallpapers_colour_ui_test"), "240"], libra))
+    out.append(("headless wallpaper_sleep_test", [str(RUN), str(T / "headless/wallpaper_sleep_test.lua"), str(W / "wallpaper_sleep_test"), "260"], libra))
     # Wikipedia: install over a local fake pack host (port 18118), the sizes between the essentials and everything
     # in portrait and turned, search, the held backspace, an article kept in place across a turn and a text size.
     # Uses the committed fixture packs.

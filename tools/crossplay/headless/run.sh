@@ -6,7 +6,8 @@
 # Runs on the KOReader the Verta runs (core.txt and core.sh beside this file: upstream's linux build of that
 # nightly, same Lua frontend as the pocketbookhf build, fetched once into $CROSSPLAY_CACHE, default
 # ~/.cache/crossplay-headless; CROSSPLAY_CORE=<version>|newest for another), makes a fresh KO_HOME with the plugins listed in
-# tools/crossplay/plugins.txt symlinked in, and runs KOReader at the Verta's 1072x1448 under Xvfb.
+# tools/crossplay/plugins.txt symlinked in, and runs KOReader at the Verta's 1072x1448 under Xvfb (KO_SCREEN_W and
+# KO_SCREEN_H for another reader's size, e.g. 1264 and 1680 for a Kobo Libra Colour).
 # TEST.lua runs 1.5 s after the UI is up (patch 2-harness.lua); it can call any KOReader API, take
 # screenshots with require("device").screen:shot(os.getenv("KO_SHOTS") .. "/name.png") and must end with
 # require("ui/uimanager"):quit(). Put an EPUB in $KO_HOME/books via KO_TEST_BOOK=/path/book.epub.
@@ -69,6 +70,8 @@ fi
 [ -n "${KO_TEST_BOOK:-}" ] && cp "$KO_TEST_BOOK" "$HOME_DIR/books/"
 
 DISP=${KO_DISPLAY:-:91}
+SW=${KO_SCREEN_W:-1072}
+SH=${KO_SCREEN_H:-1448}
 # Start Xvfb and wait until it says it is ready (-displayfd), up to 20 s. A fixed 0.5 s pause was too short
 # under the gates' load: KOReader then found no display ("Cannot initialize SDL: No available video device").
 # A display still held by a server that is going away (a previous run on the same number) is tried again for
@@ -76,7 +79,7 @@ DISP=${KO_DISPLAY:-:91}
 XRDY=$(mktemp)
 tries=0
 while :; do
-    Xvfb "$DISP" -screen 0 1072x1448x24 -nolisten tcp -displayfd 3 3>"$XRDY" > /dev/null 2>&1 &
+    Xvfb "$DISP" -screen 0 "${SW}x${SH}x24" -nolisten tcp -displayfd 3 3>"$XRDY" > /dev/null 2>&1 &
     XPID=$!
     i=0
     while [ ! -s "$XRDY" ] && kill -0 "$XPID" 2> /dev/null && [ $i -lt 200 ]; do sleep 0.1; i=$((i + 1)); done
@@ -89,7 +92,7 @@ done
 rm -f "$XRDY"
 set +e
 (cd "$KO" && DISPLAY=$DISP KO_HOME=$HOME_DIR KO_HARNESS=$TEST KO_SHOTS=$SHOTS CROSSPLAY_ROOT=$ROOT \
-  EMULATE_READER_W=1072 EMULATE_READER_H=1448 EMULATE_READER_DPI=300 SDL_AUDIODRIVER=dummy \
+  EMULATE_READER_W=$SW EMULATE_READER_H=$SH EMULATE_READER_DPI=300 SDL_AUDIODRIVER=dummy \
   timeout -k 10 "$TIMEOUT" ./reader.lua "$HOME_DIR/books" 2>&1)
 rc=$?
 kill "$XPID" 2> /dev/null

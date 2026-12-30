@@ -1975,6 +1975,12 @@ function ButtonShortcuts:init()
     pcall(Core.watchSensor, require("device"))
     local ok, err = pcall(Core.installSleepAction, require("device"))
     if not ok then logger.err("ButtonShortcuts sleep setup failed:", err) end
+    -- Where KOReader draws the sleep screen, the Wallpapers pictures are drawn as on the Verta: see-through over
+    -- the page, the screen not turned (wallpaper_sleep.lua).
+    local okw, errw = pcall(function()
+        if not hasCap("direct_boot_lock", require("device")) then require("wallpaper_sleep").install() end
+    end)
+    if not okw then logger.err("ButtonShortcuts wallpaper sleep screen setup failed:", errw) end
     local okt, errt = pcall(function()
         local Device = require("device")
         Core.applyTouchDefault(Device)

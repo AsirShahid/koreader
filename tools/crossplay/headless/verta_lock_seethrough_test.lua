@@ -16,6 +16,8 @@ local Png = require('ffi/png')
 local plugin = require('apps/filemanager/filemanager').instance.buttonshortcuts
 local Core = plugin.Core
 local Screen = Device.screen
+-- The Verta's screen is gray (the emulator's is colour): it gets the gray files of the supplied set.
+Device.hasColorScreen = function() return false end
 local failed = 0
 local function check(name, ok, extra)
     io.stderr:write(string.format('CHECK %-66s %s %s\n', name, ok and 'PASS' or 'FAIL', extra or ''))

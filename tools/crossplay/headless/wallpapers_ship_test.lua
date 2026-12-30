@@ -8,6 +8,11 @@ local function check(name, ok, extra)
     if not ok then failed = failed + 1 end
 end
 
+-- The emulator has a colour screen; the gray set is what a gray one (the Verta) gets.
+local Device = require("device")
+local hasColorScreen = Device.hasColorScreen
+Device.hasColorScreen = function() return false end
+
 UIManager:scheduleIn(1.5, function()
     local Ship = require("shelf/items/wallpapers/ship")
     local Sleep = require("shelf/items/wallpapers/sleep")
@@ -172,6 +177,48 @@ UIManager:scheduleIn(1.5, function()
     for y=0,1071 do if cat:getPixel(0,y):getColorRGB32().alpha > 127 then edge = edge + 1 end end
     check("Peeking Cat: enters flush at the left edge", edge > 600, tostring(edge))
     cat:free()
+    -- The colour files (crossplay/colour): full size for a Kobo Libra Colour, same transparency rules, and really
+    -- in colour. A picture without a colour source has none and the gray file stands in.
+    local gray_only = { ["Pokemon 13 Pikachu.png"] = true, ["Peeking Cat.png"] = true, ["Humpback Whale.png"] = true }
+    local bad, count, bytes = {}, 0, 0
+    for _i, f in ipairs(Ship.files) do
+        local po = false
+        for _j, name in ipairs(Ship.PORTRAIT_ONLY) do if name == f then po = true end end
+        for _j, spec in ipairs({ { "", 1264, 1680 }, not po and { "wide/", 1680, 1264 } or nil }) do
+            local path = src .. "/colour/" .. spec[1] .. f
+            local size = lfs.attributes(path, "size")
+            if gray_only[f] then
+                if size then bad[#bad + 1] = spec[1] .. f .. " (not expected)" end
+            elseif not size then
+                bad[#bad + 1] = spec[1] .. f .. " (missing)"
+            else
+                count, bytes = count + 1, bytes + size
+                local im = RI:renderImageFile(path, false)
+                local n, colour, clear, soft = 0, 0, 0, 0
+                if im:getWidth() ~= spec[2] or im:getHeight() ~= spec[3] then bad[#bad + 1] = spec[1] .. f .. " (size)" end
+                for y = 0, im:getHeight() - 1, 7 do
+                    for x = 0, im:getWidth() - 1, 7 do
+                        local c = im:getPixel(x, y):getColorRGB32()
+                        n = n + 1
+                        if c.alpha == 0 then
+                            clear = clear + 1
+                        elseif c.alpha ~= 255 then
+                            soft = soft + 1
+                        elseif math.max(c.r, c.g, c.b) - math.min(c.r, c.g, c.b) > 40 then
+                            colour = colour + 1
+                        end
+                    end
+                end
+                im:free()
+                if clear / n < 0.02 or soft > 0 or colour / n < 0.01 then
+                    bad[#bad + 1] = string.format("%s%s (clear %.3f soft %d colour %.3f)", spec[1], f, clear / n, soft, colour / n)
+                end
+            end
+        end
+    end
+    check("colour files: full size, see-through, in colour", #bad == 0, count .. " files " .. table.concat(bad, "; "))
+    check("colour files: under 6 MB together", bytes < 6 * 1024 * 1024, tostring(bytes))
+    Device.hasColorScreen = hasColorScreen
     os.execute("rm -rf '" .. base .. "'")
     if failed == 0 then
         io.stderr:write("WALLPAPERS SHIP PASS\n")
