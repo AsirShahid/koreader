@@ -59,7 +59,10 @@ if [ -f "$ROOT/plugins/crossplay.koplugin/core/fixes.txt" ] && [ -L "$CP" ] \
   rm -f "$CP"
   cp -r "$ROOT/plugins/crossplay.koplugin" "$CP"
   : > "$CP/.harness-core"
-  "$ROOT/tools/crossplay/core/stage.sh" "$CP" "$KO" > /dev/null
+  # CROSSPLAY_CORE_PARTIAL=1: a reader whose KOReader is older than the one the fixes were made on (only the plugins
+  # of an update went in). The fixes are staged unchecked, and the loader uses those that apply, as it does there.
+  if [ -n "${CROSSPLAY_CORE_PARTIAL:-}" ]; then "$ROOT/tools/crossplay/core/stage.sh" "$CP" > /dev/null
+  else "$ROOT/tools/crossplay/core/stage.sh" "$CP" "$KO" > /dev/null; fi
   [ -n "${KO_NO_CORE_SHIM:-}" ] || cp "$ROOT/plugins/crossplay.koplugin/core/1-crossplay-core.lua" \
     "$ROOT/plugins/crossplay.koplugin/core/8-crossplay-exit.lua" "$HOME_DIR/patches/"
 fi

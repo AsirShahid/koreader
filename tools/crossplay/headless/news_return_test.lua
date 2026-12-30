@@ -91,6 +91,9 @@ local function tapX(screen)
     return "called"
 end
 
+-- A home folder of the test's own: without one Bookshelf looks through the whole home directory of the machine.
+if not G_reader_settings:readSetting("home_dir") then G_reader_settings:saveSetting("home_dir", os.getenv("KO_HOME") .. "/books") end
+
 -- A real post: Josh Lloyd's feed through the real News downloader (as lloyd_epub_test).
 local root = os.getenv("CROSSPLAY_ROOT")
 local fh = assert(io.open(root .. "/tools/crossplay/news/feeds/lloyd-2026-12-12.xml", "rb"))

@@ -189,9 +189,23 @@ local function flashes(obs) local n = {} for _, p in ipairs(obs.panel) do if p.m
 local function histstr(h) local t = {} for i, v in ipairs(h) do t[i] = tostring(v) end return table.concat(t, ",") end
 local function lastText(obs) local m = obs.texts[1] or "" return (m:gsub("^%d+:%d+:%d+[^:]*: ", "")) end
 
+-- KOReader 464 (#16604) holds InkView's sleep mode off itself while a task is due within 5 s, so a toast's own timer
+-- keeps the reader awake there: the bug below is gone without the guard, and the guard's hold changes nothing in what
+-- InkView is told when a task (the script's own next step) is due anyway.
+local upstream_holds = UIManager._hw_standby_allowed ~= nil
+local function heldThenReleased(o)
+    local h = histstr(o.hist)
+    return h == "false,true" or (upstream_holds and h == "true")
+end
+
 -- 1. Before the guard: the reader sleeps with the toast on the page (the report).
 local function stuck(label, act, battery_pct)
     sc("before the guard, " .. label, { battery = battery_pct, act = act, observe = function(o)
+        if upstream_holds then
+            check(label .. " (before, KOReader's own hold): the toast cleared by itself", o.shown == 0 and not o.pending, "toasts " .. o.shown)
+            check(label .. " (before, KOReader's own hold): nothing was refreshed at a close", #flashes(o) == 0)
+            return
+        end
         check(label .. " (before): the toast is still up when the reader sleeps", o.shown == 1, "toasts " .. o.shown)
         check(label .. " (before): its close timer has not run (the clock stands still asleep)", o.pending)
         check(label .. " (before): the reader slept " .. string.format("%.1f", o.awake) .. " s after the touch, less than the toast's 2 s",
@@ -214,7 +228,7 @@ local function clears(label, act, opts)
         local f = flashes(o)
         check(label .. ": the strip was refreshed in the flashing mode at the close", #f >= 1 and f[1].at >= 1.9 and f[1].w > 100
             and f[1].y < 400, #f >= 1 and string.format("flashui %dx%d at y=%d, %.2f s", f[1].w, f[1].h, f[1].y, f[1].at) or "none")
-        check(label .. ": standby held while the toast was up, released after it", histstr(o.hist) == "false,true", histstr(o.hist))
+        check(label .. ": standby held while the toast was up, released after it", heldThenReleased(o), histstr(o.hist))
         check(label .. ": no hold is left over", o.held == 0, tostring(o.held))
         if opts.text then check(label .. ": the toast said " .. tostring(opts.text), lastText(o):find(opts.text) ~= nil, lastText(o)) end
     end })
@@ -329,7 +343,7 @@ sc("a touch closes the toast early", { act = function()
     UIManager:close(t) -- as a second close (the timer, or a second tap) would
 end, observe = function(o)
     check("early close: held count is back to zero, never below", o.held == 0, tostring(o.held))
-    check("early close: standby released once", histstr(o.hist) == "false,true", histstr(o.hist))
+    check("early close: standby released once", heldThenReleased(o), histstr(o.hist))
 end })
 
 -- In a book: the user's bottom-left tap is a Dispatcher action sent to the book, which has the CrossPlay toggle.
