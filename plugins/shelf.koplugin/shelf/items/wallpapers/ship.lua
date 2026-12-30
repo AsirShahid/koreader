@@ -29,7 +29,8 @@ local Ship = {}
 -- 8: Pikachu is the full portrait scaled down and centred in landscape (ears and hands kept, no painted parts).
 -- 9: the drawn tail extension returns at the scaled size.
 -- 10: Peeking Cat starts flush at the left edge (was 24 px in).
-Ship.VERSION = 10
+-- 11: colour Charizard vs Blastoise is the artist's own file, untouched (our cut had made Blastoise see-through).
+Ship.VERSION = 11
 
 Ship.files = {
     "Pokemon 1 Bulbasaur.png",

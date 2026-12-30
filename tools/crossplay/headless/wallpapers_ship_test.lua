@@ -191,6 +191,8 @@ UIManager:scheduleIn(1.5, function()
                 if size then bad[#bad + 1] = spec[1] .. f .. " (not expected)" end
             elseif not size then
                 bad[#bad + 1] = spec[1] .. f .. " (missing)"
+            elseif f == "Pokemon 14 Charizard vs Blastoise.png" then
+                count, bytes = count + 1, bytes + size -- the artist's own file, in its own size: checked below
             else
                 count, bytes = count + 1, bytes + size
                 local im = RI:renderImageFile(path, false)
@@ -217,6 +219,28 @@ UIManager:scheduleIn(1.5, function()
         end
     end
     check("colour files: full size, see-through, in colour", #bad == 0, count .. " files " .. table.concat(bad, "; "))
+    -- The artist's own file: Blastoise solid and blue, the sky mostly clear (it keeps a faint paper tint).
+    do
+        local Lock = require("verta_lock")
+        local path = src .. "/colour/Pokemon 14 Charizard vs Blastoise.png"
+        local im = RI:renderImageFile(path, false)
+        local function px(x, y) return im:getPixel(x, y):getColorRGB32() end
+        local leg, sky = px(463, 560), px(343, 146)
+        check("colour Charizard vs Blastoise: Blastoise solid and blue, sky see-through",
+            leg.alpha == 255 and leg.b > leg.r + 20 and px(343, 500).alpha == 255 and sky.alpha < 128,
+            string.format("%d,%d,%d,%d sky %d", leg.r, leg.g, leg.b, leg.alpha, sky.alpha))
+        im:free()
+        local over, how = Lock.overlayPicture(path, 1264, 1680, false)
+        check("... and the sleep screen draws it over the page", over ~= nil, tostring(how))
+        if over and os.getenv("WP_SHOT") then
+            local BB = require("ffi/blitbuffer")
+            local page = BB.new(1264, 1680, BB.TYPE_BBRGB32)
+            page:fill(BB.COLOR_WHITE)
+            for y = 60, 1600, 60 do page:paintRect(60, y, 1140, 8, BB.COLOR_BLACK) end
+            page:pmulalphablitFrom(over, 0, 0, 0, 0, 1264, 1680)
+            page:writePNG(os.getenv("WP_SHOT"))
+        end
+    end
     check("colour files: under 6 MB together", bytes < 6 * 1024 * 1024, tostring(bytes))
     Device.hasColorScreen = hasColorScreen
     os.execute("rm -rf '" .. base .. "'")
