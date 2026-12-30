@@ -1165,6 +1165,107 @@ local function addRadsTab(bs)
     G_reader_settings:flush()
 end
 
+-- A class cut's minutes describe the edition, not how much the reader has read.
+-- Bookshelf drops its optional progress line on short rows, so reserve a separate
+-- column. Only article rows get one; never change the page layout shared by rows.
+local function installArticleStatus()
+    local LR, confirm = hookModule("amboss.list_status", "lib/bookshelf_list_row", { "new" })
+    if not LR then return end
+    confirm()
+    if LR.amboss_status then return end
+    local Screen = require("device").screen
+    local Font = require("ui/font")
+    local Text = require("ui/widget/textwidget")
+    local Center = require("ui/widget/container/centercontainer")
+    local Frame = require("ui/widget/container/framecontainer")
+    local Geom = require("ui/geometry")
+    local function copy(src)
+        local dst = {}
+        for k, v in pairs(src) do dst[k] = v end
+        return dst
+    end
+    local function statusOf(item)
+        if item.source_kind == "amboss" or item.source_kind == "rads" then
+            return item.raw_status or item.status, item.book_pct
+        end
+        local fp = type(item.filepath) == "string" and item.filepath or ""
+        if not item.source_kind and fp:find("/AMBOSS/", 1, true) and not fp:find("/AMBOSS/Radiology/", 1, true)
+                and lfs.attributes(fp, "mode") == "file" then
+            -- A single-row refresh replaces source fields with Bookshelf's generic
+            -- record. Read its own sidecar just as makeBookRecord does.
+            local info = Store.inspectLocalBook(fp)
+            return info.raw_status, info.percent
+        end
+    end
+    local function label(item)
+        local status, pct = statusOf(item)
+        pct = tonumber(pct) or 0
+        if item.status == "finished" or status == "complete" or status == "completed" or status == "finished" then return _("Finished"), "done" end
+        if item.status == "abandoned" or status == "abandoned" or status == "on_hold" then return _("On hold"), "hold" end
+        if item.status == "reading" or status == "reading" or pct > 0.01 then
+            return string.format(_("Reading %d%%"), math.min(99, math.max(0, math.floor(100 * pct + 0.5)))), "reading"
+        end
+        return _("Unread"), "unread"
+    end
+    local original = LR.new
+    LR.new = function(opts, ...)
+        local item, layout = opts and opts.item, opts and opts.layout
+        if not (item and layout and layout.text_w and item.filepath) or item.is_folder or item.is_bulk_download then
+            return original(opts, ...)
+        end
+        -- Bookshelf refreshes just one row on Home. Its new local record no longer
+        -- carries source_kind, so recognize that article by its path as well.
+        if item.source_kind ~= "amboss" and not (not item.source_kind and item.filepath:find("/AMBOSS/", 1, true)
+                and not item.filepath:find("/AMBOSS/Radiology/", 1, true)) then return original(opts, ...) end
+        local text, kind = label(item)
+        -- The author line is short and has free space at its right edge. Put
+        -- the status there, so long titles keep the full width they had before.
+        local source_lines = layout.lines or opts.lines
+        local second = type(source_lines) == "table" and source_lines[2]
+        local second_template = type(second) == "table" and second.template
+        if type(second_template) == "string" and second_template ~= ""
+                and not second_template:find("%spacer", 1, true) and not second_template:find("%bar", 1, true) then
+            local o = copy(opts)
+            o.layout = copy(layout)
+            local lines = copy(source_lines)
+            lines[2] = copy(second)
+            lines[2].template = second_template .. " %spacer [b]" .. text .. "[/b]"
+            o.layout.lines, o.lines = lines, lines
+            return original(o, ...)
+        end
+        local max_width = math.min(Screen:scaleBySize(94), math.floor(layout.text_w * 0.40))
+        local height = math.min(Screen:scaleBySize(21), layout.content_h)
+        local border = kind == "done" and math.max(1, Screen:scaleBySize(1)) or 0
+        local active = kind == "reading"
+        local ink, paper = LR.ROW_FG, LR.ROW_BG
+        if active then ink, paper = paper, ink end
+        local word
+        for size = 13, 8, -1 do
+            word = Text:new{ text = text, face = Font:getFace("cfont", size), bold = kind ~= "unread",
+                padding = 0, fgcolor = ink }
+            local d = word:getSize()
+            if d.w <= max_width - 2 * border - Screen:scaleBySize(8) and d.h <= height - 2 * border then break end
+            word:free(); word = nil
+        end
+        if not word then return original(opts, ...) end
+        -- Take only the room the words need: long class titles stay whole on the Verta.
+        local width = math.min(max_width, word:getSize().w + 2 * border + Screen:scaleBySize(10))
+        local o = copy(opts)
+        o.layout = copy(layout)
+        o.layout.text_w = layout.text_w - width
+        local row = original(o, ...)
+        local group = row[1] and row[1][1] and row[1][1][1]
+        if not group then word:free(); return row end
+        group[#group + 1] = Frame:new{
+            margin = 0, padding = 0, bordersize = border, color = ink, background = paper,
+            radius = Screen:scaleBySize(4),
+            Center:new{ dimen = Geom:new{ w = width - 2 * border, h = height - 2 * border }, word },
+        }
+        return row
+    end
+    LR.amboss_status = true
+end
+
 function BS.register(ui)
     BS.ui = ui or BS.ui
     local bs = ui and ui.bookshelf
@@ -1191,6 +1292,7 @@ function BS.register(ui)
         return false
     end
     report("ok")
+    installArticleStatus()
     BS.applyOneTimeSetup()
     BS.applyViewDefault()
     BS.applyRowsDefault()

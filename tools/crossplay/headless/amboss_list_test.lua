@@ -616,4 +616,47 @@ step(1, function()
     check("Continue: Bookshelf displays the ordered unfinished rows", names == "Zebra,Foxtrot,Alpha", names)
 end)
 
+-- The Verta's compact rows can show only a title. The minutes in a class
+-- cut are not progress. Verify the three states in the actual lecture list.
+local function checkStates(orientation)
+    clearNotices(); shelf = top()
+    shot("11-status-" .. orientation)
+    for _, label in ipairs({ "Unread", "Reading 42%", "Finished" }) do
+        check(orientation .. ": visible, uncut status " .. label, shown(shelf, label) == "whole")
+    end
+    for _, title in ipairs({ "Hypersensitivity reactions (class cut, 12 of 13 min)",
+            "Asthma (class cut, 12 of 28 min)", "Contact dermatitis (class cut, 4 of 11 min)" }) do
+        check(orientation .. ": full title " .. title, shown(shelf, title) == "whole", tostring(shown(shelf, title)))
+    end
+    for _i, bookmark in ipairs(shelf._page_items or {}) do
+        if bookmark.title and bookmark.title:find("Asthma", 1, true) then check(orientation .. ": reading data agrees with label", bookmark.status == "reading" and math.abs(bookmark.book_pct - 0.42) < 0.01) end
+    end
+end
+step(0.6, function()
+    local plan = Store.loadPlan()
+    local matches = {}
+    for i, name in ipairs({ "Hypersensitivity reactions (class cut, 12 of 13 min)",
+            "Asthma (class cut, 12 of 28 min)", "Contact dermatitis (class cut, 4 of 11 min)" }) do
+        local id = ({ "B", "A", "U" })[i]
+        local art = plan.articles[id] or {book_id=id, relpath="AMBOSS/Fixture/Unread.epub", delivered=true}
+        if i == 3 then assert(io.open(Store.booksDir() .. "/" .. art.relpath, "wb")):close() end
+        art.title, art.course, art.block = name, "BMD", "Unit 1"
+        plan.articles[id] = art
+        matches[i] = {eid=id, book_id=id, title=name, relpath=art.relpath, delivered=true, tentative=i==3, exam_weight=4-i}
+    end
+    plan.all_sessions = {{lecture_id="allergy", date="2026-12-11", title="Allergy and Allergic Diseases",
+        course="BMD", block="Unit 1", matches=matches}}
+    plan.this_week = plan.all_sessions
+    Store.savePlan(plan)
+    shelf:_selectChip("amboss"); shelf:_rebuild()
+end)
+step(1, function() shelf:_expandOpdsNav(itemNamed(shelf, "This week")) end)
+step(1, function() shelf:_expandOpdsNav(itemNamed(shelf, "Allergy and Allergic Diseases")) end)
+step(1, function()
+    checkStates("landscape")
+    require("crossplay_corner").rotateLibrary(shelf, -1)
+    UIManager:setDirty("all", "full"); UIManager:forceRePaint()
+end)
+step(1.5, function() checkStates("portrait") end)
+
 run(1)

@@ -266,6 +266,12 @@ step(4, function()
     check("[X] no last page exposed on exit", exposed == 0, tostring(exposed))
     exposed = 0
     shot("02-after-finishing")
+    local finished, unread = false, false
+    walk(shelf, function(t)
+        if t.text == "Finished" then finished = true end
+        if t.text == "Unread" then unread = true end
+    end)
+    check("the rendered list distinguishes finished and unread", finished and unread)
     local pct, st = sidecar(ONE)
     info(string.format("article one's settings: percent_finished %.3f, status %s; the shelf draws: %s; the list was drawn again %d time(s)",
         pct, tostring(st), percents(shelf), redraws))
@@ -316,7 +322,13 @@ step(2, function()
 end)
 step(4, function()
     if not backOnList("Home at the middle", false) then return end
+    for _i, rec in ipairs(shelf._page_items or {}) do
+        info("row " .. tostring(rec.title) .. " status=" .. tostring(rec.status) .. " pct=" .. tostring(rec.book_pct) .. " source=" .. tostring(rec.source_kind))
+    end
     shot("03-home-at-half")
+    local reading = false
+    walk(shelf, function(t) if t.text == string.format("Reading %.0f%%", half * 100) then reading = true end end)
+    check("Home updates the visible reading label on the parked article", reading)
     local drawn = percents(shelf)
     info("the shelf draws: " .. drawn)
     check("its row says 50% at once (Bookshelf's own repaint of the book it was sent Home from)",
