@@ -38,6 +38,14 @@ Installer.HASH_SLICE = 8 * 1024 * 1024
 Installer.RETRY_WAITS = { 2, 5, 10, 20, 30, 60 }
 -- A slice is never smaller than this when a retry shrinks it (see Job:retryLater).
 Installer.MIN_CHUNK = 256 * 1024
+-- A step works on the card no longer than this before the screen gets to read the touches again (Asir, Dec 30: "Stop
+-- button in the wiki app isn't working").
+Installer.SLICE_S = 0.15
+-- A request in the background that has not ended by then is given up and tried again: past every wait of its own.
+Installer.REQUEST_S = 150
+
+local ok_socket, socket = pcall(require, "socket")
+local clock = ok_socket and socket.gettime or os.clock
 
 local function log(...)
     local ok, logger = pcall(require, "logger")
@@ -58,6 +66,7 @@ function Installer.new(opts)
         timeout = opts.timeout or { 15, 60 },
         retry_waits = opts.retry_waits or Installer.RETRY_WAITS,
         min_chunk = opts.min_chunk or Installer.MIN_CHUNK,
+        background = opts.background, -- requests of a job in a subprocess (see Installer:answer)
         now = opts.now or os.time,
     }, Installer)
 end
@@ -107,6 +116,44 @@ function Installer:plainGet(url, req)
         end
     end
     return "too many redirects"
+end
+
+--- A job's request: code, headers and body. With `background` it runs in a subprocess and this returns nil until the
+-- answer is there: the job's step says "working", the screen reads the touches and asks again. The body is held in
+-- memory; past `cap` bytes the host is sending something else than was asked for, and the code says "too much data".
+function Installer:answer(job, url, headers, cap)
+    local function run()
+        local body, size = {}, 0
+        local function sink(chunk)
+            if chunk and #chunk > 0 then
+                size = size + #chunk
+                if size > cap then return nil, "too much data" end
+                body[#body + 1] = chunk
+            end
+            return 1
+        end
+        local code, reply = self:get(url, { sink = sink, headers = headers,
+            sink_factory = function() body, size = {}, 0 return sink end })
+        return code == nil and "no answer" or code, reply, table.concat(body)
+    end
+    if not self.background then return run() end
+    local r = job.request
+    if not r then
+        r = require("shelf/lib/bgrequest").start(run, { max_s = Installer.REQUEST_S })
+        if not r then return run() end
+        job.request = r
+        return nil
+    end
+    if not r:poll() then return nil end
+    job.request = nil
+    if not r.results then return r.err end
+    return unpack(r.results, 1, r.results.n)
+end
+
+-- Stop, for either job: what is on its way is ended now, not when it has arrived.
+local function stopJob(job)
+    job.stop_requested = true
+    if job.request then job.request:kill() job.request = nil end
 end
 
 --- GET a small text. Returns the body, or nil and a sentence.
@@ -453,8 +500,9 @@ end
 
 --- Removes what was kept for other builds of the pack in `folder` (Pack:fetchedPath). A newer pack installed
 -- over an older one numbers its blocks differently, so those files can never be read again. Only the folders
--- under <folder>/fetched that are not `keep` are touched. Returns how many builds were dropped.
-function Installer.dropOtherBuilds(folder, keep)
+-- under <folder>/fetched that are not `keep` are touched. Returns how many builds were dropped. `checkpoint` is
+-- called after every file, so the walk can yield (Job:tidySlice).
+function Installer.dropOtherBuilds(folder, keep, checkpoint)
     local ok, lfs = pcall(require, "libs/libkoreader-lfs")
     local root = folder .. "/fetched"
     if not ok or lfs.attributes(root, "mode") ~= "directory" then return 0 end
@@ -469,6 +517,7 @@ function Installer.dropOtherBuilds(folder, keep)
             lfs.rmdir(path)
         else
             os.remove(path)
+            if checkpoint then checkpoint() end
         end
     end
     local others = {}
@@ -535,15 +584,32 @@ end
 
 --- A part that has arrived holds every block of its range, so the blocks fetched one at a time for it (an article
 -- opened with Wi-Fi on, the medicine articles) are on the card twice: this removes them. Returns how many.
-function Installer.dropFetchedOfPart(folder, m, shard_index)
+-- The folders are listed and only what is in them is removed. Until 0.6.5 every number of the part (some 17,000) was
+-- tried as a file name, and looking for a name that is not there reads the whole folder on a FAT card: 94 s to 4 min
+-- 16 s after each part on the Libra, with the screen dead (device log, Dec 30), for 92 to 1,994 files.
+function Installer.dropFetchedOfPart(folder, m, shard_index, checkpoint)
     local s = m.shards[shard_index + 1]
     if not s or not s.first_block or not s.blocks then return 0 end
     local lfs_ok, lfs = pcall(require, "libs/libkoreader-lfs")
     local root = folder .. "/fetched/" .. Pack.fetchedKeyOf(m)
     if not lfs_ok or lfs.attributes(root, "mode") ~= "directory" then return 0 end
+    local first, last = s.first_block, s.first_block + s.blocks - 1
     local n = 0
-    for b = s.first_block, s.first_block + s.blocks - 1 do
-        if os.remove(string.format("%s/%d/%d.blk", root, math.floor(b / 1000), b)) then n = n + 1 end
+    for bucket = math.floor(first / 1000), math.floor(last / 1000) do
+        local dir = root .. "/" .. bucket
+        if lfs.attributes(dir, "mode") == "directory" then
+            local names = {}
+            for name in lfs.dir(dir) do
+                local b = tonumber(name:match("^(%d+)%.blk$"))
+                if b and b >= first and b <= last then names[#names + 1] = name end
+            end
+            for _i, name in ipairs(names) do
+                if os.remove(dir .. "/" .. name) then n = n + 1 end
+                if checkpoint then checkpoint() end
+            end
+            lfs.rmdir(dir) -- only when nothing of the next part is in it
+        end
+        if checkpoint then checkpoint() end
     end
     return n
 end
@@ -643,14 +709,46 @@ function Job:fail(message)
     return "error"
 end
 
-function Job:stop()
-    self.stop_requested = true
-end
+Job.stop = stopJob
 
---- Seconds the screen should wait before the next step: what is left of a retry's wait, else 0.
+--- Seconds the screen should wait before the next step: what is left of a retry's wait, a moment while a request is on
+-- its way and there is nothing to tidy meanwhile, else 0.
 function Job:delay()
+    if self.request then return self.tidy and 0 or 0.1 end
     if not self.wait_until then return 0 end
     return math.max(0, self.wait_until - self.inst.now())
+end
+
+--- Work on the card that nothing waits for: fn(checkpoint) runs in slices while the next part is on its way, and what
+-- is left of it before the copy ends.
+function Job:tidyLater(fn)
+    self.tidy = self.tidy or {}
+    self.tidy[#self.tidy + 1] = coroutine.create(function()
+        fn(function() if clock() >= self.tidy_until then coroutine.yield() end end)
+    end)
+end
+
+--- One slice of it. Returns false when there is none.
+function Job:tidySlice()
+    local co = self.tidy and self.tidy[1]
+    if not co then return false end
+    self.tidy_until = clock() + Installer.SLICE_S
+    local ok, err = coroutine.resume(co)
+    if not ok then log("install: tidying ended with an error:", tostring(err)) end
+    if coroutine.status(co) == "dead" then
+        table.remove(self.tidy, 1)
+        if #self.tidy == 0 then self.tidy = nil end
+    end
+    return true
+end
+
+--- The part holds every block of its range: the ones kept for it one at a time are on the card twice now.
+function Job:dropFetched(step)
+    if step.kind ~= "shard" or not step.shard then return end
+    self:tidyLater(function(checkpoint)
+        local n = Installer.dropFetchedOfPart(self.folder, self.m, step.shard, checkpoint)
+        if n > 0 then log("install: dropped", n, "blocks fetched one at a time for", step.file) end
+    end)
 end
 
 --- Can a second try of the same slice help? A timeout, a connection that dropped, a host that is busy or
@@ -685,11 +783,7 @@ function Job:finishFile(step)
     self.done_bytes = self.done_bytes + step.bytes
     self.idx = self.idx + 1
     self.phase, self.attempt, self.part_size, self.hash = nil, 0, 0, nil
-    if step.kind == "shard" and step.shard then
-        -- The part holds every block of its range: the ones kept for it one at a time are on the card twice now.
-        local ok, n = pcall(Installer.dropFetchedOfPart, self.folder, self.m, step.shard)
-        if ok and n and n > 0 then log("install: dropped", n, "blocks fetched one at a time for", step.file) end
-    end
+    self:dropFetched(step)
 end
 
 -- Hashes `path` in slices; returns true when finished (self.hash_hex set).
@@ -699,11 +793,15 @@ function Job:hashSlice(path, size)
         if not self.hash.fh then return nil, "unreadable" end
     end
     local H = self.hash
-    local want = math.min(Installer.HASH_SLICE, size - H.pos)
-    local piece = want > 0 and H.fh:read(want) or ""
-    if want > 0 and (not piece or #piece ~= want) then H.fh:close() self.hash = nil return nil, "short read" end
-    if #piece > 0 then H.h:update(piece) end
-    H.pos = H.pos + #piece
+    local deadline, stop_at = clock() + Installer.SLICE_S, math.min(H.pos + Installer.HASH_SLICE, size)
+    while H.pos < stop_at do
+        local want = math.min(1024 * 1024, stop_at - H.pos)
+        local piece = H.fh:read(want)
+        if not piece or #piece ~= want then H.fh:close() self.hash = nil return nil, "short read" end
+        H.h:update(piece)
+        H.pos = H.pos + want
+        if clock() >= deadline then break end
+    end
     self.hashed = H.pos
     if H.pos >= size then
         H.fh:close()
@@ -737,11 +835,15 @@ function Job:step()
     local step = self.plan.steps[self.idx]
     if not step then
         -- Every part is on the card: the manifest goes last.
-        if not writeAtomic(self.folder .. "/manifest.json", self.m.text) then
-            return self:fail("Could not write the manifest to the card.")
+        if not self.manifest_written then
+            if not writeAtomic(self.folder .. "/manifest.json", self.m.text) then
+                return self:fail("Could not write the manifest to the card.")
+            end
+            self.manifest_written = true
+            -- Articles kept one at a time for a pack this one replaced can no longer be read: drop them.
+            self:tidyLater(function(checkpoint) Installer.dropOtherBuilds(self.folder, Pack.fetchedKeyOf(self.m), checkpoint) end)
         end
-        -- Articles kept one at a time for a pack this one replaced can no longer be read: drop them.
-        pcall(Installer.dropOtherBuilds, self.folder, Pack.fetchedKeyOf(self.m))
+        if self:tidySlice() then return "working" end
         self.status = "done"
         self.message = "Wikipedia is ready."
         log("install done:", string.format("%d bytes", self.bytes_total))
@@ -751,6 +853,7 @@ function Job:step()
     local part = path .. ".part"
 
     if step.action == "skip" then
+        self:dropFetched(step) -- what a Stop left of it
         self.done_bytes = self.done_bytes + step.bytes
         self.idx = self.idx + 1
         return "working"
@@ -784,20 +887,12 @@ function Job:step()
         -- The body is held in memory (one chunk) and written only once the status says it is the piece we asked
         -- for: an error page must never land in the part file. A host that ignores Range and starts sending the
         -- whole file trips the cap and is reported, not buffered.
-        local body, size, cap = {}, 0, (last - first + 1) + 64 * 1024
-        local function sink(chunk)
-            if chunk and #chunk > 0 then
-                size = size + #chunk
-                if size > cap then return nil, "too much data" end
-                body[#body + 1] = chunk
-            end
-            return 1
+        local code, _headers, data = inst:answer(self, Installer.partUrl(self.m, self.m.url, step),
+            { Range = string.format("bytes=%d-%d", first, last), ["Accept-Encoding"] = "identity" }, (last - first + 1) + 64 * 1024)
+        if code == nil then
+            self:tidySlice()
+            return "working"
         end
-        local url = Installer.partUrl(self.m, self.m.url, step)
-        local code = inst:get(url, {
-            sink = sink,
-            headers = { Range = string.format("bytes=%d-%d", first, last), ["Accept-Encoding"] = "identity" },
-        })
         if code == 200 and first > 0 then
             -- The host ignored the range and sent the whole file: start the part over from it.
             os.remove(part)
@@ -820,7 +915,6 @@ function Job:step()
             end
             return self:fail("The connection dropped while copying " .. step.file .. ", and " .. self.failures .. " tries did not get through. What arrived is kept; start again to continue.")
         end
-        local data = table.concat(body)
         local written = #data
         if written > 0 then
             local fh = io.open(part, have > 0 and "ab" or "wb")
@@ -1037,9 +1131,10 @@ function MJob:fail(message)
     return "error"
 end
 
-function MJob:stop() self.stop_requested = true end
+MJob.stop = stopJob
 
 function MJob:delay()
+    if self.request then return 0.1 end
     if not self.wait_until then return 0 end
     return math.max(0, self.wait_until - self.inst.now())
 end
@@ -1143,6 +1238,7 @@ function MJob:step()
         self.wait_until, self.retrying, self.message = nil, nil, ""
         self.changed = true
     end
+    if self.arrived then return self:keepArrived() end
     local inst = self.inst
     local batch = self:nextBatch()
     if not batch then
@@ -1152,26 +1248,14 @@ function MJob:step()
         self:close()
         return "done"
     end
-    local pack = self.pack
     local ranges = {}
     for _i, r in ipairs(batch.ranges) do ranges[#ranges + 1] = r[1] .. "-" .. r[2] end
-    local want = batch.bytes
     -- A host that ignores Range would send the whole part (268 MB): stop at what was asked for, and the multipart
     -- framing (a boundary, two headers and a blank line a range, under 250 bytes).
-    local limit = want + #ranges * 250 + 2048
-    local got, n = {}, 0
-    local function sink(chunk)
-        if chunk then
-            n = n + #chunk
-            if n > limit then return nil, "the pack's host sent more than was asked for" end
-            got[#got + 1] = chunk
-        end
-        return 1
-    end
-    self.requests = self.requests + 1
-    local code, headers = inst:get(self.urls[batch.shard], { sink = sink,
-        sink_factory = function() got, n = {}, 0 return sink end,
-        headers = { Range = "bytes=" .. table.concat(ranges, ",") } })
+    if not self.request then self.requests = self.requests + 1 end
+    local code, headers, body = inst:answer(self, self.urls[batch.shard], { Range = "bytes=" .. table.concat(ranges, ",") },
+        batch.bytes + #ranges * 250 + 2048)
+    if code == nil then return "working" end
     if code ~= 206 then
         if code == 200 then return self:fail("The pack's host does not send parts of a file, so the medicine articles cannot be fetched.") end
         if code == 404 or code == 410 then return self:fail("This pack is no longer on the pack's host.") end
@@ -1182,17 +1266,25 @@ function MJob:step()
         if type(code) == "number" then return self:fail("The pack's host answered " .. code .. ".") end
         return self:fail("The connection dropped while fetching the medicine articles, and " .. self.failures .. " tries did not get through. What arrived is kept; start again to continue.")
     end
-    local parts, why = Installer.parseRanges(headers, table.concat(got))
+    local parts, why = Installer.parseRanges(headers, body)
     if not parts then
         -- A body cut short is a connection that dropped; a host that answers in another shape is not asked again.
         if why == "the download was cut short" and self:retryLater("cut short") then return "working" end
         return self:fail(why .. ".")
     end
-    -- Each wanted block that lies whole inside a received range is checked and kept.
-    local kept, last_dir = 0, nil
-    for _i, item in ipairs(batch.blocks) do
+    self.arrived = { blocks = batch.blocks, parts = parts, bytes = #body, at = 1, kept = 0 }
+    return self:keepArrived()
+end
+
+--- Each wanted block that lies whole inside a received range is checked and kept. A request brings a hundred or more,
+-- each a file of its own, so they are written in slices; a Stop in between keeps the ones that are written.
+function MJob:keepArrived()
+    local inst, pack, arrived = self.inst, self.pack, self.arrived
+    local deadline = clock() + Installer.SLICE_S
+    while arrived.at <= #arrived.blocks do
+        local item = arrived.blocks[arrived.at]
         local rec = item.rec
-        for _j, p in ipairs(parts) do
+        for _j, p in ipairs(arrived.parts) do
             local a, b, data = p[1], p[2], p[3]
             if rec.offset >= a and rec.offset + rec.csize - 1 <= b then
                 local frame = data:sub(rec.offset - a + 1, rec.offset - a + rec.csize)
@@ -1201,7 +1293,7 @@ function MJob:step()
                 end
                 -- The first block of every request is decoded with the pack's dictionary: a host that has rebuilt
                 -- the pack serves other blocks at these places, and the check says so before any is kept.
-                if kept == 0 then
+                if arrived.kept == 0 then
                     local okd, raw = pcall(pack.zstd.decompress, pack.dict, frame, rec.usize)
                     if not (okd and raw) then
                         return self:fail("What the pack's host sent is not this build of the pack (it was rebuilt). Nothing wrong was kept.")
@@ -1209,7 +1301,7 @@ function MJob:step()
                 end
                 local path = pack:fetchedPath(rec.block)
                 local dir = path:gsub("/[^/]*$", "")
-                if dir ~= last_dir then mkdirs(dir) last_dir = dir end
+                if dir ~= arrived.dir then mkdirs(dir) arrived.dir = dir end
                 local fh = io.open(path, "wb")
                 local ok = fh and fh:write(frame)
                 if fh then fh:close() end
@@ -1221,13 +1313,16 @@ function MJob:step()
                 self.done[item.i] = true
                 self.blocks_done = self.blocks_done + 1
                 self.done_bytes = self.done_bytes + rec.csize
-                kept = kept + 1
+                arrived.kept = arrived.kept + 1
                 break
             end
         end
+        arrived.at = arrived.at + 1
+        if clock() >= deadline and arrived.at <= #arrived.blocks then return "working" end
     end
-    self.transferred = self.transferred + n
-    if kept == 0 then
+    self.arrived = nil
+    self.transferred = self.transferred + arrived.bytes
+    if arrived.kept == 0 then
         -- Answered 206 and gave none of the blocks asked for: do not ask for the same thing for ever.
         if self:retryLater("no block in the answer") then return "working" end
         return self:fail("The pack's host did not send the blocks asked for.")

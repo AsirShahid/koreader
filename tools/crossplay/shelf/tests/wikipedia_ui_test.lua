@@ -47,6 +47,7 @@ Cls.pack_host = BASE .. "/"
 Cls.chunk = 16000
 
 local S
+local STOP_PART, STOP_T0, STOP_BEATS
 local NOT_YET, BASE_000, READ_AT, READ_PAGE, SEVEN_FIT
 local FOUND, LOG0, OTHER, LOOK_T0
 local function waitFor(cond) if not cond() then return "wait" end end
@@ -254,6 +255,36 @@ H.run({
         H.check("what arrived is kept as a part file", part ~= nil and part >= 32000 and part < 110000, part)
         H.check("no manifest yet", Pack.fileSize(CARD .. "/manifest.json") == nil)
         H.shot("wk-04-stopped")
+        -- A host that takes 6 s over a slice: the screen goes on answering, and Stop ends the request at once (Asir,
+        -- Dec 30: "Stop button in the wiki app isn't working").
+        curl("/test/delay?prefix=dict.zst&seconds=6")
+        STOP_PART = part
+        H.press("Continue")
+        STOP_T0, STOP_BEATS = require("socket").gettime(), 0
+        local function beat()
+            STOP_BEATS = STOP_BEATS + 1
+            if STOP_BEATS < 1000 then UIManager:scheduleIn(0.1, beat) end
+        end
+        UIManager:scheduleIn(0.1, beat)
+    end },
+    { 1.5, function()
+        local took = require("socket").gettime() - STOP_T0
+        H.check("the screen goes on while a slice is on its way", took < 3 and STOP_BEATS >= 8, string.format("%.1f s, %d beats", took, STOP_BEATS))
+        H.check("the copy is running", S.inst.stage == "copy" and S.inst.job.status == "working")
+        STOP_T0 = require("socket").gettime()
+        H.press("Stop")
+    end },
+    { 0.4, function()
+        local took = require("socket").gettime() - STOP_T0
+        H.check("Stop answers in the middle of a slice", S.inst.stage == "failed" and S.inst.job.status == "stopped" and took < 1.5,
+            string.format("%s after %.1f s", tostring(S.inst.stage), took))
+        H.check("nothing of the slice was kept", Pack.fileSize(CARD .. "/dict.zst.part") == STOP_PART, Pack.fileSize(CARD .. "/dict.zst.part"))
+        STOP_BEATS = 1000
+        curl("/test/delay?prefix=dict.zst&seconds=0")
+    end },
+    { 1.5, function()
+        local ok, Bg = pcall(require, "shelf/lib/bgrequest")
+        H.check("no process of it is left behind", ok and #Bg.left == 0, ok and #Bg.left)
         H.press("Continue")
     end },
     { 0.5, function()

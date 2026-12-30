@@ -812,7 +812,8 @@ function Wikipedia:installInit(failed_pack)
 end
 
 function Wikipedia:installer()
-    return Installer.new{ root = self.root, host = self.pack_host, chunk = self.chunk }
+    -- background: the copy's requests never hold the screen, so Stop and Back answer at once.
+    return Installer.new{ root = self.root, host = self.pack_host, chunk = self.chunk, background = true }
 end
 
 --- The installer for the two small lookups of the install screen (the pack list, a pack's manifest): short waits, as
@@ -1137,6 +1138,7 @@ end
 function Wikipedia:onCloseWidget()
     self:stopMedicineScan()
     self.lookup_gen = (self.lookup_gen or 0) + 1 -- a lookup that comes back after this has nothing to put back
+    if self.inst and self.inst.job then self.inst.job:stop() end -- a request still on its way ends with the screen
     self:installHold(false)
     return GameScreen.onCloseWidget(self)
 end
@@ -1156,7 +1158,8 @@ function Wikipedia:installTick()
             -- Once a second, and at once when a retry starts or ends (the line under the bar changes).
             local changed = job.changed
             job.changed = nil
-            if now ~= inst.painted_at or changed then
+            -- While a request is on its way nothing on the screen changes: no refresh of the panel for it.
+            if (now ~= inst.painted_at and not job.request) or changed then
                 inst.painted_at = now
                 self:refreshBody()
             end

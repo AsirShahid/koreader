@@ -744,6 +744,35 @@ do
     rest = assert(inst:start(m, "all", ""))
     T.eq(run(rest, 5000), "done", "part 2 arrives")
     T.ok(not kept(21) and not kept(22) and not kept(25), "and then those are gone too")
+
+    -- Only what is in the folders is removed, in slices, and a Stop in between leaves the rest for the next start
+    -- (Asir, Dec 30: "Stop button in the wiki app isn't working": 17,000 names were tried after each part, up to
+    -- 4 min 16 s with the screen dead).
+    fresh()
+    inst = fakeInstaller({ chunk = 2 * 1024 * 1024 })
+    T.eq(run(assert(inst:start(m, I.MEDICINE, "")), 3000), "done", "the medicine blocks are on the card once more")
+    local real_remove, tried = os.remove, 0
+    os.remove = function(path) if path:find("/fetched/", 1, true) then tried = tried + 1 end return real_remove(path) end
+    local slice_s = I.SLICE_S
+    I.SLICE_S = 0
+    inst = fakeInstaller({ chunk = 40000 })
+    rest = assert(inst:start(m, "all", ""))
+    local guard = 0
+    while not (tried > 0) and guard < 5000 do rest:step() guard = guard + 1 end
+    T.eq(tried, 1, "one step removes one file when its time is up")
+    rest:stop()
+    T.eq(rest:step(), "stopped", "Stop answers in the middle of it")
+    local left = 0
+    for _i, b in ipairs({ 11, 12, 13, 17, 21, 22, 25 }) do if kept(b) then left = left + 1 end end
+    T.eq(left, 6, "the others are still there")
+    inst = fakeInstaller({ chunk = 40000 })
+    rest = assert(inst:start(m, "all", ""))
+    T.eq(run(rest, 5000), "done", "the next start ends")
+    os.remove = real_remove
+    I.SLICE_S = slice_s
+    T.eq(tried, 7, "each file is removed once and no other name is tried")
+    T.ok(not kept(11) and not kept(17) and not kept(21) and not kept(25), "nothing is on the card twice")
+    T.eq(#inst.requests, 0, "and nothing was downloaded for it")
     local whole = assert(P.open(CARD .. "/wikipedia", ""))
     assert(whole:warm())
     local raw = whole:readBlock(17)
