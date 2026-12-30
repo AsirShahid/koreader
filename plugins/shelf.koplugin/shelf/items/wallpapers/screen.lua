@@ -226,6 +226,7 @@ function Wallpapers:setup()
     self.page = 1
     self.choosing = false
     self.thumbs = {}
+    self.colour = Ship.colour(self.env) -- thumbnails in colour, and the colour files of the supplied set
     self.selected_session = false
     self.sheet = nil
     self.notice = nil
@@ -233,6 +234,7 @@ function Wallpapers:setup()
     self.view = "grid"
     Sleep.mkdirs(self.env, self.paths.library)
     Sleep.sweepPartFiles(self.env, self.paths)
+    if self.colour then self:dropGrayThumbs() end
     self.shipped = Ship.install(self.env, self.paths)
     self:computeWarning()
     self:scan()
@@ -469,7 +471,59 @@ end
 
 function Wallpapers:thumbPath(name, bw, bh)
     local size = fileSize(self.paths.library .. "/" .. name)
-    return string.format("%s/%s.%d.%dx%d.png", self.paths.thumbs, name, size, bw, bh)
+    return string.format("%s/%s.%d.%dx%d%s.png", self.paths.thumbs, name, size, bw, bh, self.colour and ".c" or "")
+end
+
+--- Gray thumbnails from before a colour screen showed them in colour (their names lack the ".c").
+function Wallpapers:dropGrayThumbs()
+    if lfs.attributes(self.paths.thumbs, "mode") ~= "directory" then return end
+    local old = {}
+    for f in lfs.dir(self.paths.thumbs) do
+        if f:sub(-4) == ".png" and f:sub(-6) ~= ".c.png" then old[#old + 1] = f end
+    end
+    for _i, f in ipairs(old) do os.remove(self.paths.thumbs .. "/" .. f) end
+end
+
+--- A library file as a BlitBuffer in the screen's colour order, or nil. On a BGR screen (a colour Kobo) only
+--- MuPDF decodes into that order; lodepng and KOReader's JPEG reader would swap red and blue.
+local function decodeColour(path)
+    local RenderImage = require("ui/renderimage")
+    if Device:hasBGRFrameBuffer() then
+        local f = io.open(path, "rb")
+        if not f then return nil end
+        local data = f:read("*a")
+        f:close()
+        return data and #data > 0 and RenderImage:renderImageDataWithMupdf(data, #data) or nil
+    end
+    return RenderImage:renderImageFile(path, false)
+end
+
+--- The colour thumbnail of `name` that fits bw x bh (from the thumbs folder `path`, else made), or nil.
+--- Clear areas come out white, as in the gray thumbnails.
+function Wallpapers:colourThumb(name, path, bw, bh)
+    if lfs.attributes(path, "mode") == "file" then
+        local bb = decodeColour(path)
+        if bb then return bb end
+    end
+    local src = decodeColour(self.paths.library .. "/" .. name)
+    if not src then return nil end
+    local w, h = src:getWidth(), src:getHeight()
+    local flat = Blitbuffer.new(w, h, Blitbuffer.TYPE_BBRGB24)
+    flat:fill(Blitbuffer.COLOR_WHITE)
+    local kind = src:getType()
+    if kind == Blitbuffer.TYPE_BB8A or kind == Blitbuffer.TYPE_BBRGB32 then
+        flat:pmulalphablitFrom(src, 0, 0, 0, 0, w, h)
+    else
+        flat:blitFrom(src, 0, 0, 0, 0, w, h)
+    end
+    src:free()
+    local s = math.min(1, bw / w, bh / h)
+    local bb = require("ui/renderimage"):scaleBlitBuffer(flat,
+        math.max(1, math.floor(w * s + 0.5)), math.max(1, math.floor(h * s + 0.5)), true)
+    Sleep.mkdirs(self.env, self.paths.thumbs)
+    -- the second argument turns a BGR buffer back into the RGB a PNG holds
+    if pcall(bb.writePNG, bb, path .. ".part", Device:hasBGRFrameBuffer()) then os.rename(path .. ".part", path) end
+    return bb
 end
 
 --- A gray image of any library file, or nil. PNG goes through lodepng; the rest through RenderImage.
@@ -500,6 +554,12 @@ function Wallpapers:thumbFor(name, bw, bh)
         return cached.bb or nil
     end
     local path = self:thumbPath(name, bw, bh)
+    if self.colour then
+        local bb = self:colourThumb(name, path, bw, bh)
+        if cached and cached.bb then cached.bb:free() end
+        self.thumbs[name] = { bw = bw, bh = bh, size = size, bb = bb or false }
+        return bb
+    end
     local img
     if lfs.attributes(path, "mode") == "file" then img = Convert.loadPng(path) end
     if not img then

@@ -4,8 +4,9 @@ The Wallpapers set that comes with CrossPlay, kept up to date when the reader st
 The app copies the set into the library when it is opened, and the sleep screen reads copies of the chosen
 pictures. After an update that changes the set, a reader who goes straight back to a book would go on seeing
 the pictures from before until the app was opened. This runs once per start from the shelf plugin: when
-Wallpapers has been used on this reader (its set marker is there) and the set version moved, the changed
-pictures are copied in and the chosen copies refreshed. A reader who never opened Wallpapers is left alone.
+Wallpapers has been used on this reader (its set marker is there) and the set version moved, or a colour screen
+still holds the gray files, the changed pictures are copied in and the chosen copies refreshed. A reader who
+never opened Wallpapers is left alone.
 
     WallpaperUpdate.refresh([root])  -> how many pictures were copied in (0 when nothing to do)
 ]]--
@@ -28,11 +29,11 @@ function WallpaperUpdate.refresh(root)
     if not root then return 0 end
     local paths = Sleep.paths(root)
     local have = Ship.installed(paths)
-    if not have or have == Ship.VERSION then return 0 end
     local lfs = require("libs/libkoreader-lfs")
     local env = { root = root, settings = G_reader_settings, lfs = lfs }
+    if not have or Ship.current(env, paths) then return 0 end
     local n = Ship.install(env, paths)
-    if Ship.installed(paths) == Ship.VERSION then
+    if Ship.current(env, paths) then
         logger.info(string.format("wallpapers: set %s to %s at start, %d picture(s) copied in",
             tostring(have), tostring(Ship.VERSION), n))
     end

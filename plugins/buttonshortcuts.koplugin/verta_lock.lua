@@ -59,8 +59,32 @@ end
 -- orientation the reader is held in (never turned), for ImageWidget to blend over the page.
 Lock.SEE_THROUGH_MIN = 0.02 -- share of sampled pixels that must be clear for "see-through"
 
-local function isKey(c)
-    return math.abs(c.r - 0x80) <= 3 and math.abs(c.g - 0x80) <= 3 and math.abs(c.b - 0x40) <= 3
+-- A colour Kobo's framebuffer is BGR: KOReader has MuPDF decode into that order (red and blue change places in
+-- the buffer), while its own JPEG and GIF readers do not, and show those files with the two swapped. So on such a
+-- screen every picture goes through MuPDF. Elsewhere (the Verta) this is RenderImage:renderImageFile as before.
+local function bgr()
+    local ok, Device = pcall(require, 'device')
+    return ok and Device.hasBGRFrameBuffer ~= nil and Device:hasBGRFrameBuffer() == true
+end
+
+function Lock.decode(path)
+    local RenderImage = require('ui/renderimage')
+    if bgr() then
+        local f = io.open(path, 'rb')
+        if f then
+            local data = f:read('*a')
+            f:close()
+            local image = data and #data > 0 and RenderImage:renderImageDataWithMupdf(data, #data)
+            if image then return image end
+        end
+    end
+    return RenderImage:renderImageFile(path, false)
+end
+
+local function isKey(c, swapped)
+    local r, b = c.r, c.b
+    if swapped then r, b = b, r end
+    return math.abs(r - 0x80) <= 3 and math.abs(c.g - 0x80) <= 3 and math.abs(b - 0x40) <= 3
 end
 
 --- Shares of a sample grid that are transparent (alpha below half) and key coloured.
@@ -68,11 +92,12 @@ local function clearShares(bb)
     local w, h = bb:getWidth(), bb:getHeight()
     local stride = math.max(1, math.floor(math.min(w, h) / 64))
     local n, clear, keyed = 0, 0, 0
+    local swapped = bgr()
     for y = 0, h - 1, stride do
         for x = 0, w - 1, stride do
             local c = bb:getPixel(x, y):getColorRGB32()
             n = n + 1
-            if c.alpha < 128 then clear = clear + 1 elseif isKey(c) then keyed = keyed + 1 end
+            if c.alpha < 128 then clear = clear + 1 elseif isKey(c, swapped) then keyed = keyed + 1 end
         end
     end
     return clear / n, keyed / n
@@ -166,7 +191,7 @@ function Lock.overlayPicture(path, w, h, keyed)
     if picture_cache.stamp == stamp then return picture_cache.image, picture_cache.how end
     if opaque_seen[stamp] then return nil end
     local RenderImage = require('ui/renderimage')
-    local src = RenderImage:renderImageFile(path, false)
+    local src = Lock.decode(path)
     if not src then return nil end
     local clear, key = clearShares(src)
     local use_key = keyed or key >= Lock.SEE_THROUGH_MIN
@@ -181,10 +206,11 @@ function Lock.overlayPicture(path, w, h, keyed)
         local sw, sh = src:getWidth(), src:getHeight()
         local out = BB.new(sw, sh, BB.TYPE_BBRGB32)
         local none = BB.ColorRGB32(0, 0, 0, 0)
+        local swapped = bgr()
         for y = 0, sh - 1 do
             for x = 0, sw - 1 do
                 local c = src:getPixel(x, y):getColorRGB32()
-                if isKey(c) then out:setPixel(x, y, none) else out:setPixel(x, y, c) end
+                if isKey(c, swapped) then out:setPixel(x, y, none) else out:setPixel(x, y, c) end
             end
         end
         src:free()
@@ -233,7 +259,7 @@ end
 -- framed print in landscape). Every picture drawn here keeps the rotation.
 function Lock.fillPicture(path, w, h)
     local RenderImage = require('ui/renderimage')
-    local ok, src = pcall(RenderImage.renderImageFile, RenderImage, path, false)
+    local ok, src = pcall(Lock.decode, path)
     if not ok or not src then return nil end
     if src:getType() ~= BB.TYPE_BBRGB32 then
         local rgb = BB.new(src:getWidth(), src:getHeight(), BB.TYPE_BBRGB32)
