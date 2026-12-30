@@ -38,6 +38,7 @@ end
 local function finish()
     -- "checks; failed": the release gate counts the script's one total line, not each start's.
     io.stderr:write(string.format("STATSMERGE %s %s (%d checks; %d failed)\n", PHASE, failed == 0 and "PASS" or "FAIL", checks, failed))
+    UIManager:unsetRunForeverMode()
     UIManager:quit()
 end
 
@@ -245,6 +246,9 @@ local function phaseSweep()
     end)
 end
 
+-- The open phase closes a book with no library under it. KOReader ends when no window is left, and only a toast that
+-- happened to be up kept it alive until the next step, so now and then the second start found nothing to fold.
+UIManager:setRunForeverMode()
 if PHASE == "sweep" then
     phaseSweep()
 else
