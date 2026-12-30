@@ -97,7 +97,7 @@ function ReaderPaging:onReaderReady()
     self:setupTouchZones()
      -- Statistics plugin updates the footer later, if enabled
     if not (self.ui.statistics and self.ui.statistics.settings.is_enabled) then
-        self.view.footer:onUpdateFooter()
+        self.view.footer:maybeUpdateFooter() -- all, initial update
     end
 end
 
@@ -819,6 +819,16 @@ function ReaderPaging:genPageStatesFromTop(top_page_state, blank_area, offset)
     -- which will trigger the drawing of next page leaving part of current
     -- page undrawn. This should also be true for generating from bottom.
     if offset.y < 0 then offset.y = 0 end
+    -- Skip the pages we scroll past entirely, and apply what's left of the offset to the next one.
+    local to_page_end = top_page_state.page_area.y + top_page_state.page_area.h - top_page_state.visible_area.y
+    while offset.y >= to_page_end do
+        local next_page = self.ui.document:getNextPage(top_page_state.page)
+        if next_page == 0 then break end -- end of document reached
+        offset.y = math.max(offset.y - to_page_end - self.view.page_gap.height, 0)
+        self:_gotoPage(next_page, "scrolling")
+        top_page_state = self:getNextPageState(blank_area:copy(), Geom:new())
+        to_page_end = top_page_state.page_area.h
+    end
     self:updateTopPageState(top_page_state, blank_area, offset)
     local page_states = {}
     if top_page_state.visible_area.h > 0 then
@@ -832,7 +842,10 @@ function ReaderPaging:genPageStatesFromTop(top_page_state, blank_area, offset)
         if blank_area.h > 0 then
             current_page = self.ui.document:getNextPage(current_page)
             if current_page == 0 then break end -- end of document reached
-            self:_gotoPage(current_page, "scrolling")
+            -- Skip _gotoPage when already on current_page to avoid its direct footer repaint.
+            if current_page ~= self.current_page then
+                self:_gotoPage(current_page, "scrolling")
+            end
             state = self:getNextPageState(blank_area, Geom:new())
             table.insert(page_states, state)
         end
@@ -843,6 +856,16 @@ end
 function ReaderPaging:genPageStatesFromBottom(bottom_page_state, blank_area, offset)
     -- scroll up offset should always be less than 0
     if offset.y > 0 then offset.y = 0 end
+    -- Same as in genPageStatesFromTop, in the other direction.
+    local to_page_start = bottom_page_state.visible_area.y + bottom_page_state.visible_area.h - bottom_page_state.page_area.y
+    while -offset.y >= to_page_start do
+        local prev_page = self.ui.document:getPrevPage(bottom_page_state.page)
+        if prev_page == 0 then break end -- start of document reached
+        offset.y = math.min(offset.y + to_page_start + self.view.page_gap.height, 0)
+        self:_gotoPage(prev_page, "scrolling")
+        bottom_page_state = self:getPrevPageState(blank_area:copy(), Geom:new())
+        to_page_start = bottom_page_state.page_area.h
+    end
     -- find out number of pages need to be removed from current view
     self:updateBottomPageState(bottom_page_state, blank_area, offset)
     local page_states = {}
@@ -927,9 +950,10 @@ function ReaderPaging:onScrollPageRel(page_diff, no_page_turn)
         local blank_area = Geom:new()
         blank_area:setSizeTo(self.view.visible_area)
         local overlap = self.overlap
+        local to_page_end = last_page_state.page_area.y + last_page_state.page_area.h - last_visible_area.y
         local offset = Geom:new{
             x = 0,
-            y = last_visible_area.h - overlap
+            y = math.min(last_visible_area.h, to_page_end) - overlap
         }
         self.view.page_states = self:genPageStatesFromTop(last_page_state, blank_area, offset)
     elseif page_diff < 0 then
@@ -1083,7 +1107,7 @@ function ReaderPaging:onGotoPageRel(diff, no_page_turn)
     if self.current_page == prev_page then
         -- Page number haven't changed when panning inside a page,
         -- but time may: keep the footer updated
-        self.view.footer:onUpdateFooter(self.view.footer_visible)
+        self.view.footer:maybeUpdateFooter({ "time", "additional_content" })
     end
 
     -- signal panning update
@@ -1126,7 +1150,7 @@ function ReaderPaging:_gotoPage(number, orig_mode)
     if number == self.current_page or not number then
         -- update footer even if we stay on the same page (like when
         -- viewing the bottom part of a page from a top part view)
-        self.view.footer:onUpdateFooter(self.view.footer_visible)
+        self.view.footer:maybeUpdateFooter({ "time", "additional_content" })
         return true
     end
     if number > self.number_of_pages then

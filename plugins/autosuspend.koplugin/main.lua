@@ -156,6 +156,11 @@ if Device:isKindle() then
             UIManager:scheduleIn(default_kindle_t1_timeout_reset_seconds, self.kindle_task)
         else
             if self:_enabled() then
+                -- Never re-queue in the past: if the auto-suspend deadline passed without suspending
+                -- (e.g., powerd ignored it), a non-positive delay would spin in UIManager:_checkTasks.
+                if kindle_t1_reset_seconds <= 0 then
+                    kindle_t1_reset_seconds = default_kindle_t1_timeout_reset_seconds
+                end
                 logger.dbg("AutoSuspend: scheduling next t1 timeout check in", kindle_t1_reset_seconds)
                 UIManager:scheduleIn(kindle_t1_reset_seconds, self.kindle_task)
             end
@@ -716,7 +721,7 @@ function AutoSuspend:onNetworkConnecting()
     -- with some extra breathing room.
     -- If the connection attempt fails (in which case we get neither a NetworkConnected nor a NetworkDisconnected event),
     -- the subsequent checks are in the usual `self.auto_standby_timeout_seconds`.
-    self:_start_standby(time.s(60))
+    self:_start_standby(60)
 end
 
 function AutoSuspend:onNetworkDisconnected()

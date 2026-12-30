@@ -434,6 +434,13 @@ function EpubDownloadBackend:createEpub(epub_path, html, url, include_images, me
     local processImg = function(img_tag)
         local src = img_tag:match([[src="([^"]*)"]])
         if src == nil or src == "" then
+            -- An <img> in a <picture> may have only a srcset: use its first URL.
+            local srcset_url = img_tag:match([[%ssrcset="[%s,]*([^%s"]+)]])
+            if srcset_url then
+                src = srcset_url:gsub(",+$", "")
+            end
+        end
+        if src == nil or src == "" then
             logger.dbg("no src found in ", img_tag)
             return nil
         end
@@ -698,11 +705,11 @@ function EpubDownloadBackend:createEpub(epub_path, html, url, include_images, me
             end,
             on_success = function(task, content)
                 -- Images do not need to be compressed, so spare some cpu cycles
-                local no_compression = true
-                if task.img.mimetype == "image/svg+xml" then -- except for SVG images (which are XML text)
-                    no_compression = false
+                if task.img.mimetype ~= "image/svg+xml" then -- except for SVG images (which are XML text)
+                    epub:setZipCompression("store")
                 end
-                epub:addFileFromMemory("OEBPS/"..task.img.imgpath, content, no_compression, mtime)
+                epub:addFileFromMemory("OEBPS/"..task.img.imgpath, content, mtime)
+                epub:setZipCompression("deflate")
             end,
             on_failure = function(task, err)
                 logger.info("failed fetching:", task.img.src, err)

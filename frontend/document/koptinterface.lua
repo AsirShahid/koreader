@@ -827,11 +827,30 @@ function KoptInterface:getNativeTextBoxesFromScratch(doc, pageno)
             y1 = page_size.h,
         }
         local kc = self:createContext(doc, pageno, bbox)
-        kc:setZoom(1.0)
+        -- libk2pdfopt only keeps what is between 10x10 and 300x100 pixels. This would drop most long words on pages
+        -- scanned in high resolution, and most short ones in PDFs (72 dpi): scale the page so that words usually fit.
+        -- (The height of a usual page is what matters: there may be two side by side, or a very tall one.)
+        local page_height = math.min(page_size.h, page_size.w * 1.5)
+        kc:setZoom(1700 / page_height)
         local page = doc._document:openPage(pageno)
         page:getPagePix(kc, doc.render_mode, doc.configurable.background_cleanup)
-        local boxes, nr_word = kc:getNativeWordBoxes("src", 0, 0, page_size.w, page_size.h)
+        -- Use the actual size, as asking for a single pixel more would abort.
+        local w, h = kc.src.width, kc.src.height
+        local boxes, nr_word = kc:getNativeWordBoxes("src", 0, 0, w, h)
         if boxes then
+            local scale_x, scale_y = page_size.w / w, page_size.h / h
+            if scale_x ~= 1 or scale_y ~= 1 then
+                local function scaleBox(box)
+                    box.x0, box.x1 = math.floor(box.x0 * scale_x), math.ceil(box.x1 * scale_x)
+                    box.y0, box.y1 = math.floor(box.y0 * scale_y), math.ceil(box.y1 * scale_y)
+                end
+                for _, line in ipairs(boxes) do
+                    scaleBox(line)
+                    for _, word in ipairs(line) do
+                        scaleBox(word)
+                    end
+                end
+            end
             DocCache:insert(hash, CacheItem:new{ scratchnativepgboxes = boxes, size = 192 * nr_word }) -- estimation
         end
         page:close()
@@ -1058,6 +1077,43 @@ local function getWordBoxIndices(boxes, pos)
     return m, n
 end
 
+--[[--
+Get the box of line `lb` from word box `wb_start` to word box `wb_stop`,
+across the whole thickness of the line.
+A nil `wb_start` starts at the beginning of the line, a nil `wb_stop` ends at its end.
+
+Lines are not always left to right: on a page with a /Rotate of 90, 180 or 270,
+MuPDF gives the boxes in display coordinates, so the words run down, left or up.
+--]]
+local function getLineSpanBox(lb, wb_start, wb_stop)
+    local first, last = lb[1], lb[#lb]
+    local dx = (last.x0 + last.x1) - (first.x0 + first.x1)
+    local dy = (last.y0 + last.y1) - (first.y0 + first.y1)
+    local vertical = math.abs(dy) > math.abs(dx)
+    local a0, a1 = "x0", "x1"
+    local c0, c1 = "y0", "y1"
+    if vertical then
+        a0, a1, c0, c1 = c0, c1, a0, a1
+    end
+    -- `from` is the word nearer the low edge of the line, `to` the one nearer its high edge.
+    local from, to = wb_start, wb_stop
+    if (vertical and dy or dx) < 0 then
+        from, to = to, from
+    end
+    local lo = from and from[a0] or lb[a0]
+    local hi = to and to[a1] or lb[a1]
+    if from and to then
+        -- Words inside a line may not follow its overall direction (e.g. a
+        -- left-to-right run in a right-to-left line), so span both word boxes.
+        lo = math.min(from[a0], to[a0])
+        hi = math.max(from[a1], to[a1])
+    end
+    if vertical then
+        return Geom:new{ x = lb[c0], y = lo, w = lb[c1] - lb[c0], h = hi - lo }
+    end
+    return Geom:new{ x = lo, y = lb[c0], w = hi - lo, h = lb[c1] - lb[c0] }
+end
+
 local function compareWordBoxIndices(i1, j1, i2, j2)
     if i1 == i2 then
         if j1 == j2 then
@@ -1077,11 +1133,7 @@ function KoptInterface:getWordFromBoxes(boxes, pos)
     local lb = boxes[i]
     local wb = boxes[i][j]
     if lb and wb then
-        local box = Geom:new{
-            x = wb.x0, y = lb.y0,
-            w = wb.x1 - wb.x0,
-            h = lb.y1 - lb.y0,
-        }
+        local box = getLineSpanBox(lb, wb, wb)
         return {
             word = wb.word,
             box = box,
@@ -1174,30 +1226,11 @@ function KoptInterface:getTextFromBoxes(boxes, pos0, pos1)
             }
             table.insert(line_boxes, line_box)
         elseif i == i_start and i < i_stop then
-            local wb = boxes[i][j_start]
-            local line_box = Geom:new{
-                x = wb.x0, y = lb.y0,
-                w = lb.x1 - wb.x0,
-                h = lb.y1 - lb.y0,
-            }
-            table.insert(line_boxes, line_box)
+            table.insert(line_boxes, getLineSpanBox(lb, boxes[i][j_start], nil))
         elseif i > i_start and i == i_stop then
-            local wb = boxes[i][j_stop]
-            local line_box = Geom:new{
-                x = lb.x0, y = lb.y0,
-                w = wb.x1 - lb.x0,
-                h = lb.y1 - lb.y0,
-            }
-            table.insert(line_boxes, line_box)
+            table.insert(line_boxes, getLineSpanBox(lb, nil, boxes[i][j_stop]))
         elseif i == i_start and i == i_stop then
-            local wb_start = boxes[i][j_start]
-            local wb_stop = boxes[i][j_stop]
-            local line_box = Geom:new{
-                x = wb_start.x0, y = lb.y0,
-                w = wb_stop.x1 - wb_start.x0,
-                h = lb.y1 - lb.y0,
-            }
-            table.insert(line_boxes, line_box)
+            table.insert(line_boxes, getLineSpanBox(lb, boxes[i][j_start], boxes[i][j_stop]))
         end
     end
     return {

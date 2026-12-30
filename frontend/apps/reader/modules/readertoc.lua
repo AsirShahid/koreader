@@ -860,6 +860,7 @@ function ReaderToc:onShowToc()
         show_parent = self,
         callback = function(index) self:expandToc(index) end,
         onTapSelectButton = function() end, -- pass through taps to onMenuSelect
+        onHoldSelectButton = function() end, -- and holds to onMenuHold
     }
 
     self.collapse_button = Button:new{
@@ -872,6 +873,7 @@ function ReaderToc:onShowToc()
         show_parent = self,
         callback = function(index) self:collapseToc(index) end,
         onTapSelectButton = function() end, -- pass through taps to onMenuSelect
+        onHoldSelectButton = function() end, -- and holds to onMenuHold
     }
 
     -- update collapsible state
@@ -959,9 +961,11 @@ function ReaderToc:onShowToc()
         end
     end
 
-    function toc_menu:onMenuHold(item)
-        if not Device:isTouchDevice() and (item.state and item.state.callback) then
-            -- non touch to expand toc
+    function toc_menu:onMenuHold(item, pos)
+        -- hold on left or right edge toggles expand/collapse on items with children (nontouch: entire row; `pos` not applicable)
+        local hold_on_edge = pos and pos.x and (pos.x < 0.3 or pos.x > 0.7)
+        local do_toggle_state = item.state and item.state.callback and (hold_on_edge or not Device:isTouchDevice())
+        if do_toggle_state then
             item.state.callback(item.index)
         else
             if self.ui.handmade:isHandmadeHiddenFlowsEnabled() and self.ui.handmade:isHandmadeHiddenFlowsEditEnabled() then
@@ -1009,6 +1013,17 @@ function ReaderToc:onShowToc()
                                 text = _("Include chapter in hidden flow"),
                                 callback = function()
                                     self.ui.handmade:includePagesInRegularOrHiddenFlow(chapter_start, chapter_end, true)
+                                    updateToc()
+                                end,
+                            },
+                        },
+                        {}, -- separator
+                        {
+                            {
+                                text = self.ui.handmade:isInHiddenFlow(chapter_start)
+                                    and _("Restart regular flow here") or _("Start hidden flow here"),
+                                callback = function()
+                                    self.ui.handmade:toggleHiddenFlow(chapter_start)
                                     updateToc()
                                 end,
                             },
@@ -1485,7 +1500,7 @@ See Style tweaks → Miscellaneous → Alternative ToC hints.]])
                             self.ui.doc_settings:makeTrue("alternative_toc")
                             self:onShowToc()
                             self.view.footer:setTocMarkers(true)
-                            self.view.footer:onUpdateFooter()
+                            self.view.footer:maybeUpdateFooter()
                             self.ui:handleEvent(Event:new("UpdateTopStatusBarMarkers"))
                         end,
                     })
@@ -1511,7 +1526,7 @@ See Style tweaks → Miscellaneous → Alternative ToC hints.]])
             callback = function()
                 self.toc_ticks_ignored_levels[level] = not self.toc_ticks_ignored_levels[level] or nil
                 self:onUpdateToc()
-                self.view.footer:onUpdateFooter(self.view.footer_visible)
+                self.view.footer:maybeUpdateFooter()
                 self.ui:handleEvent(Event:new("UpdateTopStatusBarMarkers"))
             end,
         }
@@ -1560,7 +1575,7 @@ Enabling this option will restrict chapter navigation to progress bar ticks.]]),
                 callback = function()
                     self.toc_chapter_navigation_bind_to_ticks = not self.toc_chapter_navigation_bind_to_ticks
                     self:onUpdateToc()
-                    self.view.footer:onUpdateFooter(self.view.footer_visible)
+                    self.view.footer:maybeUpdateFooter()
                 end,
             })
             table.insert(toc_ticks_levels, {
@@ -1575,7 +1590,7 @@ Enabling this option will restrict display to the chapter titles of progress bar
                 end,
                 callback = function()
                     self.toc_chapter_title_bind_to_ticks = not self.toc_chapter_title_bind_to_ticks
-                    self.view.footer:onUpdateFooter(self.view.footer_visible)
+                    self.view.footer:maybeUpdateFooter({ "book_chapter" })
                 end,
             })
             return toc_ticks_levels
