@@ -59,6 +59,10 @@ local PROFILES = {
         touch_toggle = true,              -- InkView's touch switch: the buttons can turn the touch panel off and on
         fast_autostandby = true,          -- PocketBook RK3566: suspend between page turns even above 60% battery
     },
+    -- Kobo Libra Colour.
+    Kobo_monza = {
+        kobo_autostart = true,            -- Open KOReader when the Kobo starts, and the MediaTek Wi-Fi fix (crossplay_autostart)
+    },
 }
 
 local memo = {}
