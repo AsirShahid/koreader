@@ -170,7 +170,8 @@ step(1.0, function()
     check("migration: chapter defaults become Rotate right / left",
         m.actions.hold_page_fwd.crossplay_rotate_right == true and m.actions.hold_page_fwd.next_chapter == nil
         and m.actions.hold_page_back.crossplay_rotate_left == true and m.actions.hold_page_back.prev_chapter == nil)
-    check("migration: runs once (revision 3 saved)", G_reader_settings:readSetting("buttonshortcuts").defaults_rev == 3)
+    check("migration: runs once (revision 4 saved)", G_reader_settings:readSetting("buttonshortcuts").defaults_rev == 4)
+    check("migration: a hold still at the old 0.7 s becomes 0.5 s", G_reader_settings:readSetting("buttonshortcuts").hold_time == 0.5, G_reader_settings:readSetting("buttonshortcuts").hold_time)
     -- Revision 2 with the user's own choices: kept, and a cleared hold stays cleared.
     G_reader_settings:saveSetting("buttonshortcuts", { hold_time = 0.7, defaults_rev = 2, nav_keys = true,
         actions = { combo = { full_refresh = true }, hold_page_back = { toggle_bookmark = true },
@@ -189,7 +190,7 @@ step(1.0, function()
     G_reader_settings:saveSetting("buttonshortcuts", { hold_time = 0.7, actions = { combo = { full_refresh = true } } })
     m = Core.getConf()
     check("migration from revision 1: holds added as rotations", m.actions.hold_page_fwd.crossplay_rotate_right == true
-        and m.actions.hold_page_back.crossplay_rotate_left == true and m.defaults_rev == 3)
+        and m.actions.hold_page_back.crossplay_rotate_left == true and m.defaults_rev == 4)
     G_reader_settings:saveSetting("buttonshortcuts", mine)
 
     -- The Verta's table and a library with several pages.

@@ -366,7 +366,7 @@ if phase == "a" then
         local conf = core().getConf()
         check("migration: kept the user's hold back (bookmark)", conf.actions.hold_page_back.toggle_bookmark == true and conf.actions.hold_page_back.prev_chapter == nil)
         check("migration: added hold forward = rotate right", conf.actions.hold_page_fwd and conf.actions.hold_page_fwd.crossplay_rotate_right == true)
-        check("migration: navigation on, runs once", conf.nav_keys == true and conf.defaults_rev == 3)
+        check("migration: navigation on, runs once", conf.nav_keys == true and conf.defaults_rev == 4)
         G_reader_settings:saveSetting("buttonshortcuts", saved)
     end)
 elseif phase == "b" then

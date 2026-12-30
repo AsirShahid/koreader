@@ -512,7 +512,13 @@ function Wallpapers:colourThumb(name, path, bw, bh)
     flat:fill(Blitbuffer.COLOR_WHITE)
     local kind = src:getType()
     if kind == Blitbuffer.TYPE_BB8A or kind == Blitbuffer.TYPE_BBRGB32 then
-        flat:pmulalphablitFrom(src, 0, 0, 0, 0, w, h)
+        -- Blended at 32 bits, then copied: KOReader 411 (the Verta's) cannot blend onto 24 bits and its C code ends
+        -- the whole program there ("BB_pmulalpha_blit_from: incompatible bb").
+        local page = Blitbuffer.new(w, h, Blitbuffer.TYPE_BBRGB32)
+        page:fill(Blitbuffer.COLOR_WHITE)
+        page:pmulalphablitFrom(src, 0, 0, 0, 0, w, h)
+        flat:blitFrom(page, 0, 0, 0, 0, w, h)
+        page:free()
     else
         flat:blitFrom(src, 0, 0, 0, 0, w, h)
     end

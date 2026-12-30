@@ -132,12 +132,12 @@ local function hold(button, after, n)
     step(0.1, function() names[#names + 1] = phys(button, 0) end)
     step(0.5, function() after(names) end)
 end
---- A hold let go while the screen turns: press, and the release right after the hold has run (0.75 s). In a book
+--- A hold let go while the screen turns: press, and the release right after the hold has run (0.55 s). In a book
 -- KOReader is then discarding input, so the release never arrives. `after` gets the names and whether it was so.
 local function holdLost(button, after, wait)
     local names, discarding = {}, false
     step(0.3, function() names[#names + 1] = phys(button, 1) end)
-    step(0.75, function()
+    step(0.55, function()
         discarding = input._key_ev_handler ~= nil
         names[#names + 1] = phys(button, 0)
     end)
@@ -422,9 +422,9 @@ hold("fwd", function()
 end, 24)
 step(0.1, function() mark = #ran + 1 end)
 hold("back", function()
-    check("book, a hold let go 1.15 s after the turn: one turn (0 -> 3)", rota() == 3 and ranCount("hold_page_back", mark) == 1,
+    check("book, a hold let go 0.85 s after the turn: one turn (0 -> 3)", rota() == 3 and ranCount("hold_page_back", mark) == 1,
         tostring(rota()) .. " " .. ranSince(mark))
-end, 7)
+end, 5)
 step(0.1, function() mark = #ran + 1 end)
 -- Let go during the turn and nothing pressed for 3 s: no second turn by itself (it goes by repeats, not a timer).
 holdLost("fwd", function(names, discarding)
