@@ -80,6 +80,22 @@ if phase == "a" then
                 check("... and what he chose himself stays", l.hyphenation == false and l.copt_font_size == 31 and l.alignment.text_align_most_left == true)
                 G_reader_settings:saveSetting("amboss_article_layout_v1", layout)
             end
+            do -- fewer refreshes on the colour panel, once, and never over his own choice
+                local KS = require("crossplay_kobosetup")
+                local real = require("crossplay_shelf_tweaks").store()
+                check("quieter refreshes are set", G_reader_settings:isFalse("refresh_on_pages_with_images") and G_reader_settings:isFalse("flash_ui")
+                    and G_reader_settings:isTrue("avoid_flashing_ui") and real ~= nil and real.read("shelf_page_animation") == "off"
+                    and real.read("full_screen_animation") == "off")
+                local kept = { shelf_page_animation = "slow" }
+                local stub = { read = function(k) return kept[k] end, save = function(k, v) kept[k] = v end }
+                G_reader_settings:saveSetting("flash_ui", true)
+                check("... once only", KS.screen(Device, stub) == false and kept.full_screen_animation == nil)
+                G_reader_settings:delSetting(KS.SCREEN)
+                KS.screen(Device, stub)
+                check("... and his own choices stay", G_reader_settings:isTrue("flash_ui") and kept.shelf_page_animation == "slow"
+                    and kept.full_screen_animation == "off")
+                G_reader_settings:saveSetting("flash_ui", false)
+            end
             check("the accelerometer is off", G_reader_settings:isTrue("input_ignore_gsensor") and Device.test_gsensor == false)
             shot("a-restart-question")
             closeDialogs()

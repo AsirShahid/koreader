@@ -194,6 +194,7 @@ function CrossPlay:init()
     -- a swipe right goes back after a link).
     pcall(ReaderUX.install, require("device"))
     pcall(ReaderUX.installOpensAsHeld, require("device"))
+    pcall(ReaderUX.installRenderModeRepair)
     if self.ui.name ~= "ReaderUI" then
         ReaderUX.screen_seen = true
         if not CrossPlay.layout_logged then
@@ -269,7 +270,10 @@ function CrossPlay:init()
     if not CrossPlay.kobosetup_scheduled and self.ui.name ~= "ReaderUI" then
         CrossPlay.kobosetup_scheduled = true
         local KoboSetup = require("crossplay_kobosetup")
-        pcall(KoboSetup.articles, require("device")) -- on its own: the setup below has already run on his Libra
+        -- On their own: the setup below has already run on his Libra.
+        pcall(KoboSetup.articles, require("device"))
+        local oks, errs = pcall(KoboSetup.screen, require("device"))
+        if not oks then logger.warn("CrossPlay KOBO setup, screen:", errs) end
         if KoboSetup.applies(require("device")) then
             UIManager:scheduleIn(5, function()
                 local okk, _done, restart = pcall(KoboSetup.run, require("device"), self:pluginsDir())

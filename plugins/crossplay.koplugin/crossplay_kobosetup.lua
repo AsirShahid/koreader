@@ -54,6 +54,40 @@ function KoboSetup.articles(Device)
     return true
 end
 
+KoboSetup.SCREEN = "crossplay_kobo_screen_rev"
+
+--- Fewer refreshes on the colour panel, once, each only where he has not chosen it himself (Asir, Dec 30: "The screen is
+--- like kinda more flickery and finnicky than my verta"). A Kaleido refresh is slower and easier to see than the Verta's,
+--- and KOReader notes that a tapped button's highlight flickers on MediaTek Kobos because of the colour processing
+--- (ffi/framebuffer_mxcfb.lua). Counted headless as a Libra, Contact dermatitis, 30 page turns: 23 full-screen flashes,
+--- 18 of them the colour one, because every page with a figure, and the page after it, flashes; 1 with this. Four shelf
+--- page turns: 25 refreshes, because each is wiped in strips; 5 with this. The full refresh every 20 pages stays, and
+--- clears what the quieter refreshes leave behind.
+--- `store`: Bookshelf's settings (tests hand in their own).
+function KoboSetup.screen(Device, store)
+    if not (Device and Caps.has("verta_twin", Device)) then return false end
+    if (tonumber(G_reader_settings:readSetting(KoboSetup.SCREEN)) or 0) >= 1 then return false end
+    store = store or require("crossplay_shelf_tweaks").store()
+    if not store then return false end -- Bookshelf is not there yet: at a later start
+    local set = {}
+    for _i, d in ipairs({ { "refresh_on_pages_with_images", false }, { "flash_ui", false }, { "avoid_flashing_ui", true } }) do
+        if G_reader_settings:readSetting(d[1]) == nil then
+            G_reader_settings:saveSetting(d[1], d[2])
+            set[#set + 1] = d[1]
+        end
+    end
+    for _i, key in ipairs({ "shelf_page_animation", "full_screen_animation" }) do
+        if store.read(key) == nil then
+            store.save(key, "off")
+            set[#set + 1] = key
+        end
+    end
+    G_reader_settings:saveSetting(KoboSetup.SCREEN, 1)
+    G_reader_settings:flush()
+    logger.info("CrossPlay KOBO setup: fewer refreshes on the colour panel: " .. (#set > 0 and table.concat(set, ", ") or "all chosen already"))
+    return true
+end
+
 function KoboSetup.applies(Device)
     return Device ~= nil and Caps.has("verta_twin", Device)
         and (tonumber(G_reader_settings:readSetting(KoboSetup.SETTING)) or 0) < KoboSetup.REV
