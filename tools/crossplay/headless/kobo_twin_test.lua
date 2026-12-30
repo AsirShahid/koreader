@@ -103,7 +103,7 @@ if phase == "c" then
             check("no late re-layout of the text", G_reader_settings:readSetting("cre_partial_rerendering") == false)
             ReaderUI.instance:handleEvent(Event:new("SetRotationMode", 1))
         end },
-        { 2, function() ReaderUI.instance:onClose() end },
+        { 2, function() ReaderUI.instance:onHome() end }, -- as he leaves a book: back to the library
         { 2, function()
             if not FM.instance then FM:showFiles(home .. "/books") end
         end },
