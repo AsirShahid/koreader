@@ -166,7 +166,7 @@ function History.run(creds, opts)
             local oki, mine = pcall(History.identify, file, info_db)
             ids[b] = oki and mine or nil
             list[#list + 1] = { file = file, last = tonumber(b.last), pct = tonumber(b.pct), status = b.status,
-                progress = type(b.progress) == "string" and b.progress or nil }
+                md5 = ids[b] and ids[b].md5 or nil, progress = type(b.progress) == "string" and b.progress or nil }
         end
     end
     if info_db then info_db:close() end
@@ -195,8 +195,19 @@ end
 --- The position and percentage of a book never opened here, as KOReader will read them.
 function History.seedSidecar(item)
     local DocSettings = require("docsettings")
-    if DocSettings:hasSidecarFile(item.file) or not item.pct or item.pct <= 0 then return false end
+    -- Reading Stats finds a book's file by the MD5 in its sidecar. The places 0.6.2 and 0.6.3 wrote had none, and "Open
+    -- book" said the book was not on the reader any more (Asir, Dec 30, Immune): those get it here.
+    if DocSettings:hasSidecarFile(item.file) then
+        local ds = isMd5(item.md5) and DocSettings:open(item.file)
+        if ds and not ds:readSetting("partial_md5_checksum") then
+            ds:saveSetting("partial_md5_checksum", item.md5)
+            ds:flush()
+        end
+        return false
+    end
+    if not item.pct or item.pct <= 0 then return false end
     local ds = DocSettings:open(item.file)
+    if isMd5(item.md5) then ds:saveSetting("partial_md5_checksum", item.md5) end
     ds:saveSetting("percent_finished", math.min(1, item.pct))
     if item.progress and item.progress:match("^/body[/%[]") then
         -- With the engine's current DOM version beside it: a place without one is taken for a book opened years ago,
@@ -232,7 +243,7 @@ function History.apply(list)
             if item.last > at + History.SLACK_S and not (open_book and (idx == 1 or not top or item.last >= top.time)) then
                 if ReadHistory:addItem(file, item.last, true) then entries = entries + 1 end
             end
-            local oks, did = pcall(History.seedSidecar, { file = file, last = item.last, pct = item.pct,
+            local oks, did = pcall(History.seedSidecar, { file = file, md5 = item.md5, last = item.last, pct = item.pct,
                 progress = item.progress, status = item.status })
             if oks and did then seeded = seeded + 1 end
             if not oks then logger.warn("CrossPlay HISTORY: no sidecar for " .. file .. ":", did) end

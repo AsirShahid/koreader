@@ -167,6 +167,18 @@ steps({
         check("in the order they were read, at those times", same)
         check("the newest is the current book", G_reader_settings:readSetting("lastfile") == ReadHistory.hist[1].file, ReadHistory.hist[1].file:match("[^/]+$"))
         check("a book has its percentage before it is opened", math.abs((DocSettings:open(open_file):readSetting("percent_finished") or 0) - open_item.pct) < 0.001)
+        do -- Reading Stats' "Open book" finds each of them before it was ever opened here, also one 0.6.2 left without its MD5
+            local StatFiles = require("shelf/items/readingstats/files")
+            local other = home .. "/books/" .. with_file[#with_file].path
+            local ds = DocSettings:open(other)
+            local md5 = ds:readSetting("partial_md5_checksum")
+            local found = StatFiles.find(md5)
+            check("Reading Stats finds a book never opened here", found ~= nil and found:match("[^/]+$") == other:match("[^/]+$"), found)
+            ds:delSetting("partial_md5_checksum")
+            ds:flush()
+            require("crossplay_history").seedSidecar({ file = other, md5 = md5, pct = 0.5, last = os.time() })
+            check("a place without its MD5 gets it at the next sync", DocSettings:open(other):readSetting("partial_md5_checksum") == md5)
+        end
         local bw = require("lib/bookshelf_widget").live
         if bw._setActiveChip then bw:_setActiveChip("recent") elseif bw.setActiveTab then bw:setActiveTab("recent") end
         require("lib/bookshelf_settings_store").save("active_chip", "recent")
