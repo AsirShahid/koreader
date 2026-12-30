@@ -260,6 +260,9 @@ function CrossPlay:init()
     end
     -- PocketBook: log what the firmware reports for each front-light change (see crossplay_light.lua).
     pcall(Light.install, require("device"))
+    -- The light's edge slides and the control centre over Reading Stats, the other apps and full-screen lists
+    -- (crossplay_screenlight.lua).
+    pcall(function() require("crossplay_screenlight").install(require("device")) end)
     -- Toasts (front light, warmth, brightness) clear by themselves: standby is held while one is up (crossplay_light.lua).
     pcall(Light.installToasts, require("device"))
     -- Regional flash: monochrome PocketBook "flashui" uses PartialUpdateHQ instead of PartialUpdate.

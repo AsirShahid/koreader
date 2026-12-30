@@ -521,7 +521,12 @@ local function bookUnderOverlay()
     local stack = UIManager._window_stack
     if type(stack) ~= "table" then return false end
     for i = #stack - 1, 1, -1 do
-        if stack[i] and stack[i].widget == ui then return true end
+        local under = stack[i] and stack[i].widget
+        if under == ui then return true end
+        -- A home screen between them: the book is only parked under it, and what is on top (Reading Stats opened
+        -- from the shelf) is not over the book. Taken for that, the first Home acted at once, and two presses went
+        -- to the top shelf instead of the book.
+        if under and (under.name == "bookshelf" or under.name == "kinda_home") then return false end
     end
     return false
 end
@@ -871,6 +876,22 @@ local function cancelTimer(st)
     if st.timer then
         UIManager:unschedule(st.timer)
         st.timer = nil
+    end
+end
+
+Core.HOLD_LATE_MS = 150 -- a hold timer this late ran after a busy spell; also the moment input then gets
+
+--- Ends a page button's hold that has not run yet: no action, and no page turn when the button is let go.
+function Core.dropHold(st, name, why)
+    cancelTimer(st)
+    st.discard = true
+    logger.info("ButtonShortcuts HOLD of " .. tostring(name) .. " dropped: " .. why)
+end
+
+--- Home was pressed: a page button that is down with it was brushed, not held (they sit side by side on the Verta).
+function Core.dropPageHolds()
+    for name, st in pairs(Core.down) do
+        if PAGE_DIR[name] and st.hold and st.timer then Core.dropHold(st, name, "Home was pressed") end
     end
 end
 
@@ -1450,6 +1471,8 @@ function Core.onKey(handler, event)
         end
     end
 
+    if name == "Home" and handler == "onKeyPress" then Core.dropPageHolds() end
+
     local hold_home = (name == "Home") and hasAction("hold_home") and topIsMain() and usableHere("hold_home")
     if name == "Home" and getConf().nav_keys and not hold_home and Core.navHome(handler, event) then
         return true
@@ -1543,7 +1566,23 @@ function Core.onKey(handler, event)
             st.hold = true
             st.hold_home = hold_home
             st.trigger = trigger
+            -- A hold belongs to the page it began on, and to a button that is still down (Asir, Dec 29: "I double
+            -- pressed the home button from stats to go back to my book and the screen rotated?"; his log, 21:24:16:
+            -- a page button brushed with Home, the book opens with input discarded for 0.7 s, then this ran and
+            -- turned the book). So nothing runs once another window is on top. And when it runs late, KOReader was
+            -- busy and a release may be waiting to be read: input gets a moment first, and the release ends it.
+            local began_on = topWidget()
+            local due
+            local function wait(seconds)
+                due = nowMs() + seconds * 1000
+                UIManager:scheduleIn(seconds, st.timer)
+            end
             st.timer = function()
+                if topWidget() ~= began_on then
+                    Core.dropHold(st, name, "another page is on top")
+                    return
+                end
+                if nowMs() - due > Core.HOLD_LATE_MS then return wait(Core.HOLD_LATE_MS / 1000) end
                 st.timer = nil
                 st.fired = true
                 st.rota_fired = currentRota() -- the turn a Rotate action makes renames the key on the Verta
@@ -1560,7 +1599,7 @@ function Core.onKey(handler, event)
                 Core.execute(trigger)
                 if turns then st.turns = 1 end
             end
-            UIManager:scheduleIn(getConf().hold_time, st.timer)
+            wait(getConf().hold_time)
             return true
         end
 

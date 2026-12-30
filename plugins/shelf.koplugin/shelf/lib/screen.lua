@@ -423,6 +423,10 @@ function GameScreen:showMenu()
     if self.rules then
         table.insert(entries, { text = GameScreen.helpLabel(self.item_id), callback = function() self:showRules() end })
     end
+    -- The light, which the corners switch in a book and in the library (crossplay_screenlight.lua).
+    local okl, ScreenLight = pcall(require, "crossplay_screenlight")
+    local light = okl and type(ScreenLight) == "table" and ScreenLight.menuItem()
+    if light then table.insert(entries, light) end
     table.insert(entries, { text = _("Refresh screen"), callback = function() self:refresh("full") end })
     table.insert(entries, { text = _("Close"), callback = function() self:close() end })
     self:choose(self.title, entries)
