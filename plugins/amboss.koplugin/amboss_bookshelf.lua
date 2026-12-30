@@ -1189,7 +1189,7 @@ local function installArticleStatus()
             return item.raw_status or item.status, item.book_pct
         end
         local fp = type(item.filepath) == "string" and item.filepath or ""
-        if not item.source_kind and fp:find("/AMBOSS/", 1, true) and not fp:find("/AMBOSS/Radiology/", 1, true)
+        if not item.source_kind and fp:find("/AMBOSS/", 1, true)
                 and lfs.attributes(fp, "mode") == "file" then
             -- A single-row refresh replaces source fields with Bookshelf's generic
             -- record. Read its own sidecar just as makeBookRecord does.
@@ -1213,10 +1213,15 @@ local function installArticleStatus()
         if not (item and layout and layout.text_w and item.filepath) or item.is_folder or item.is_bulk_download then
             return original(opts, ...)
         end
-        -- Bookshelf refreshes just one row on Home. Its new local record no longer
-        -- carries source_kind, so recognize that article by its path as well.
-        if item.source_kind ~= "amboss" and not (not item.source_kind and item.filepath:find("/AMBOSS/", 1, true)
-                and not item.filepath:find("/AMBOSS/Radiology/", 1, true)) then return original(opts, ...) end
+        -- Only the two article collections. Bookshelf refreshes just one row on
+        -- Home; its generic record drops source_kind, so recognize that article
+        -- by its path as well, for AMBOSS and Rads lessons alike.
+        local source_kind = item.source_kind
+        if source_kind ~= "amboss" and source_kind ~= "rads" and not (not source_kind
+                and item.filepath:find("/AMBOSS/", 1, true)
+                and lfs.attributes(item.filepath, "mode") == "file") then
+            return original(opts, ...)
+        end
         local text, kind = label(item)
         -- The author line is short and has free space at its right edge. Put
         -- the status there, so long titles keep the full width they had before.

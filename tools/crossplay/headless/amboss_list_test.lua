@@ -451,8 +451,32 @@ step(1, function()
     for n = 1, 38 do lesson("P", "Primer", n, "Fixture primer lesson") end
     for n = 1, 46 do lesson("U", "Ultrasound", n, "Fixture ultrasound lesson") end
     lesson("P", "Primer", 39, "Fixture lesson no group holds")
-    Store.savePlan({ v = 1, generated_at = os.time(), this_week = {}, completed_sessions = {}, all_sessions = {},
+    Store.savePlan({ v = 1, generated_at = os.time(), this_week = {}, all_sessions = {},
         articles = articles, review_books = {} })
+    -- Four real Rads sidecars in the last Primer group: a completed lesson,
+    -- one at 42%, an untouched one, and one at 99% without a completion flag.
+    do
+        local Doc = require("docsettings")
+        local root = Store.booksDir() .. "/"
+        local fixtures = {
+            { summary = { status = "complete" }, pct = 1 },
+            { summary = { status = "reading" }, pct = 0.42 },
+            { pct = 0 },
+            { pct = 0.99 },
+        }
+        for n, fx in ipairs(fixtures) do
+            local rel = articles[string.format("RADP%02d", 34 + n)].relpath
+            local path = root .. rel
+            require("util").makePath(path:match("^(.*)/[^/]+$"))
+            local f = assert(io.open(path, "wb")); f:write("Rads fixture " .. n); f:close()
+            if fx.summary or fx.pct > 0 then
+                local ds = Doc:open(path)
+                if fx.summary then ds:saveSetting("summary", fx.summary) end
+                ds:saveSetting("percent_finished", fx.pct)
+                ds:flush()
+            end
+        end
+    end
     local function fetch(drill)
         local items = BS.Rads.fetch(nil, drill, 0, 1000)
         return items
@@ -563,6 +587,22 @@ step(2.5, function()
     check("inside a group: a list of its lessons", depth(shelf) == 2 and shelf:_isListMode() == true, tostring(depth(shelf)))
     local state = shown(shelf, "35 Fixture primer lesson")
     check("... each lesson of it is on its row, whole", state == "whole", tostring(state))
+    local found = {}
+    for _i, t in ipairs(texts(shelf)) do
+        local s = squeeze(t.text):gsub("^%s+", ""):gsub("%s+$", "")
+        if s == "Finished" or s == "Reading 42%" or s == "Reading 99%" or s == "Unread" then
+            found[s] = (found[s] or 0) + 1
+        end
+    end
+    check("Rads list: a completed lesson says Finished", found.Finished == 1, tostring(found.Finished))
+    check("Rads list: a lesson at 42% says Reading 42%", found["Reading 42%"] == 1, tostring(found["Reading 42%"]))
+    check("Rads list: an untouched lesson says Unread", found.Unread == 1, tostring(found.Unread))
+    check("Rads list: 99% with no completion status stays Reading 99%, never Finished",
+        found["Reading 99%"] == 1 and found.Finished == 1, tostring(found["Reading 99%"]))
+    for _i, n in ipairs({35, 36, 37, 38}) do
+        local title = n .. " Fixture primer lesson"
+        check("Rads list: full lesson title " .. n, shown(shelf, title) == "whole", tostring(shown(shelf, title)))
+    end
 end)
 
 -- Continue is a reading queue, not the alphabetical All articles folder. Include a stale
