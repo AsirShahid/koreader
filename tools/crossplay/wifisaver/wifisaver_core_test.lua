@@ -122,6 +122,7 @@ end
 
 -- off / onSuspend / checks with stubs.
 local clock, wifi, disabled, power, scheduled, ticks = 0, true, 0, {}, {}, {}
+local pings = 0
 local tx = 0
 local busy = false
 W.deps = function()
@@ -142,7 +143,7 @@ W.deps = function()
             if p == "/proc/net/dev" then return "  eth0: 0 0 0 0 0 0 0 0 " .. tx .. " 0 0 0 0 0 0 0\n" end
         end,
         now = function() return clock end,
-        inkview = { WiFiPower = function(v) power[#power + 1] = v end },
+        inkview = { WiFiPower = function(v) power[#power + 1] = v end, NetMgrPing = function() pings = pings + 1 end },
         busy = function() return busy end,
     }
 end
@@ -196,6 +197,41 @@ check(power[1] == 0, "radio WiFiPower(0) called even after early NET_CONNECTED d
 -- Wi-Fi switched off by someone else: the checks stop themselves.
 wifi = true; W.startChecks(); wifi = false; advance(60)
 check(#scheduled == 0, "Wi-Fi already off: checks stop")
+
+-- keepUp: the driver stops pinging when nothing is sent (upstream #16589), so a quiet job pings itself.
+W.stopChecks()
+wifi, busy, pings, scheduled = true, false, 0, {}
+W.startKeepUp()
+advance(30)
+check(pings == 0 and #scheduled == 1, "no job: no pings, the firmware may end an idle connection")
+busy = true
+advance(30); advance(30); advance(30)
+check(pings == 3, "a job with no traffic: one ping every 30 s (got " .. pings .. ")")
+W.startKeepUp()
+check(#scheduled == 1, "connected again: still one timer")
+busy = false; advance(30)
+check(pings == 3 and #scheduled == 1, "the job is over: no more pings")
+busy, wifi = true, false; advance(30)
+check(pings == 3 and #scheduled == 1, "Wi-Fi drops during a job: no ping, the timer waits for it to come back")
+wifi = true; advance(30)
+check(pings == 4 and #scheduled == 1, "... and pings again once it is back")
+busy, wifi = false, false; advance(30)
+check(pings == 4 and #scheduled == 0 and W.keep_fn == nil, "Wi-Fi off and no job: the timer ends")
+wifi = true; W.startKeepUp(); W.stopKeepUp()
+check(#scheduled == 0, "stopKeepUp takes the timer away")
+do
+    local d0 = W.deps
+    W.deps = function()
+        local d = d0()
+        d.inkview = setmetatable({}, { __index = function(_t, k) error("missing symbol " .. k) end })
+        return d
+    end
+    W.startKeepUp()
+    check(pcall(advance, 30) and #scheduled == 1, "a firmware without NetMgrPing: no error, the timer goes on")
+    W.stopKeepUp()
+    W.deps = d0
+end
+busy = false
 
 -- No wireless interface: no checks.
 local saved = W.deps

@@ -912,6 +912,7 @@ function CrossPlay:onNetworkConnected()
     -- The addresses kept for the network that was are dropped, and the resolver's state goes in the log.
     pcall(Names.onNetwork, "up")
     if self.settings.wifi_saver ~= false and WifiSaver.applies(require("device")) then pcall(WifiSaver.startChecks) end
+    if WifiSaver.applies(require("device")) then pcall(WifiSaver.startKeepUp) end
     -- Sync everything was tapped and turned Wi-Fi on: it does all of this itself, once.
     if SyncAll.busy() then
         logger.info("CrossPlay SYNCALL: Wi-Fi's own jobs on connecting wait for Sync everything")

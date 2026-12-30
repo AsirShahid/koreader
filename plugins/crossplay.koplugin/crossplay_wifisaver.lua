@@ -8,18 +8,18 @@ timer for as long as Wi-Fi was on. So once anything connected (Progress sync at 
 CrossPlay's jobs), Wi-Fi stayed on, through sleep too. Device log, Dec 11 ET: 20 keep-alive pings during a
 10-minute sleep (22:06:31 -> 22:16:29). KOReader's own "Disable Wi-Fi connection when inactive" is not offered
 on PocketBook (no getNetworkInterfaceName).
-Since upstream's #16589 (Dec 23, in nightly 464) the keep-alive pings only while packets move (more than 2 in 30 s),
+Since upstream's #16589 (Dec 24, in nightly 464) the keep-alive pings only while packets move (more than 2 in 30 s),
 and the firmware switches an idle connection off itself, 60 to 90 s after the last ping. The saver stays: the few
-packets of a busy network are enough for a ping, the firmware does nothing about sleep, and a job that is quiet for a
-minute needs a ping of its own.
+packets of a busy network are enough for a ping, and the firmware does nothing about sleep.
+The other half, keepUp: a CrossPlay job can be quiet for longer than the firmware waits (a Wikipedia part being
+checked on the card), so while one runs CrossPlay pings itself, whether the idle checks are on or not.
 
 Here:
   * sleep (the Suspend event; on PocketBook it also comes when KOReader goes to the background): Wi-Fi off,
     after the other Suspend handlers have run (Progress sync pushes first, or queues);
   * awake: every CHECK_S the bytes this reader sent on the Wi-Fi interface are read (/proc/net/dev); after
     IDLE_CHECKS quiet windows in a row (under IDLE_TX_BYTES each), with no CrossPlay job running, Wi-Fi off.
-    Real use (a sync, a download, browsing) sends far more than the firmware's pings. While a job runs, each
-    check pings the firmware, so that it keeps the connection however quiet the job is;
+    Real use (a sync, a download, browsing) sends far more than the firmware's pings;
   * switched off by someone else (the firmware's own timer, or by hand): no longer counted as on, and the radio is
     powered down, unless a job is running: then the firmware may still reconnect, and the checks go on.
 "Off" is KOReader's disableWifi (NetworkDisconnecting, so Progress sync pushes, then NetDisconnect) and then the
@@ -279,7 +279,6 @@ function WifiSaver.startChecks()
         local dd = WifiSaver.deps()
         local busy, on = dd.busy(), dd.NetworkMgr:isWifiOn()
         if not on and not busy then WifiSaver.onDisconnected() return end
-        if busy and on and dd.inkview then pcall(function() dd.inkview.NetMgrPing() end) end
         local prev_net = WifiSaver.last_net
         local cur_net = WifiSaver.netBytes(dd.readFile("/proc/net/dev"), name)
         local off
@@ -297,6 +296,31 @@ function WifiSaver.startChecks()
     WifiSaver.check_fn = tick
     d.UIManager:scheduleIn(WifiSaver.CHECK_S, tick)
     return true
+end
+
+function WifiSaver.stopKeepUp()
+    if WifiSaver.keep_fn then
+        WifiSaver.deps().UIManager:unschedule(WifiSaver.keep_fn)
+        WifiSaver.keep_fn = nil
+    end
+end
+
+--- Pings the firmware every CHECK_S while a CrossPlay job runs (called when Wi-Fi connects, with the idle checks on
+-- or off). Ends with Wi-Fi, but not while a job runs: the firmware may reconnect by itself after a short drop.
+function WifiSaver.startKeepUp()
+    WifiSaver.stopKeepUp()
+    local function tick()
+        WifiSaver.keep_fn = nil
+        local d = WifiSaver.deps()
+        local busy, on = d.busy(), d.NetworkMgr:isWifiOn()
+        if not on and not busy then return end
+        -- In a pcall: a firmware before 5.8 has no NetMgrPing, and asking InkView for it throws.
+        if on and busy then pcall(function() d.inkview.NetMgrPing() end) end
+        WifiSaver.keep_fn = tick
+        d.UIManager:scheduleIn(WifiSaver.CHECK_S, tick)
+    end
+    WifiSaver.keep_fn = tick
+    WifiSaver.deps().UIManager:scheduleIn(WifiSaver.CHECK_S, tick)
 end
 
 --- At sleep: after the other Suspend handlers (Progress sync pushes or queues first).

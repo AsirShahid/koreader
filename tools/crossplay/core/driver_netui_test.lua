@@ -25,17 +25,22 @@ require("ffi/posix_h")
 require("ffi/inkview_h")
 local C = ffi.C
 
-local iv = { active = 1, throws = false, net_ok = true, during = nil }
+local iv = { active = 1, throws = false, net_ok = true, during = nil, power = {}, connected = false, pings = 0 }
 local inkview = setmetatable({
     GetDeviceModel = function() return "PB635" end,
+    WiFiPower = function(v) table.insert(iv.power, v) return 0 end,
     IsTaskActive = function()
         if iv.throws then error("IsTaskActive: no such symbol") end
         return iv.active
     end,
     NetConnect = function()
         if iv.during then iv.during() end
+        iv.connected = iv.net_ok
         return iv.net_ok and C.NET_OK or -1
     end,
+    NetDisconnect = function() iv.connected = false return 0 end,
+    QueryNetwork = function() return iv.connected and C.NET_CONNECTED or 0 end,
+    NetMgrPing = function() iv.pings = iv.pings + 1 return 0 end,
 }, { __index = function() return function() return 0 end end })
 package.loaded["ffi/inkview"] = inkview
 
@@ -53,6 +58,7 @@ local function freshUI()
     end
     function UI:setDirty(_, mode) table.insert(self.dirty, mode) end
     function UI:flushSettings() self.flushed = self.flushed + 1 end
+    function UI:broadcastEvent() end
     function UI:tick(after_s)
         self.now = self.now + (after_s or 0)
         local due, keep = {}, {}
@@ -98,14 +104,15 @@ local HIDE, BG, FG, SHOW = C.EVT_HIDE, C.EVT_BACKGROUND, C.EVT_FOREGROUND, C.EVT
 --- A reader that has just started: a new handleMiscEv (its own quasiSuspended) and network manager.
 local function start()
     freshUI()
-    iv.active, iv.throws, iv.net_ok, iv.during = 1, false, true, nil
+    iv.active, iv.throws, iv.net_ok, iv.during, iv.power = 1, false, true, nil, {}
+    iv.connected, iv.pings = false, 0
     Device.network_ui_guard, Device.network_ui_seen = nil, nil
     log_lines = {}
     captured = nil
     local ok, err = pcall(Device.init, Device)
     assert(not ok and err == GOT and captured and captured.handleMiscEv, "init did not reach device/input: " .. tostring(err))
     Device:UIManagerReady(UI)
-    local mgr = { isWifiOn = function() return true end, getWifiState = function() return false end }
+    local mgr = { getWifiState = function() return iv.connected end }
     Device:initNetworkManager(mgr)
     local r = { mgr = mgr, misc = captured.handleMiscEv, input = captured }
     --- Delivers InkView events as input.lua does; returns what the driver made of them ("Suspend Resume").
@@ -264,7 +271,33 @@ do
     UI:tick(0)
     local got = r.deliver(queued)
     check("J failed connect: callback runs", called)
-    if FIXED then check("J failed connect: no sleep out of the menu", got == "", "got '" .. got .. "'") end
+    if FIXED then
+        check("J failed connect: no sleep out of the menu", got == "", "got '" .. got .. "'")
+        check("J failed connect: the radio is off again", table.concat(iv.power, " ") == "1 0", table.concat(iv.power, " "))
+    end
+end
+
+-- K. The radio follows a turn-on that worked, and a turn-off.
+if FIXED then
+    local r = start()
+    r.mgr:turnOnWifi()
+    check("K connected: the radio stays on", table.concat(iv.power, " ") == "1", table.concat(iv.power, " "))
+    check("K connected: the driver's own pings start", iv.pings == 1, tostring(iv.pings))
+    local called = false
+    r.mgr:turnOffWifi(function() called = true end)
+    check("K turned off: the radio is off, the callback runs", table.concat(iv.power, " ") == "1 0" and called,
+        table.concat(iv.power, " "))
+end
+
+-- L. A turn-on that throws (the firmware's library, or the callback) does not leave the guard on.
+if FIXED then
+    local r = start()
+    iv.during = function() error("NetConnect") end
+    local ok = pcall(r.mgr.turnOnWifi, r.mgr)
+    iv.during = nil
+    UI:tick(0)
+    UI:tick(2.1)
+    check("L a turn-on that fails half way: the guard runs out", not ok and Device.network_ui_guard == nil)
 end
 
 logger.info = real_info

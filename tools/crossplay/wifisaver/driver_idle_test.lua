@@ -129,13 +129,14 @@ local function check(name, ok, detail)
     print(string.format("%s %s%s", ok and "ok  " or "FAIL", name, (not ok and detail) and (" -- " .. tostring(detail)) or ""))
 end
 local function said(pat) for _i, l in ipairs(lines) do if l:find(pat, 1, true) then return l end end end
-local function connect(limit, rate)
+local function connect(limit, rate, saver_off)
     tasks, lines, gone, busy = {}, {}, 0, false
-    W.on_since, W.holds, W.check_fn = nil, {}, nil
+    W.on_since, W.holds, W.check_fn, W.keep_fn = nil, {}, nil, nil
     fw.limit, fw.rate, fw.pings, fw.dropped = limit or 75, rate or 0, 0, 0
     mgr:turnOnWifi()
     mgr.state = true
-    W.startChecks() -- CrossPlay:onNetworkConnected
+    if not saver_off then W.startChecks() end -- CrossPlay:onNetworkConnected
+    if W.startKeepUp then W.startKeepUp() end -- not in 0.6.0
 end
 
 -- 1. Nothing happens on the connection: off soon, once, and everyone knows.
@@ -204,6 +205,16 @@ check("switched off by hand: not counted as on", W.on_since == nil and not fw.on
 check("... and the log says so", said("CrossPlay WIFI off: by hand") ~= nil, table.concat(lines, " | "))
 run(120)
 check("... announced once", gone == 1, gone)
+
+-- 7. The Wi-Fi saver switched off in CrossPlay's menu: a quiet job still keeps its connection (0.6.0 lost it).
+connect(75, 0, true)
+W.hold("sync")
+run(300)
+check("saver off: a job that is quiet for five minutes keeps its Wi-Fi", fw.on and fw.dropped == 0, "dropped " .. fw.dropped)
+W.release("sync")
+run(200)
+check("... afterwards the firmware ends it, and no timer is left", not fw.on and fw.dropped == 1 and #tasks == 0,
+    string.format("dropped %d, %d timers", fw.dropped, #tasks))
 
 print(string.format("%d checks, %d failed", checks, failed))
 os.exit(failed == 0 and 0 or 1)

@@ -372,10 +372,6 @@ function PocketBook:suspend()
     inkview.SendGlobalRequest(C.REQ_KEYLOCK)
 end
 
-function PocketBook:reboot()
-    inkview.iv_ipc_request(C.MSG_REBOOT, 1, nil, 0, 0)
-end
-
 --- Whether a hide event belongs to the network UI the firmware ran over us during NetConnect().
 -- Only ever true around a Wi-Fi turn-on (see initNetworkManager), and only when we are in front again:
 -- if something else covers us by then (another app, the lock screen), the hide is a real one.
@@ -388,6 +384,10 @@ function PocketBook:wasHiddenByNetworkUI()
     logger.info("PocketBook: hide event after NetConnect,",
         in_front and "the network UI is gone and we are in front: not a suspend" or "we are not in front: suspend")
     return in_front
+end
+
+function PocketBook:reboot()
+    inkview.iv_ipc_request(C.MSG_REBOOT, 1, nil, 0, 0)
 end
 
 function PocketBook:initNetworkManager(NetworkMgr)
@@ -462,19 +462,19 @@ function PocketBook:initNetworkManager(NetworkMgr)
     end
 
     function NetworkMgr:turnOnWifi(complete_callback)
-        inkview.WiFiPower(1)
         UIManager:unschedule(networkUIGuardExpire)
         UIManager:unschedule(networkUIGuardOff)
         device.network_ui_guard = true
-        local connected = inkview.NetConnect(nil) == C.NET_OK
+        -- Nothing scheduled runs before all of the below is done blocking.
         UIManager:nextTick(networkUIGuardExpire)
-        if connected then
+        inkview.WiFiPower(1)
+        if inkview.NetConnect(nil) == C.NET_OK then
             -- A new connection restarts the counters, and deserves a ping right away.
             last_tx_packets = nil
             keepWifiAlive()
         else
-            inkview.WiFiPower(0)
             logger.info("NetConnect failed")
+            inkview.WiFiPower(0)
         end
         if complete_callback then
             complete_callback()

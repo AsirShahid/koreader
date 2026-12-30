@@ -99,6 +99,11 @@ else grep -E '^(CHECK FAIL|CORE LOGIC)|luajit:' "$T/logic.log"; say "FAIL loader
 drv() { (cd "$KO" && DRIVER="$1" EXPECT="$2" ./luajit "$HERE/driver_netui_test.lua") > "$T/drv.log" 2>&1; }
 if drv "$ROOT/$DRIVER" fixed; then say "ok   fork's driver: $(grep '^DRIVER NETUI' "$T/drv.log")"
 else grep -E '^(CHECK FAIL|DRIVER NETUI)|luajit:' "$T/drv.log"; say "FAIL fork's driver"; fail=1; fi
+# What a reader runs is its own KOReader's file with the fix applied: the same as the fork's file on the KOReader the
+# fix was made on, another file on an older or newer one (CROSSPLAY_CORE).
+if "$KO/luajit" "$HERE/blocks.lua" apply "$KO/$DRIVER" "$ROOT/plugins/crossplay.koplugin/core/diffs/$DRIVER.diff" "$T/onreader.lua" > "$T/onreader.log" \
+    && drv "$T/onreader.lua" fixed; then say "ok   this KOReader's driver with the fix applied: $(grep '^DRIVER NETUI' "$T/drv.log")"
+else cat "$T/onreader.log"; grep -E '^(CHECK FAIL|DRIVER NETUI)|luajit:' "$T/drv.log"; say "FAIL this KOReader's driver with the fix applied"; fail=1; fi
 if drv "$KO/$DRIVER" stock; then say "ok   upstream's driver behaves as the device log showed: $(grep '^DRIVER NETUI' "$T/drv.log")"
 else grep -E '^(CHECK FAIL|DRIVER NETUI)|luajit:' "$T/drv.log"; say "FAIL upstream's driver no longer shows the bug (is the fix upstream?)"; fail=1; fi
 if drv "$KO/$DRIVER" fixed; then say "FAIL the fixed checks pass on upstream's driver: they test nothing"; fail=1

@@ -36,7 +36,9 @@ NetworkMgr.isWifiOn = function() return online end
 NetworkMgr.isConnected = function() return online end
 NetworkMgr.turnOffWifi = function(_self, cb) seq[#seq + 1] = "wifi off"; online = false; if cb then cb() end end
 local power = {}
-package.loaded["ffi/inkview"] = { WiFiPower = function(v) power[#power + 1] = v; seq[#seq + 1] = "radio " .. v end }
+local pings = 0
+package.loaded["ffi/inkview"] = { WiFiPower = function(v) power[#power + 1] = v; seq[#seq + 1] = "radio " .. v end,
+    NetMgrPing = function() pings = pings + 1 end }
 
 -- /proc: the Verta's interface and a transmit counter the test moves.
 local W = require("crossplay_wifisaver")
@@ -74,6 +76,7 @@ UIManager:scheduleIn(9, function()
     tx = 60000
     UIManager:scheduleIn(1.2, function()
         check("a window with real use: Wi-Fi kept", online)
+        check("no job: CrossPlay does not ping", pings == 0, pings)
         tx = tx + 1500
         UIManager:scheduleIn(1.0, function()
             tx = tx + 1500
@@ -118,8 +121,10 @@ UIManager:scheduleIn(9, function()
                                 "done=" .. tostring(done) .. " online=" .. tostring(online))
                             -- Now hold across two windows with tx=0, rx=0 (e.g. between books / confirm box / log upload).
                             W.hold("sync")
+                            local pings_before = pings
                             UIManager:scheduleIn(2.6, function()
                                 check("WifiSaver.hold keeps Wi-Fi on across 2+ idle windows", online)
+                                check("... and pings the firmware, which would end a quiet connection", pings >= pings_before + 2, pings - pings_before)
                                 W.release("sync")
                                 UIManager:scheduleIn(2.6, function()
                                     check("after sync finishes and 2 quiet windows pass: Wi-Fi turns off", not online)

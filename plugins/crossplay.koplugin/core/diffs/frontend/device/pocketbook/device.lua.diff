@@ -1,9 +1,8 @@
 diff --git a/frontend/device/pocketbook/device.lua b/frontend/device/pocketbook/device.lua
-index b28120d0d..a3a9c2207 100644
+index b28120d0d..db2bfa946 100644
 --- a/frontend/device/pocketbook/device.lua
 +++ b/frontend/device/pocketbook/device.lua
-@@ -72,6 +72,10 @@ local PocketBook = Generic:extend{
-     -- See https://github.com/koreader/koreader/issues/11033 for details.
+@@ -73,4 +73,8 @@ local PocketBook = Generic:extend{
      needs_orientation_sync_after_resume = false,
  
 +    -- For how long after a Wi-Fi turn-on the hide events of the firmware's network UI are still expected,
@@ -12,9 +11,7 @@ index b28120d0d..a3a9c2207 100644
 +
      -- Will be set appropriately at init
      isB288SoC = no,
- 
-@@ -212,13 +216,23 @@ function PocketBook:init()
-             local ui = require("ui/uimanager")
+@@ -213,5 +217,9 @@ function PocketBook:init()
              if ev.code == C.EVT_HIDE or ev.code == C.EVT_BACKGROUND then
                  ui:flushSettings()
 -                if not quasiSuspended then
@@ -25,7 +22,7 @@ index b28120d0d..a3a9c2207 100644
 +                elseif not quasiSuspended then
                      quasiSuspended = true
                      return "Suspend"
-                 end
+@@ -219,5 +227,11 @@ function PocketBook:init()
              elseif ev.code == C.EVT_FOREGROUND or ev.code == C.EVT_SHOW then
                  tryOpenBook()
 -                ui:setDirty('all', 'ui')
@@ -38,9 +35,7 @@ index b28120d0d..a3a9c2207 100644
 +                end
                  if quasiSuspended then
                      quasiSuspended = false
-                     return "Resume"
-@@ -362,6 +376,20 @@ function PocketBook:reboot()
-     inkview.iv_ipc_request(C.MSG_REBOOT, 1, nil, 0, 0)
+@@ -359,4 +373,18 @@ function PocketBook:suspend()
  end
  
 +--- Whether a hide event belongs to the network UI the firmware ran over us during NetConnect().
@@ -57,11 +52,9 @@ index b28120d0d..a3a9c2207 100644
 +    return in_front
 +end
 +
- function PocketBook:initNetworkManager(NetworkMgr)
-     --- Returns the number of packets sent over the Wi-Fi interface, or nil if unavailable.
-     --- The interface is called eth0 on the PB635K3
-@@ -419,13 +447,33 @@ function PocketBook:initNetworkManager(NetworkMgr)
-         end
+ function PocketBook:reboot()
+     inkview.iv_ipc_request(C.MSG_REBOOT, 1, nil, 0, 0)
+@@ -420,5 +448,24 @@ function PocketBook:initNetworkManager(NetworkMgr)
      end
  
 +    -- NetConnect() blocks. When no known network answers, the firmware runs its own network UI on top of us
@@ -79,27 +72,22 @@ index b28120d0d..a3a9c2207 100644
 +    end
 +
      function NetworkMgr:turnOnWifi(complete_callback)
-         inkview.WiFiPower(1)
--        if inkview.NetConnect(nil) == C.NET_OK then
 +        UIManager:unschedule(networkUIGuardExpire)
 +        UIManager:unschedule(networkUIGuardOff)
 +        device.network_ui_guard = true
-+        local connected = inkview.NetConnect(nil) == C.NET_OK
++        -- Nothing scheduled runs before all of the below is done blocking.
 +        UIManager:nextTick(networkUIGuardExpire)
-+        if connected then
-             -- A new connection restarts the counters, and deserves a ping right away.
-             last_tx_packets = nil
-             keepWifiAlive()
+         inkview.WiFiPower(1)
+         if inkview.NetConnect(nil) == C.NET_OK then
+@@ -428,4 +475,5 @@ function PocketBook:initNetworkManager(NetworkMgr)
          else
-+            inkview.WiFiPower(0)
              logger.info("NetConnect failed")
++            inkview.WiFiPower(0)
          end
          if complete_callback then
-@@ -435,6 +483,7 @@ function PocketBook:initNetworkManager(NetworkMgr)
- 
+@@ -436,4 +484,5 @@ function PocketBook:initNetworkManager(NetworkMgr)
      function NetworkMgr:turnOffWifi(complete_callback)
          inkview.NetDisconnect()
 +        inkview.WiFiPower(0)
          if complete_callback then
              complete_callback()
-         end
