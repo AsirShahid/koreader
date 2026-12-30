@@ -76,6 +76,47 @@ if phase == "a" then
     return
 end
 
+if phase == "c" then
+    -- A book opens as the reader is held, whatever it was closed in; the page buttons by position.
+    local book = home .. "/books/" .. os.getenv("KT_OPEN")
+    local Screen = Device.screen
+    local map = Device.input.rotation_map
+    local function reads(name, rota) return map[rota] and map[rota][name] or name end
+    check("buttons on the right (0): the upper one is forward", reads("RPgBack", 0) == "RPgFwd" and reads("RPgFwd", 0) == "RPgBack")
+    check("buttons on the left (2): the upper one is forward", reads("RPgFwd", 2) == "RPgFwd" and reads("RPgBack", 2) == "RPgBack")
+    check("landscape: the right-hand one is forward", reads("RPgBack", 1) == "RPgFwd" and reads("RPgFwd", 3) == "RPgFwd")
+    local function openAt(rota)
+        require("crossplay_corner").rotateLibrary(rota)
+    end
+    steps({
+        { 8, function() closeDialogs() openAt(2) end },
+        { 3, function()
+            check("the library is held with the buttons on the left", Screen:getRotationMode() == 2, Screen:getRotationMode())
+            ReaderUI:showReader(book)
+        end },
+        { 5, function()
+            check("the book opens that way", ReaderUI.instance ~= nil and Screen:getRotationMode() == 2, Screen:getRotationMode())
+            check("the light's own message, with the level, is installed", ReaderUI.instance._crossplay_light_notices == true
+                or not Device:hasFrontlight(), "front light " .. tostring(Device:hasFrontlight()))
+            check("both buttons twice switch touch", require("util").tableSize(G_reader_settings:readSetting("buttonshortcuts").actions.hold_combo or {}) == 1)
+            check("no late re-layout of the text", G_reader_settings:readSetting("cre_partial_rerendering") == false)
+            ReaderUI.instance:handleEvent(Event:new("SetRotationMode", 1))
+        end },
+        { 2, function() ReaderUI.instance:onClose() end },
+        { 2, function()
+            if not FM.instance then FM:showFiles(home .. "/books") end
+        end },
+        { 3, function() openAt(0) end },
+        { 3, function() ReaderUI:showReader(book) end },
+        { 5, function()
+            check("closed in landscape, opened upright: upright", ReaderUI.instance ~= nil and Screen:getRotationMode() == 0, Screen:getRotationMode())
+            shot("c-1-book")
+            ReaderUI.instance:onClose()
+        end },
+    })
+    return
+end
+
 local feed = require("rapidjson").load(os.getenv("KT_FEED_FILE"))
 local open_rel = os.getenv("KT_OPEN")
 local open_file = home .. "/books/" .. open_rel

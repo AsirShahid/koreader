@@ -193,6 +193,14 @@ function CrossPlay:init()
     -- Verta reading UX defaults (partial rerender off, gesture-anchored highlights; a held word opens the dictionary;
     -- a swipe right goes back after a link).
     pcall(ReaderUX.install, require("device"))
+    pcall(ReaderUX.installOpensAsHeld, require("device"))
+    if self.ui.name ~= "ReaderUI" then
+        ReaderUX.screen_seen = true
+        if not CrossPlay.layout_logged then
+            CrossPlay.layout_logged = true
+            pcall(function() logger.info(ReaderUX.layoutLine()) end)
+        end
+    end
     -- A table in an AMBOSS or Rads article is laid out as blocks, so no line is cut at a page break
     -- (crossplay_articletables.lua).
     pcall(ArticleTables.install)
@@ -281,6 +289,11 @@ function CrossPlay:init()
     -- book: in a book the bottom-right corner is the reader's own target.
     if self.settings.corner_shortcuts ~= false and self.ui.name ~= "ReaderUI" then
         pcall(Corner.installLibrary, self.ui)
+    end
+    -- The library's front-light taps say the level too, as in a book (crossplay_light.lua).
+    if self.ui.name ~= "ReaderUI" then
+        local ui = self.ui
+        UIManager:nextTick(function() pcall(Light.installNotices, ui) end)
     end
     -- PocketBook: log what the firmware reports for each front-light change (see crossplay_light.lua).
     pcall(Light.install, require("device"))
@@ -1360,6 +1373,7 @@ end
 -- Automatic Progress sync without "Connecting to Wi-Fi…" (crossplay_quietsync.lua). Installed when the book is
 -- ready: Progress sync loads after CrossPlay, and its own ReaderReady pull waits for the next tick.
 function CrossPlay:onReaderReady()
+    ReaderUX.screen_seen = true
     -- A book KOReader has never read into its library (an AMBOSS article fetched on a tap, a file put on the card by
     -- hand) is read in the background now, so the home screen's book card has its title and author the first time
     -- it is drawn. Without this the card drew the file's name and no author, and the real ones came in a second

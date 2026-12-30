@@ -42,7 +42,7 @@ local TAKEN_BACK = {
 
 function ReaderUX.install(Device)
     Device = Device or require("device")
-    if not Caps.has("pocketbook", Device) then return false end
+    if not Caps.has("reading_defaults", Device) then return false end
     local had = tonumber(G_reader_settings:readSetting("crossplay_reader_ux_rev")) or 0
     if had >= ReaderUX.REV then
         return false
@@ -82,7 +82,7 @@ end
 --- is his own choice and stays. The default itself is left alone when it is on (his own choice) or unset.
 function ReaderUX.bookPartial(ui, config, Device)
     Device = Device or require("device")
-    if not Caps.has("pocketbook", Device) then return false end
+    if not Caps.has("reading_defaults", Device) then return false end
     local rolling = ui and ui.rolling
     if not (rolling and type(config) == "table" and type(config.readSetting) == "function") then return false end
     if G_reader_settings:readSetting("cre_partial_rerendering") ~= false then return false end
@@ -96,6 +96,55 @@ function ReaderUX.bookPartial(ui, config, Device)
     logger.info(string.format("CrossPlay READER UX: partial rendering was on in this book's own settings (saved before the default was off): now off, %s",
         tostring(doc and doc.file or "?")))
     return true
+end
+
+--- A book opens the way the reader is held (the Libra Colour). KOReader opens a book in the orientation saved with it,
+--- and one with none upright; upright on the Libra is with the buttons on the right, and Asir holds it with them on
+--- the left, so opening a book turned the page upside down (Dec 30: "I was holding the libra in one orientation, opened
+--- a book, and then it went to a different orientation"). The screen already shows how it is held: the library turns
+--- with him, and leaving a book keeps its orientation (shelf_follows_rotation). So the book takes the screen's.
+--- The first screen of a start is the exception: nothing has been turned yet, and a book opened there keeps its own.
+--- Wraps ReaderView.onReadSettings once, outside Kinda's wrapper and installBookRotationKeep.
+function ReaderUX.installOpensAsHeld(Device)
+    if not (Device and Caps.has("opens_as_held", Device)) then return false end
+    local ok, ReaderView = pcall(require, "apps/reader/modules/readerview")
+    if not ok or type(ReaderView) ~= "table" or ReaderView.crossplay_as_held then return false end
+    ReaderView.crossplay_as_held = true
+    local inner = ReaderView.onReadSettings
+    ReaderView.onReadSettings = function(self, config, ...)
+        if ReaderUX.screen_seen and type(config) == "table" and config.saveSetting then
+            local key = (self.ui and self.ui.paging) and "kopt_rotation_mode" or "copt_rotation_mode"
+            local held = Device.screen:getRotationMode()
+            if config:readSetting(key) ~= held then
+                logger.info(string.format("CrossPlay READER UX: the book opens as the reader is held, rotation %s (its own was %s)",
+                    tostring(held), tostring(config:readSetting(key) or "unset")))
+                config:saveSetting(key, held)
+            end
+        end
+        return inner(self, config, ...)
+    end
+    return true
+end
+
+--- The reading text settings in one log line, so that one reader's can be given to the other.
+function ReaderUX.layoutLine()
+    local parts = {}
+    local function add(name, v)
+        if type(v) == "table" then
+            local t = {}
+            for k, x in pairs(v) do t[#t + 1] = (type(k) == "number" and "" or tostring(k) .. ":") .. tostring(x) end
+            table.sort(t)
+            v = "{" .. table.concat(t, " ") .. "}"
+        end
+        if v ~= nil then parts[#parts + 1] = name .. "=" .. tostring(v) end
+    end
+    for _i, k in ipairs({ "cre_font", "copt_font_size", "copt_line_spacing", "copt_h_page_margins", "copt_t_page_margin",
+            "copt_b_page_margin", "copt_font_base_weight", "copt_word_spacing", "copt_word_expansion", "copt_font_gamma",
+            "copt_render_dpi" }) do add(k, G_reader_settings:readSetting(k)) end
+    local a = G_reader_settings:readSetting("amboss_article_layout_v1")
+    for k, v in pairs(type(a) == "table" and a or {}) do add("article." .. k, v) end
+    table.sort(parts)
+    return "CrossPlay LAYOUT " .. (#parts > 0 and table.concat(parts, ", ") or "KOReader's defaults")
 end
 
 return ReaderUX

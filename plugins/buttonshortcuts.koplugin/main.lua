@@ -1743,12 +1743,26 @@ end
 -- which this table inverted.
 Core.VERTA_PAGE_SWAP = { [0] = false, [1] = true, [2] = true, [3] = false }
 
+-- The Libra Colour's two buttons sit one above the other on the side edge, on the right when KOReader's screen is upright
+-- (0). KOReader calls the top one Back there and keeps the lower one forward however it is turned; the same upper-or-right
+-- rule as the Verta (Asir, Dec 30: "the buttons don't work the same way they do in the verta") is then:
+--   upright (0):                  the row is on the right edge, Back above Forward -> swap
+--   turned clockwise (1):         the row is on the bottom edge, Back at the right -> swap (stock swaps)
+--   upside down (2):              the row is on the left edge, Forward above Back  -> no swap (stock swaps)
+--   turned counter-clockwise (3): the row is on the top edge, Forward at the right -> no swap (stock does not)
+-- The holds go by the button's name before this table (Core.portraitName): the upper one, held with the buttons on the
+-- left as he does, still turns the screen right.
+Core.LIBRA_PAGE_SWAP = { [0] = true, [1] = true, [2] = false, [3] = false }
+
 function Core.fixPageRotation(Device)
     if Core.page_rotation_fixed then return false end
-    if not (Device and hasCap("page_button_rotation_fix", Device)) or Device.inkview_translates_buttons then return false end
+    if not Device or Device.inkview_translates_buttons then return false end
+    local swaps = hasCap("page_button_rotation_fix", Device) and Core.VERTA_PAGE_SWAP
+        or hasCap("upper_page_button", Device) and Core.LIBRA_PAGE_SWAP
+    if not swaps then return false end
     local map = Device.input and Device.input.rotation_map
     if type(map) ~= "table" then return false end
-    for rota, swap in pairs(Core.VERTA_PAGE_SWAP) do
+    for rota, swap in pairs(swaps) do
         local t = {}
         for k, v in pairs(map[rota] or {}) do t[k] = v end   -- a copy: leave the arrow keys as they are
         for _i, side in ipairs({ "L", "R" }) do
@@ -1758,7 +1772,7 @@ function Core.fixPageRotation(Device)
         map[rota] = t
     end
     Core.page_rotation_fixed = true
-    logger.info("ButtonShortcuts ROTATION Verta page buttons follow the screen (upper or right button turns forward)")
+    logger.info("ButtonShortcuts ROTATION page buttons follow the screen (upper or right button turns forward)")
     return true
 end
 

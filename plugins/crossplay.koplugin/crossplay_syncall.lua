@@ -305,6 +305,13 @@ function SyncAll.stageStats(cp, ctx)
     local stats = cp.ui and cp.ui.statistics
     if stats and stats.insertDB then pcall(stats.insertDB, stats) end
     local stats_settings = G_reader_settings:readSetting("statistics") or {}
+    -- Once: the reading since Dec 20 goes up again. What the Verta sent from Dec 22 to 26 went to the server that stood
+    -- in for the main one and did not come back with it, so the Libra's calendar has those five days empty (Asir,
+    -- Dec 30). The server keeps a page it already has as it is.
+    local again = (tonumber(cp.settings.x4_push_again_rev) or 0) < 1
+    if again and cp.settings.x4_push_cursor then
+        cp.settings.x4_push_cursor = math.min(cp.settings.x4_push_cursor, 1797656400) -- 2026-12-19 00:00 EST
+    end
     local opts = {
         db = DataStorage:getSettingsDir() .. "/statistics.sqlite3",
         cache = require("crossplay_tmp").dir(),
@@ -332,7 +339,10 @@ function SyncAll.stageStats(cp, ctx)
     end
     local up = X4Stats.pushSummary(res.push)
     if up then Meter.log("CrossPlay STATS UP " .. up) end
-    if res.push and res.push.ok then cp.settings.x4_push_cursor = res.push.cursor end
+    if res.push and res.push.ok then
+        cp.settings.x4_push_cursor = res.push.cursor
+        cp.settings.x4_push_again_rev = 1
+    end
     cp:save()
     local detail = line .. (up and ("; " .. up) or "")
     if not res.ok then return "failed", T(_("The X4's time could not be fetched: %1"), tostring(res.err)), detail end

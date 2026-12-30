@@ -287,7 +287,7 @@ function Light.installToasts(Device)
     local Notification = require("ui/widget/notification")
     local InfoMessage = require("ui/widget/infomessage")
     if Notification._crossplay_toasts and InfoMessage._crossplay_toasts then return false end
-    if not Caps.has("pocketbook", Device) then return false end
+    if not Caps.has("toast_hold", Device) then return false end
     local UIManager = require("ui/uimanager")
 
     if not Notification._crossplay_toasts then
@@ -383,11 +383,11 @@ end
 --- invisible (Asir, Dec 13: "it should tell me what level the brightness is"). The toggle now says the level
 --- ("Frontlight 47") or "Frontlight off". How the toast clears is Light.installToasts, above.
 ---
---- Installed on a reader UI (PocketBook with a front light only), once per UI.
+--- Installed on a reader UI (every PocketBook with a front light, and the Libra Colour), once per UI.
 function Light.installNotices(ui)
     if not ui or ui._crossplay_light_notices then return false end
     local Device = require("device")
-    if not (Caps.has("light_probe", Device) and Device:hasFrontlight()) then return false end
+    if not (Caps.has("light_notice", Device) and Device:hasFrontlight()) then return false end
     local Notification = require("ui/widget/notification")
     ui._crossplay_light_notices = true
 

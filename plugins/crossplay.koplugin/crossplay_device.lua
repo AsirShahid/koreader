@@ -35,6 +35,9 @@ local FAMILY = {
     wifi_saver = true,        -- Wi-Fi goes off after a quiet time and before a sleep (crossplay_wifisaver)
     quiet_sync = true,        -- progress sync waits for a connection instead of starting one (crossplay_quietsync)
     light_probe = true,       -- the front-light level and warmth are logged, and a held light is told (crossplay_light)
+    reading_defaults = true,  -- no late re-layout of the text, the highlight menu at the finger, swipe back after a link (crossplay_reader_ux)
+    light_notice = true,      -- switching the front light on says its level, off says so (crossplay_light)
+    toast_hold = true,        -- a note on the screen goes by itself, also when the reader would doze off (crossplay_light)
     pocketbook_menu = true,   -- the "Direct startup, USB, Bluetooth" menu: PocketBook's desktop and its own apps
 }
 
@@ -63,6 +66,13 @@ local PROFILES = {
     Kobo_monza = {
         quiet_sync = true,                -- a book opens with Wi-Fi off: no scan, no "Connecting" box; the place syncs
                                           -- when Wi-Fi is next on (Asir, Dec 30: "Trying to scan for WiFi network")
+        upper_page_button = true,         -- the upper (or right-hand) page button turns forward, as on the Verta
+        opens_as_held = true,             -- a book opens the way the reader is being held, never turned
+        reading_defaults = true,          -- as on every PocketBook, above
+        light_notice = true,
+        toast_hold = true,
+        touch_toggle = true,              -- both page buttons twice: touch off and on (dropped in CrossPlay's input, nothing in the firmware)
+        touch_hold_ms = 900,              -- a steady tap is not a long press (KOReader's own is 500)
         verta_twin = true,                -- the Verta's home screen, shelves and menu side, once (crossplay_kobosetup)
         kinda_lock_overlay_off = true,    -- Kinda's time, date and quote stay off the sleep picture
         disable_wipe_anim = true,         -- Bookshelf's start menu opens in one refresh, no "Closing book..." box
