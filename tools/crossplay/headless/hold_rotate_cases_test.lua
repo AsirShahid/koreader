@@ -121,7 +121,7 @@ local function run()
     end)
 end
 
---- A held button as steps: press, `n` repeats 0.25 s apart (5 unless given: 1.25 s, the hold time is 0.7 s),
+--- A held button as steps: press, `n` repeats 0.25 s apart (5 unless given: 1.25 s, the hold time is 0.5 s),
 -- release. `after` gets the key names.
 local function hold(button, after, n)
     local names = {}
@@ -225,7 +225,7 @@ step(1.0, function()
 end)
 step(1.0, function()
     check("the library is the window on top, in portrait", top() == FileManager.instance and rota() == 0, tostring(rota()))
-    check("the wait for a second turn is 1.5 s", Core.SECOND_TURN_S == 1.5, tostring(Core.SECOND_TURN_S))
+    check("the wait for a second turn is 1 s", Core.SECOND_TURN_S == 1.0, tostring(Core.SECOND_TURN_S))
 end)
 
 -- 1. A shelf app over the library ---------------------------------------------------------------------------------
@@ -291,14 +291,14 @@ hold("fwd", function()
 end, 14)
 step(0.1, function() mark = #ran + 1 end)
 hold("fwd", function()
-    check("library, an ordinary hold (let go 0.65 s after the turn): one turn (0 -> 1)", rota() == 1 and ranCount("hold_page_fwd", mark) == 1,
+    check("library, an ordinary hold (let go 0.6 s after the turn): one turn (0 -> 1)", rota() == 1 and ranCount("hold_page_fwd", mark) == 1,
         tostring(rota()) .. " " .. ranSince(mark))
-end)
+end, 4)
 step(0.1, function() mark = #ran + 1 end)
 hold("back", function()
-    check("library, a hold let go 1.15 s after the turn: still one turn (1 -> 0)", rota() == 0 and ranCount("hold_page_back", mark) == 1,
+    check("library, a hold let go 0.85 s after the turn: still one turn (1 -> 0)", rota() == 0 and ranCount("hold_page_back", mark) == 1,
         tostring(rota()) .. " " .. ranSince(mark))
-end, 7)
+end, 5)
 -- The wait runs from the first key repeat that gets through after the turn, not from the turn: a large book is
 -- laid out again for a while with input discarded, and a button still down when its page appears must not turn
 -- the screen a second time at once.

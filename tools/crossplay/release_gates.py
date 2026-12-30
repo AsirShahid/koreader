@@ -1,6 +1,7 @@
 """Release gate for CrossPlay: every logic suite, every e2e folder, every standalone headless test.
 
     python3 tools/crossplay/release_gates.py OUT_DIR      (4 at a time; about 6 minutes; one log per gate in OUT_DIR)
+    ... OUT_DIR --only "e2e news" [--only ...]   just those;   ... OUT_DIR --list   the names
 
 A gate passes on exit code 0, at least one check, no "CHECK ... FAIL" line and a verdict line; suites with a phase
 that must fail (controlcentre) are judged by their own "... E2E PASS" line.
@@ -22,7 +23,7 @@ TP = pathlib.Path.home() / ".cache/crossplay-headless/thirdparty"
 
 def jobs():
     out = [("core pin", [str(T / "headless/core_check.sh")], {})]
-    for s in ["autostart", "battery", "booksync", "core", "devlog", "device", "dns", "input", "light", "meter", "nettime", "news", "quietsync", "search", "swipes", "touchlog", "wifisaver", "x4stats"]:
+    for s in ["autostart", "battery", "booksync", "core", "devlog", "device", "dns", "history", "input", "light", "meter", "nettime", "news", "quietsync", "search", "swipes", "touchlog", "wifisaver", "x4stats"]:
         out.append(("logic " + s, [str(T / s / "run_test.sh")], {}))
     # The scripts the Kobo switch installs, under busybox sh and a fake Kobo tree.
     out.append(("logic autostart shell", [str(T / "autostart/run_shell_test.sh")], {}))
@@ -60,6 +61,7 @@ def jobs():
     for s in ["shelf_layout_ui_test", "sign_ui_test", "pomodoro_ui_test", "traintracks_ui_test", "wallpapers_fill_ui_test",
               "wallpapers_ui_test", "readingstats_ui_test", "calculator_ui_test"]:
         out.append(("shelf " + s, [str(RUN), str(T / "shelf/tests" / (s + ".lua")), str(W / s), "240"], {}))
+    out.append(("e2e kobotwin", [str(T / "kobotwin/run_e2e.sh"), str(W / "e2e-kobotwin")], {}))
     # A Kobo Libra Colour's screen: the supplied set changed over to colour (and left gray on a gray screen), colour
     # thumbnails; and the sleep screen over a page of a book, portrait and both landscapes, asleep and awake.
     libra = {"KO_SCREEN_W": "1264", "KO_SCREEN_H": "1680"}
@@ -128,13 +130,31 @@ def run(job):
     return label, n, ok
 
 
-core = sp.run([str(T / "headless/core_check.sh")], capture_output=True, text=True).stdout.strip().splitlines()
-print("CORE " + " ".join((core[0] if core else "CHECK unknown").split()[1:]), flush=True)
-sp.run([str(T / "thirdparty.sh"), str(TP), str(TP / ".dl")], capture_output=True)
-with cf.ThreadPoolExecutor(4) as pool:
-    results = list(pool.map(run, list(enumerate(jobs()))))
-bad = [l for l, n, ok in results if not ok]
-print("TOTAL %d checks across %d gates; %d passed; failed: %s" % (sum(n for _, n, ok in results if ok), len(results),
-      sum(1 for *_, ok in results if ok), ", ".join(bad) or "none"))
-# A red gate must fail the release, not just be mentioned: this printed "failed: <gate>" and exited 0 on 0.4.3.
-sys.exit(1 if bad else 0)
+def main():
+    todo = list(enumerate(jobs()))
+    if "--list" in sys.argv:
+        print("\n".join(label for _, (label, *_) in todo))
+        return 0
+    # --only LABEL (repeatable): just those gates, judged the same way. A runner that gives each gate a machine of
+    # its own uses it.
+    only = [sys.argv[k + 1] for k, a in enumerate(sys.argv[:-1]) if a == "--only"]
+    unknown = set(only) - {label for _, (label, *_) in todo}
+    if unknown:
+        print("no such gate: " + ", ".join(sorted(unknown)))
+        return 2
+    if only:
+        todo = [j for j in todo if j[1][0] in only]
+    core = sp.run([str(T / "headless/core_check.sh")], capture_output=True, text=True).stdout.strip().splitlines()
+    print("CORE " + " ".join((core[0] if core else "CHECK unknown").split()[1:]), flush=True)
+    sp.run([str(T / "thirdparty.sh"), str(TP), str(TP / ".dl")], capture_output=True)
+    with cf.ThreadPoolExecutor(4) as pool:
+        results = list(pool.map(run, todo))
+    bad = [l for l, n, ok in results if not ok]
+    print("TOTAL %d checks across %d gates; %d passed; failed: %s" % (sum(n for _, n, ok in results if ok), len(results),
+          sum(1 for *_, ok in results if ok), ", ".join(bad) or "none"))
+    # A red gate must fail the release, not just be mentioned: this printed "failed: <gate>" and exited 0 on 0.4.3.
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -198,7 +198,15 @@ function History.seedSidecar(item)
     if DocSettings:hasSidecarFile(item.file) or not item.pct or item.pct <= 0 then return false end
     local ds = DocSettings:open(item.file)
     ds:saveSetting("percent_finished", math.min(1, item.pct))
-    if item.progress and item.progress:match("^/body/") then ds:saveSetting("last_xpointer", item.progress) end
+    if item.progress and item.progress:match("^/body[/%[]") then
+        -- With the engine's current DOM version beside it: a place without one is taken for a book opened years ago,
+        -- laid out by the oldest code, and KOReader asks to upgrade it.
+        local ok, dom = pcall(function() return require("document/credocument"):engineInit().getLatestDomVersion() end)
+        if ok and dom then
+            ds:saveSetting("cre_dom_version", dom)
+            ds:saveSetting("last_xpointer", item.progress)
+        end
+    end
     ds:saveSetting("summary", { status = item.status == "finished" and "complete" or "reading",
         modified = os.date("%Y-%m-%d", item.last) })
     ds:flush()

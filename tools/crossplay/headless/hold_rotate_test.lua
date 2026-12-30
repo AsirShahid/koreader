@@ -119,7 +119,7 @@ local function run()
     end)
 end
 
---- A held button as steps: press, a repeat every 0.25 s for 1.25 s (the hold time is 0.7 s), release.
+--- A held button as steps: press, a repeat every 0.25 s for 1.25 s (the hold time is 0.5 s), release.
 -- `probe` runs before each repeat (to note the position once the screen has turned); `after` gets the key names.
 local function hold(button, probe, after)
     local names = {}
@@ -156,7 +156,7 @@ step(1.0, function()
     check("defaults: hold forward = Rotate right", conf.actions.hold_page_fwd and conf.actions.hold_page_fwd.crossplay_rotate_right == true)
     check("defaults: hold back = Rotate left", conf.actions.hold_page_back and conf.actions.hold_page_back.crossplay_rotate_left == true)
     check("defaults: both page buttons still a full refresh", conf.actions.combo and conf.actions.combo.full_refresh == true)
-    check("defaults: revision 3", conf.defaults_rev == 3, tostring(conf.defaults_rev))
+    check("defaults: revision 4, a hold of 0.5 s", conf.defaults_rev == 4 and conf.hold_time == 0.5, tostring(conf.defaults_rev))
     local r = Dispatcher:menuTextFunc({ crossplay_rotate_right = true })
     local l = Dispatcher:menuTextFunc({ crossplay_rotate_left = true })
     check("dispatcher: Rotate right registered", r:find("Rotate right", 1, true) ~= nil, r)

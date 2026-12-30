@@ -1,0 +1,188 @@
+-- The Kobo as the Verta's twin. Driven by tools/crossplay/kobotwin/run_e2e.sh (phases a and b, see there).
+-- Prints CHECK lines and "KOBOTWIN <phase> PASS" / "KOBOTWIN <phase> FAIL n".
+local UIManager = require("ui/uimanager")
+local Event = require("ui/event")
+local Device = require("device")
+local Key = require("device/key")
+local ReaderUI = require("apps/reader/readerui")
+local FM = require("apps/filemanager/filemanager")
+local ReadHistory = require("readhistory")
+local DocSettings = require("docsettings")
+local shots, home = os.getenv("KO_SHOTS"), os.getenv("KO_HOME")
+local phase, real = os.getenv("KT_PHASE"), os.getenv("KT_REAL") == "1"
+local failed = 0
+local function check(name, ok, extra)
+    io.stderr:write(string.format("CHECK %-72s %s %s\n", phase .. ": " .. name, ok and "PASS" or "FAIL", extra ~= nil and tostring(extra) or ""))
+    if not ok then failed = failed + 1 end
+end
+local function shot(name)
+    UIManager:forceRePaint()
+    Device.screen:shot(shots .. "/" .. name .. ".png")
+end
+local function finish()
+    io.stderr:write(failed == 0 and ("KOBOTWIN " .. phase .. " PASS\n") or ("KOBOTWIN " .. phase .. " FAIL " .. failed .. "\n"))
+    G_reader_settings:flush()
+    UIManager:quit()
+end
+--- One step after another; a step that raises ends the test.
+local function steps(list)
+    local i = 0
+    local function nxt()
+        i = i + 1
+        local s = list[i]
+        if not s then return finish() end
+        UIManager:scheduleIn(s[1], function()
+            local ok, err = xpcall(s[2], debug.traceback)
+            if not ok then check("step " .. i, false, err) return finish() end
+            nxt()
+        end)
+    end
+    nxt()
+end
+local function closeDialogs()
+    for i = #UIManager._window_stack, 1, -1 do
+        local w = UIManager._window_stack[i].widget
+        if w.ok_callback or w.text and w.timeout then UIManager:close(w) end
+    end
+end
+local function dialogText()
+    for i = #UIManager._window_stack, 1, -1 do
+        local w = UIManager._window_stack[i].widget
+        if type(w.text) == "string" and w.ok_callback then return w.text end
+    end
+end
+local function toast()
+    for i = #UIManager._window_stack, 1, -1 do
+        local w = UIManager._window_stack[i].widget
+        if w.toast and type(w.text) == "string" then return w.text end
+    end
+end
+local function press(kind, name) UIManager:sendEvent(Event:new(kind, Key:new(name, {}))) end
+local cp = function() return (ReaderUI.instance or FM.instance).crossplay end
+local dir = home .. "/plugins"
+local Home = require("crossplay_home")
+
+if phase == "a" then
+    steps({
+        { 8, function()
+            check("this start was on Kinda's home", G_reader_settings:readSetting("start_with") == "bookshelf"
+                and require("crossplay_home").current(dir) == "bookshelf_kinda", Home.current(dir))
+            check("a restart is asked for, once", (dialogText() or ""):find("Verta", 1, true) ~= nil, dialogText())
+            check("the accelerometer is off", G_reader_settings:isTrue("input_ignore_gsensor") and Device.test_gsensor == false)
+            shot("a-restart-question")
+            closeDialogs()
+        end },
+    })
+    return
+end
+
+local feed = require("rapidjson").load(os.getenv("KT_FEED_FILE"))
+local open_rel = os.getenv("KT_OPEN")
+local open_file = home .. "/books/" .. open_rel
+local open_item, with_file, rows = nil, {}, 0
+for _i, b in ipairs(feed.books) do
+    rows = rows + #b.pages
+    if type(b.path) == "string" and require("libs/libkoreader-lfs").attributes(home .. "/books/" .. b.path, "mode") == "file" then
+        with_file[#with_file + 1] = b
+        if b.path == open_rel then open_item = b end
+    end
+end
+table.sort(with_file, function(x, y) return x.last > y.last end)
+local function count(sql)
+    local conn = require("lua-ljsqlite3/init").open(require("datastorage"):getSettingsDir() .. "/statistics.sqlite3")
+    local n = tonumber(conn:rowexec(sql))
+    conn:close()
+    return n
+end
+local Core
+steps({
+    { 9, function()
+        closeDialogs()
+        local bw = require("lib/bookshelf_widget").live
+        check("Bookshelf is the home screen with Kinda loaded", bw ~= nil and Home.current(dir) == "bookshelf_kinda", Home.current(dir))
+        check("no second restart question", dialogText() == nil, dialogText())
+        local Store = require("lib/bookshelf_settings_store")
+        check("a grid of 6 by 2, the menu on the right", Store.read("bookshelf_columns") == 6 and Store.read("bookshelf_rows") == 2
+            and bw:_startMenuPosition() == "right")
+        local lines = require("crossplay_shelflog").lines(require("lib/bookshelf_tab_model").load(), home .. "/books/AMBOSS")
+        for i, l in ipairs(lines) do io.stderr:write("SHELF " .. l .. "\n") end
+        check("Home: covers by author, without AMBOSS", (lines[1] or ""):find("covers; sort author_surname, series_name, series_index; filters leaves out", 1, true) ~= nil, lines[1])
+        check("Recent: covers with series boxes, AMBOSS too", (lines[2] or ""):find("covers, rows 2, series boxes, tiles stack; sort last_opened desc; filters none", 1, true) ~= nil, lines[2])
+        check("set up once", G_reader_settings:readSetting("crossplay_kobosetup_rev") == 1)
+        shot("b-1-home")
+        check("the other reader's books came in on their own at the first start", #ReadHistory.hist == #with_file, #ReadHistory.hist)
+        cp():importX4Stats(true)
+    end },
+    { 12, function()
+        check("every page of the other reader is in the statistics", count("SELECT count(*) FROM page_stat_data;") == rows,
+            count("SELECT count(*) FROM page_stat_data;") .. " of " .. rows)
+        check("each book once", count("SELECT count(*) FROM book;") == count("SELECT count(DISTINCT md5) FROM book;"), count("SELECT count(*) FROM book;"))
+        check("the Recent list holds every one of its books", #ReadHistory.hist == #with_file, #ReadHistory.hist .. " of " .. #with_file)
+        local same = true
+        for i, b in ipairs(with_file) do
+            if not ReadHistory.hist[i] or ReadHistory.hist[i].time ~= b.last then same = false end
+        end
+        check("in the order they were read, at those times", same)
+        check("the newest is the current book", G_reader_settings:readSetting("lastfile") == ReadHistory.hist[1].file, ReadHistory.hist[1].file:match("[^/]+$"))
+        check("a book has its percentage before it is opened", math.abs((DocSettings:open(open_file):readSetting("percent_finished") or 0) - open_item.pct) < 0.001)
+        local bw = require("lib/bookshelf_widget").live
+        if bw._setActiveChip then bw:_setActiveChip("recent") elseif bw.setActiveTab then bw:setActiveTab("recent") end
+        require("lib/bookshelf_settings_store").save("active_chip", "recent")
+        bw.chip = "recent"
+        bw:_rebuild()
+        UIManager:setDirty(bw, "ui")
+    end },
+    { 6, function()
+        shot("b-2-recent")
+        cp():importX4Stats(true)
+    end },
+    { 8, function()
+        check("a second time changes nothing", count("SELECT count(*) FROM page_stat_data;") == rows and #ReadHistory.hist == #with_file)
+        ReaderUI:showReader(open_file)
+    end },
+    { real and 15 or 5, function()
+        local ui = ReaderUI.instance
+        local top = UIManager._window_stack[#UIManager._window_stack].widget
+        check("nothing over the page: no question about an older version", top == ui, top.text or top.name)
+        check("a page of the current engine", ui.doc_settings:readSetting("cre_dom_version") == ui.document:getLatestDomVersion())
+        check("the book opens where the other reader was", ui and math.abs(ui.rolling:getLastPercent() - open_item.pct) < 0.02,
+            ui and string.format("%.3f, want %.3f", ui.rolling:getLastPercent(), open_item.pct))
+        check("statistics use the same row", count("SELECT count(*) FROM book WHERE md5 = '" .. ui.doc_settings:readSetting("partial_md5_checksum") .. "';") == 1)
+        shot("b-3-book")
+        Core = nil
+        for _i, m in ipairs(ui) do if m.name == "buttonshortcuts" then Core = m end end
+        press("KeyPress", "RPgFwd")
+    end },
+    { 0.4, function() check("0.4 s is not a hold yet", Device.screen:getRotationMode() == 0, Device.screen:getRotationMode()) end },
+    { 0.35, function()
+        check("a held button turns the screen after half a second", Device.screen:getRotationMode() == 1, Device.screen:getRotationMode())
+    end },
+    { 0.3, function()
+        check("a note says so, and that holding on turns again", (toast() or ""):find("Keep holding", 1, true) ~= nil, toast())
+        local notes = 0
+        for _i, e in ipairs(UIManager._window_stack) do if e.widget.toast then notes = notes + 1 end end
+        check("one note, not KOReader's own as well", notes == 1, notes)
+        shot("b-4-turned")
+        press("KeyRepeat", "RPgFwd")
+    end },
+    { 0.8, function()
+        press("KeyRepeat", "RPgFwd")
+        check("not again before a second", Device.screen:getRotationMode() == 1)
+    end },
+    { 0.4, function() press("KeyRepeat", "RPgFwd") end },
+    { 0.4, function()
+        check("held a second more: half a turn", Device.screen:getRotationMode() == 2, Device.screen:getRotationMode())
+        check("its note is the only one", (toast() or ""):find("halfway", 1, true) ~= nil, toast())
+        press("KeyRelease", "RPgFwd")
+    end },
+    { 2.5, function()
+        check("the note goes by itself", toast() == nil, toast())
+        local Corner = require("crossplay_corner")
+        check("the rotation menu says auto-rotate is off", Corner.autoRotateOff() == true)
+        check("turned on, the accelerometer works", Corner.toggleAutoRotate() == false and Device.test_gsensor == true)
+        check("turned off, it does not", Corner.toggleAutoRotate() == true and Device.test_gsensor == false)
+        require("ui/event")
+        ReaderUI.instance:handleEvent(Event:new("SetRotationMode", 0))
+    end },
+    { 1, function() ReaderUI.instance:onClose() end },
+})

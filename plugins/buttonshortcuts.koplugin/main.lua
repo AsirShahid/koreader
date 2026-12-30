@@ -866,6 +866,17 @@ function Core.turnNotice(trigger, turns)
     if not ok then logger.warn("ButtonShortcuts ROTATION notice failed:", err) end
 end
 
+--- Runs a held button's turn. In a book KOReader tells the new rotation in degrees by itself; one note is enough.
+function Core.executeTurn(trigger)
+    Core.turnNotice()
+    local okn, Notification = pcall(require, "ui/widget/notification")
+    local own = okn and rawget(Notification, "notify")
+    if own then Notification.notify = function() return false end end
+    local ok, err = pcall(Core.execute, trigger)
+    if own then Notification.notify = own end
+    if not ok then error(err, 0) end
+end
+
 --- An extra-long hold is a half turn: the button still held Core.SECOND_TURN_S after its hold turned the screen
 -- turns it a second time, the same way (Asir, Dec 26: "Maybe an extra long hold can be a double change of
 -- orientation"). Once per hold: a third step would be one step the other way. It goes by the key's repeats, not a
@@ -887,8 +898,7 @@ function Core.secondTurn(st, name, now)
     st.rota_fired = currentRota() -- this turn can rename the key again (Core.adoptTurnedHold)
     logger.info(string.format("ButtonShortcuts ROTATION %s still held %.1f s after its turn: a second turn (%s)",
         tostring(name), (now - st.held_since) / 1000, st.trigger))
-    Core.turnNotice()
-    Core.execute(st.trigger)
+    Core.executeTurn(st.trigger)
     Core.turnNotice(st.trigger, 2)
     return true
 end
@@ -1621,11 +1631,12 @@ function Core.onKey(handler, event)
                         name, tostring(st.rota_fired), PAGE_DIR[Core.portraitName(name, st.rota_fired)] == "fwd" and "right-hand"
                         or "left-hand", trigger))
                 end
-                if turns then Core.turnNotice() end
-                Core.execute(trigger)
                 if turns then
+                    Core.executeTurn(trigger)
                     st.turns = 1
                     Core.turnNotice(trigger, 1)
+                else
+                    Core.execute(trigger)
                 end
             end
             wait(getConf().hold_time)
