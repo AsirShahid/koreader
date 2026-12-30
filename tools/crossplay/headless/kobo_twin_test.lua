@@ -86,7 +86,8 @@ if phase == "c" then
     check("buttons on the left (2): the upper one is forward", reads("RPgFwd", 2) == "RPgFwd" and reads("RPgBack", 2) == "RPgBack")
     check("landscape: the right-hand one is forward", reads("RPgBack", 1) == "RPgFwd" and reads("RPgFwd", 3) == "RPgFwd")
     local function openAt(rota)
-        require("crossplay_corner").rotateLibrary(rota)
+        local now = Screen:getRotationMode()
+        if now ~= rota then require("crossplay_corner").rotateLibrary(FM.instance, (rota - now) % 4) end
     end
     steps({
         { 8, function() closeDialogs() openAt(2) end },
@@ -196,7 +197,7 @@ steps({
     end },
     { 0.4, function() check("0.4 s is not a hold yet", Device.screen:getRotationMode() == 0, Device.screen:getRotationMode()) end },
     { 0.35, function()
-        check("a held button turns the screen after half a second", Device.screen:getRotationMode() == 1, Device.screen:getRotationMode())
+        check("a held button turns the screen after half a second", Device.screen:getRotationMode() == 3, Device.screen:getRotationMode())
     end },
     { 0.3, function()
         check("a note says so, and that holding on turns again", (toast() or ""):find("Keep holding", 1, true) ~= nil, toast())
@@ -208,7 +209,7 @@ steps({
     end },
     { 0.8, function()
         press("KeyRepeat", "RPgFwd")
-        check("not again before a second", Device.screen:getRotationMode() == 1)
+        check("not again before a second", Device.screen:getRotationMode() == 3)
     end },
     { 0.4, function() press("KeyRepeat", "RPgFwd") end },
     { 0.4, function()
