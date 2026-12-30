@@ -50,13 +50,16 @@ NetworkMgr.turnOnWifi = function(_self, cb) turn_on_calls = turn_on_calls + 1 if
 
 -- The firmware's netagent: a script that notes its arguments.
 local Quiet = require("crossplay_quietsync")
-Quiet.force = true
-require("device").model = "PB635"
+-- QUIET_MODEL=Kobo_monza: the Libra Colour, by its own entry in the device table, not forced.
+local model = os.getenv("QUIET_MODEL") or "PB635"
+Quiet.force = model == "PB635" or nil
+require("device").model = model
 Quiet.NETAGENT = shots .. "/netagent"
 local fh = io.open(Quiet.NETAGENT, "w")
 fh:write("#!/bin/sh\necho \"$*\" >> " .. shots .. "/netagent.calls\n")
 fh:close()
 os.execute("chmod +x '" .. Quiet.NETAGENT .. "'")
+if model ~= "PB635" then Quiet.NETAGENT = "/nonexistent/netagent" end -- PocketBook's program; a Kobo has none
 local function netagentCalls()
     local f = io.open(shots .. "/netagent.calls")
     if not f then return "" end
@@ -139,15 +142,15 @@ UIManager:scheduleIn(4, function()
                 Quiet.queue(ks)
                 local before = pushes
                 ks:getProgress(true, false)
-                check("already online: queued progress sent before open/wake pull", pushes == before + 1 and Queue:count() == 0)
+                if model == "PB635" then check("already online: queued progress sent before open/wake pull", pushes == before + 1 and Queue:count() == 0) end
                 -- A manual request needs explicit Wi-Fi consent. No radio before that.
                 online = false
                 local n_turn = turn_on_calls
                 ReaderUI.instance.kosync:getProgress(true, true)
                 UIManager:scheduleIn(0.3, function()
                     local box = UIManager:getTopmostVisibleWidget()
-                    check("Pull offline: explicit consent before connecting", turn_on_calls == n_turn
-                        and getmetatable(box) == require("ui/widget/confirmbox"))
+                    if model == "PB635" then check("Pull offline: explicit consent before connecting", turn_on_calls == n_turn
+                        and getmetatable(box) == require("ui/widget/confirmbox")) end
                     if box and box.ok_callback then
                         UIManager:close(box)
                         box.ok_callback()

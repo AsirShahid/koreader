@@ -35,6 +35,7 @@ def jobs():
               "x4stats"]:
         out.append(("e2e " + n, [str(T / n / "run_e2e.sh"), str(W / ("e2e-" + n))], {}))
     out.append(("e2e quietsync legacy", [str(T / "quietsync/run_e2e.sh"), str(W / "e2e-legacy")], {"QUIET_OLD": "1"}))
+    out.append(("e2e quietsync kobo", [str(T / "quietsync/run_e2e.sh"), str(W / "e2e-quietsync-kobo")], {"QUIET_MODEL": "Kobo_monza"}))
     out.append(("e2e x4stats close", [str(T / "x4stats/run_close_e2e.sh"), str(W / "e2e-x4close")], {}))
     out.append(("e2e core", [str(T / "core/run_e2e.sh"), str(W / "e2e-core")], {}))
     # A book Sync Books replaces keeps a full-size cover in Bookshelf (pinned Kinda + Bookshelf; four KOReader starts).

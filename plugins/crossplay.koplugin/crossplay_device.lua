@@ -61,6 +61,8 @@ local PROFILES = {
     },
     -- Kobo Libra Colour, firmware 4.46: Asir's second reader, kept like the Verta where that is a matter of taste.
     Kobo_monza = {
+        quiet_sync = true,                -- a book opens with Wi-Fi off: no scan, no "Connecting" box; the place syncs
+                                          -- when Wi-Fi is next on (Asir, Dec 30: "Trying to scan for WiFi network")
         verta_twin = true,                -- the Verta's home screen, shelves and menu side, once (crossplay_kobosetup)
         kinda_lock_overlay_off = true,    -- Kinda's time, date and quote stay off the sleep picture
         disable_wipe_anim = true,         -- Bookshelf's start menu opens in one refresh, no "Closing book..." box
