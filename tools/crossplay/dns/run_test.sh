@@ -42,5 +42,18 @@ if [ "${DNS_MUTANT:-}" != "" ]; then
   echo "DNS MUTANT FAILED AS EXPECTED"
   exit 0
 fi
-DNS_LOST="$P_LOST" ./luajit -e "$LUA_SETUP" "$ROOT/tools/crossplay/dns/retry_test.lua" || rc=$?
+# The lookups of retry_test.lua have to go through glibc's own "dns", as on the readers. Where the host sends names
+# elsewhere (systemd-resolved's "resolve", or nscd: NixOS), they never reach lostdns.py. There the test gets a plain
+# nsswitch.conf and no nscd socket, in a mount namespace of its own; the host's files are not touched.
+export DNS_LOST="$P_LOST" LUA_SETUP RETRY="$ROOT/tools/crossplay/dns/retry_test.lua"
+if grep -Eq '^hosts:.*(resolve|mymachines)' /etc/nsswitch.conf 2> /dev/null || [ -e /run/nscd/socket ]; then
+  printf 'hosts: files dns\n' > "$TMP/nsswitch.conf"
+  mkdir -p "$TMP/empty"
+  export NSS="$TMP/nsswitch.conf" EMPTY="$TMP/empty"
+  unshare -rm sh -c 'mount --bind "$NSS" "$(readlink -f /etc/nsswitch.conf)" || exit 2
+    [ ! -d /run/nscd ] || mount --bind "$EMPTY" /run/nscd || exit 2
+    exec ./luajit -e "$LUA_SETUP" "$RETRY"' || rc=$?
+else
+  ./luajit -e "$LUA_SETUP" "$RETRY" || rc=$?
+fi
 exit "$rc"
