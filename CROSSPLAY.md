@@ -287,7 +287,9 @@ tested upstream nightly as well, once this tier has run on the Verta.
   line with the Verta's log (its path in `$CROSSPLAY_DEVICE_LOG` or `~/.config/crossplay/device_log`) and is the
   release gate `core pin`; `release_gates.py` prints its answer first. A release that moves the Verta to a newer
   nightly says so in `core.txt` (`# moving from: <the Verta's>`): the gate then passes while the Verta still runs that
-  one, and the gates are run on both, as a reader can have the new plugins on the old KOReader. Before Dec 20 `run.sh` took the newest
+  one, and the gates are run on both, as a reader can have the new plugins on the old KOReader
+  (`CROSSPLAY_CORE=<old> CROSSPLAY_CORE_PARTIAL=1`: a core fix that no longer fits the old file is left out, as the
+  loader does on a reader; the suites of the core fixes themselves, `logic core` and `e2e core*`, are red there). Before Dec 20 `run.sh` took the newest
   build already in the cache, which stayed the one of Dec 8 (397) while the Verta moved to 411 on Dec 15: every
   gate from 0.5.1 to 0.5.8 ran on a KOReader the Verta did not have, and 0.5.8's bookmarks did not load there.
 - Edit and test plugins headless: `tools/crossplay/headless/run.sh TEST.lua [SHOTS]` fetches that nightly's
