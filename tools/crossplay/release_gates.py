@@ -22,12 +22,14 @@ TP = pathlib.Path.home() / ".cache/crossplay-headless/thirdparty"
 
 def jobs():
     out = [("core pin", [str(T / "headless/core_check.sh")], {})]
-    for s in ["battery", "booksync", "core", "devlog", "device", "dns", "input", "light", "meter", "nettime", "news", "quietsync", "search", "swipes", "touchlog", "wifisaver", "x4stats"]:
+    for s in ["autostart", "battery", "booksync", "core", "devlog", "device", "dns", "input", "light", "meter", "nettime", "news", "quietsync", "search", "swipes", "touchlog", "wifisaver", "x4stats"]:
         out.append(("logic " + s, [str(T / s / "run_test.sh")], {}))
+    # The scripts the Kobo switch installs, under busybox sh and a fake Kobo tree.
+    out.append(("logic autostart shell", [str(T / "autostart/run_shell_test.sh")], {}))
     out.append(("logic news feed parse", [str(T / "news/run_feed_parse.sh")], {}))
     out.append(("logic shelf core", ["sh", "-c", "for t in tools/crossplay/shelf/tests/*_core_test.lua; do "
                                      "tools/crossplay/shelf/run_core_test.sh \"$t\" || exit 1; done"], {}))
-    for n in ["appcontrols", "ambosslist", "ambosslistnum", "ambossprogress", "studyreader", "shelfrepaint", "authorline", "bg", "bookmarks", "bookmenu", "books", "booksync", "controlcentre", "corner", "hybrid", "layout", "menus", "meter", "nativewifi",
+    for n in ["appcontrols", "ambosslist", "autostart", "ambosslistnum", "ambossprogress", "studyreader", "shelfrepaint", "authorline", "bg", "bookmarks", "bookmenu", "books", "booksync", "controlcentre", "corner", "hybrid", "layout", "menus", "meter", "nativewifi",
               "kosyncplace", "listtap", "nav", "news", "quietsync", "reach", "rotation", "search", "shelfpark", "startmenupage", "statsmerge", "statsone", "statsopen", "swipes", "syncall", "touchtoggle", "wakeguard", "wifisaver",
               "x4stats"]:
         out.append(("e2e " + n, [str(T / n / "run_e2e.sh"), str(W / ("e2e-" + n))], {}))

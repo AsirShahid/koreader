@@ -51,6 +51,15 @@ check("a Device with a broken isPocketBook counts as not a PocketBook",
     #Caps.names({ model = "x", isPocketBook = function() error("boom") end }) == 0)
 check("a model that merely looks like a Verta does not get its profile", not Caps.has("power_is_menu", pocketbook("PB635X")) and not Caps.has("power_is_menu", pocketbook("pb635")))
 
+-- 3b. The Kobo Libra Colour ------------------------------------------------------------------------------------
+local monza = other("Kobo_monza")
+check("Libra Colour: Open KOReader at start and the Wi-Fi fix", Caps.has("kobo_autostart", monza) == true)
+check("Libra Colour: nothing else is on", join(Caps.names(monza)) == "kobo_autostart")
+for _, m in ipairs({ "Kobo_spaColour", "Kobo_spaBW", "Kobo_io", "Kobo_monzaTolino", "kobo_monza" }) do
+    check(m .. " does not get it", not Caps.has("kobo_autostart", other(m)))
+end
+check("the Verta does not get it", not Caps.has("kobo_autostart", v))
+
 -- 4. Memoized -------------------------------------------------------------------------------------------------
 check("same table every time", rawequal(Caps.get(v), Caps.get(pocketbook("PB635"))))
 check("same table for the same non-PocketBook model", rawequal(Caps.get(other("kobo")), Caps.get(other("kobo"))))

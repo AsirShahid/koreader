@@ -66,6 +66,7 @@ local PROFILES = {
         disable_wipe_anim = true,         -- Bookshelf's start menu opens in one refresh, no "Closing book..." box
         shelf_follows_rotation = true,    -- leaving a book turned in another orientation parks it
         list_tap_opens = true,            -- one tap on a book in a Bookshelf list opens it (no preview tap first)
+        kobo_autostart = true,            -- Open KOReader when the Kobo starts, and the MediaTek Wi-Fi fix (crossplay_autostart)
     },
 }
 

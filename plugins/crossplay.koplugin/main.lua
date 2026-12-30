@@ -163,6 +163,14 @@ function CrossPlay:init()
         CrossPlay.device_logged = true
         logger.info(Caps.describe(require("device")))
     end
+    -- Kobo Libra Colour: the Wi-Fi fix goes back after an update, the boot log joins this one, and a KOReader
+    -- that runs for 5 minutes counts as a good start (crossplay_autostart.lua).
+    if Caps.has("kobo_autostart", require("device")) then
+        local oka, erra = pcall(function()
+            require("crossplay_autostart").start(self.settings, function(s, fn) UIManager:scheduleIn(s, fn) end)
+        end)
+        if not oka then logger.warn("CrossPlay AUTOSTART start failed:", erra) end
+    end
     -- Kinda's Before you go: the X goes home once the book is marked finished (crossplay_books.lua).
     pcall(Books.installBeforeYouGo)
     -- Kinda's control centre: opening it with a swipe down no longer sets the brightness slider (crossplay_kinda.lua).
@@ -1183,6 +1191,15 @@ end
 
 -- News ---------------------------------------------------------------------
 
+--- Power off or Restart chosen in KOReader (or the automatic power off): this start worked.
+function CrossPlay:onPowerOff()
+    if Caps.has("kobo_autostart", require("device")) then require("crossplay_autostart").goodStart("powered off from KOReader") end
+end
+
+function CrossPlay:onReboot()
+    if Caps.has("kobo_autostart", require("device")) then require("crossplay_autostart").goodStart("restarted from KOReader") end
+end
+
 function CrossPlay:onCrossPlayPocketBookDesktop()
     if self:devhomeAvailable() then self:devhome().openDesktop() end
     return true
@@ -1997,6 +2014,7 @@ function CrossPlay:addToMainMenu(menu_items)
             },
             {
                 -- One row for both, so CrossPlay's list stays one page (11 rows; tools/crossplay/headless/reach_test.lua).
+                pocketbook_row = true,
                 text = _("Direct startup, USB, Bluetooth"),
                 help_text = _("Start straight into KOReader; PocketBook's desktop for USB file transfer and Bluetooth, without a restart; PocketBook's control panel, light settings and Bluetooth over KOReader."),
                 enabled_func = function() return Caps.has("pocketbook_menu") end,
@@ -2231,6 +2249,18 @@ function CrossPlay:addToMainMenu(menu_items)
             },
 },
     }
+    -- Kobo Libra Colour: PocketBook's row would be greyed out there; the two Kobo switches take its place.
+    if Caps.has("kobo_autostart", require("device")) then
+        local rows = menu_items.crossplay.sub_item_table
+        rows.max_per_page = 11 -- one row more than KOReader's ten; its screen has the room
+        for i, row in ipairs(rows) do
+            if row.pocketbook_row then
+                table.remove(rows, i)
+                for k, r in ipairs(require("crossplay_autostart").menuRows()) do table.insert(rows, i + k - 1, r) end
+                break
+            end
+        end
+    end
 end
 
 return CrossPlay

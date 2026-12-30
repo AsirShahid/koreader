@@ -1,0 +1,3 @@
+# CrossPlay: open KOReader when the Kobo starts (Tools > CrossPlay). Delete this file to switch it off.
+# No ACTION== filter on purpose: rcS ends with a plain "udevadm trigger", which may send "change", not "add".
+KERNEL=="loop0", RUN+="/usr/local/crossplay-autostart/on-boot.sh"
