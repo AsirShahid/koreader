@@ -26,7 +26,7 @@ KO_EXTRA_PLUGINS="$EXTRA" HYBRID_PHASE=a HYBRID_BOOK="$H/books/Chapters Fixture.
 grep -q "^HYBRID a PASS" "$SHOTS/setup.log" || { echo "SHELF PARK FAIL setup (hybrid phase a)"; grep -E '^CHECK.*FAIL' "$SHOTS/setup.log"; rm -rf "$H"; exit 1; }
 sleep 1
 KO_EXTRA_PLUGINS="$EXTRA" HYBRID_BOOK="$H/books/Chapters Fixture.epub" KO_DISPLAY=":$((D0 + 1))" KO_HOME_DIR="$H" \
-    "$ROOT/tools/crossplay/headless/run.sh" "$ROOT/tools/crossplay/headless/shelf_park_test.lua" "$SHOTS" 200 > "$SHOTS/park.log" 2>&1
+    "$ROOT/tools/crossplay/headless/run.sh" "$ROOT/tools/crossplay/headless/shelf_park_test.lua" "$SHOTS" 300 > "$SHOTS/park.log" 2>&1
 grep -E '^CHECK' "$SHOTS/park.log"
 grep -h -E 'lua:[0-9]+: |traceback' "$SHOTS/park.log" | grep -v -i "btmediacontrol\|audiobook\|font" | head -5 | sed "s/^/ERR: /"
 grep -q "^SHELF PARK PASS" "$SHOTS/park.log" || { rc=1; grep -E '^SHELF PARK' "$SHOTS/park.log" || echo "SHELF PARK FAIL no verdict"; }

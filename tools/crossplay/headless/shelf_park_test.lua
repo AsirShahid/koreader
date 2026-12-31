@@ -174,4 +174,37 @@ step(3, function()
         tostring(G_reader_settings:readSetting("fm_rotation_mode")))
     shot("shelf-portrait-after-exit")
 end)
+-- The Libra's way out: KOReader's own Home closes the book, Bookshelf's park is never asked.
+local KOBO = { model = "Kobo_monza", screen = Screen }
+local function closeAt(rota, from)
+    step(1, function() if Park.isParked() then shelf():_launchReader(book) end end)
+    step(3, function()
+        if ReaderUI.instance == nil then shelf():_launchReader(book) end
+    end)
+    step(5, function()
+        check("Libra: the book is open over the shelf at " .. from, topName() == "reader" and shelf()._pre_read_rotation ~= nil, stack())
+        shelf()._pre_read_rotation = from
+        G_reader_settings:saveSetting("fm_rotation_mode", from)
+        ReaderUI.instance:handleEvent(Event:new("SetRotationMode", rota))
+    end)
+    step(2, function() closes = 0; ReaderUI.instance:onHome() end)
+    step(4, function()
+        local sw, want_w = shelf(), rota % 2 == 1 and 1448 or 1072
+        local name = "Libra: read at " .. rota .. ", shelf was " .. from .. ": "
+        check(name .. "the book really closed", ReaderUI.instance == nil and closes == 1, stack())
+        check(name .. "the home screen stays at " .. rota, Screen:getRotationMode() == rota and topName() == "bookshelf",
+            Screen:getRotationMode() .. " " .. stack())
+        check(name .. "it is laid out for that shape", sw and sw.dimen.w == want_w, tostring(sw and sw.dimen))
+        check(name .. "saved for the next start", G_reader_settings:readSetting("fm_rotation_mode") == rota)
+    end)
+end
+step(1, function()
+    if not os.getenv("SHELFPARK_NO_CLOSE_KEEP") then
+        check("the Libra gets the close hook", ShelfTweaks.installCloseKeepsRotation(KOBO) == true)
+        check("only once", ShelfTweaks.installCloseKeepsRotation(KOBO) == false)
+    end
+end)
+closeAt(1, 2)
+closeAt(2, 1)
+closeAt(3, 0)
 run()

@@ -13,6 +13,11 @@ always turns right (0, 1, 2, 3, 0) and the left-hand one always left, so holding
 round all four orientations and back. Page turns keep the upper-or-right-button rule below. Holds that do anything
 else (chapter jumps) follow the page direction, like page turns.
 
+On the Libra Colour (`holds_turn_by_place`) the direction goes by where the button lies when the turning starts: the
+upper or right-hand one turns right, the lower or left-hand one left. While the turning goes on (`Core.TURN_RUN_S`, 8 s,
+no page turned) both buttons keep their direction, so one button still goes round all four.
+Test: `tools/crossplay/headless/hold_place_test.lua`.
+
 **In a shelf app or game** (a `shelf_screen` on top: Wikipedia, xkcd, the games; `Core.turnableApp`) a page hold
 that turns the screen works too: what lies under the app (the library, Bookshelf or the book) is turned the same
 way, then the app lays itself out for the new size. Page presses there act on release, as in a book. Menus,

@@ -808,6 +808,25 @@ function Core.portraitName(name, rota)
     return name
 end
 
+-- The Libra Colour (Asir, Dec 30: "the direction for rotation makes no sense sometimes"): its buttons lie one above
+-- the other, and with the reader the other way up the upper one is the other button, so a direction tied to the button
+-- looked reversed. There the upper (or right-hand) button turns right and the lower (or left-hand) one left, as they
+-- lie when the turning starts. While he goes on turning, both buttons keep the direction they had: one button still goes
+-- round all four. A page turned with a button, or this long without a turn, and the next hold goes by the place again.
+Core.TURN_RUN_S = 8
+function Core.turnsByPlace()
+    local ok, yes = pcall(function() return require("crossplay_device").has("holds_turn_by_place") end)
+    return ok and yes == true
+end
+function Core.placeTrigger(name, rota)
+    local run = Core.turn_run
+    if run and nowMs() - run.at < Core.TURN_RUN_S * 1000 then
+        if Core.portraitName(name, rota) == run.button then return run.trigger end
+        return run.trigger == "hold_page_fwd" and "hold_page_back" or "hold_page_fwd"
+    end
+    return HOLD_TRIGGER[name] -- the names follow the place (Core.LIBRA_PAGE_SWAP)
+end
+
 --- The trigger a held key runs. While a page hold turns the screen (the defaults: Rotate right / Rotate left), the
 --- page holds belong to the physical buttons, named as in portrait: the right-hand button turns right, the left-hand
 --- one left, in every orientation, so holding one button again and again goes round all four and back (Asir,
@@ -819,6 +838,7 @@ function Core.holdTrigger(name, rota)
     if not PAGE_DIR[name] then return trigger end
     local actions = getConf().actions
     if not (turnsScreen(actions.hold_page_fwd) or turnsScreen(actions.hold_page_back)) then return trigger end
+    if Core.turnsByPlace() then return Core.placeTrigger(name, rota) or trigger end
     return HOLD_TRIGGER[Core.portraitName(name, rota)] or trigger
 end
 
@@ -899,6 +919,7 @@ function Core.secondTurn(st, name, now)
     logger.info(string.format("ButtonShortcuts ROTATION %s still held %.1f s after its turn: a second turn (%s)",
         tostring(name), (now - st.held_since) / 1000, st.trigger))
     Core.executeTurn(st.trigger)
+    if Core.turn_run then Core.turn_run.at = nowMs() end
     Core.turnNotice(st.trigger, 2)
     return true
 end
@@ -1632,7 +1653,9 @@ function Core.onKey(handler, event)
                         or "left-hand", trigger))
                 end
                 if turns then
+                    local button = Core.portraitName(name, st.rota_fired) -- before the turn renames it
                     Core.executeTurn(trigger)
+                    Core.turn_run = { button = button, trigger = trigger, at = nowMs() }
                     st.turns = 1
                     Core.turnNotice(trigger, 1)
                 else
@@ -1663,6 +1686,7 @@ function Core.onKey(handler, event)
         local st = Core.down[name] or Core.adoptTurnedHold(name)
         Core.down[name] = nil
         if not st then return false end
+        if PAGE_DIR[name] and not st.fired then Core.turn_run = nil end -- a page turned: the turning is over
         cancelTimer(st)
         if st.cs then Core.comboReleased(st.cs)
         elseif PAGE_DIR[name] then Core.pair_last_ms = nil end

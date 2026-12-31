@@ -257,6 +257,7 @@ function CrossPlay:init()
     -- Leaving a book read in another orientation: the shelf takes that orientation so the book parks
     -- instead of closing (crossplay_shelf_tweaks.lua).
     pcall(ShelfTweaks.installPark, require("device"))
+    pcall(ShelfTweaks.installCloseKeepsRotation, require("device"))
     -- Bookshelf's start menu opens on its first page, not its last (crossplay_shelf_tweaks.lua).
     pcall(ShelfTweaks.installStartMenuFirstPage, require("device"))
     -- Bookshelf's start menu: one at a time, and one closed before it was drawn is not taken for a crash, so its

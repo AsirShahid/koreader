@@ -237,7 +237,7 @@ steps({
     end },
     { 0.4, function() check("0.4 s is not a hold yet", Device.screen:getRotationMode() == 0, Device.screen:getRotationMode()) end },
     { 0.35, function()
-        check("a held button turns the screen after half a second", Device.screen:getRotationMode() == 3, Device.screen:getRotationMode())
+        check("the upper button held: turned right after half a second", Device.screen:getRotationMode() == 1, Device.screen:getRotationMode())
     end },
     { 0.3, function()
         check("a note says so, and that holding on turns again", (toast() or ""):find("Keep holding", 1, true) ~= nil, toast())
@@ -249,7 +249,7 @@ steps({
     end },
     { 0.8, function()
         press("KeyRepeat", "RPgFwd")
-        check("not again before a second", Device.screen:getRotationMode() == 3)
+        check("not again before a second", Device.screen:getRotationMode() == 1)
     end },
     { 0.4, function() press("KeyRepeat", "RPgFwd") end },
     { 0.4, function()

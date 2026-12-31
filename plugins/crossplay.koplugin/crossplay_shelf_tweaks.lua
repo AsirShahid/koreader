@@ -163,6 +163,40 @@ function ShelfTweaks.installPark(Device, Park)
     return true
 end
 
+--- Every other way out of a book closes it (KOReader's own Home, which the Libra uses as it has no Home button, and
+-- "Before you go" on a finished book) without asking Park.park. The library then came up in fm_rotation_mode and
+-- Bookshelf in the rotation from before the book (Asir, Dec 30: "if I'm reading a book in one orientation and I go to my
+-- home screen, it rotates to a different orientation"). A closing book hands both the rotation the screen has.
+-- `ReaderUI` is for tests.
+function ShelfTweaks.installCloseKeepsRotation(Device, ReaderUI)
+    if not (Device ~= nil and Caps.has("shelf_follows_rotation", Device)) then return false end
+    ReaderUI = ReaderUI or require("apps/reader/readerui")
+    if ReaderUI._crossplay_close_keeps_rotation then return false end
+    ReaderUI._crossplay_close_keeps_rotation = true
+    local orig = ReaderUI.onClose
+    ReaderUI.onClose = function(self, ...)
+        local ok, err = pcall(function()
+            if G_reader_settings:isTrue("lock_rotation") then return end
+            local now = Device.screen:getRotationMode()
+            local was = G_reader_settings:readSetting("fm_rotation_mode") or 0
+            for _i, entry in ipairs(require("ui/uimanager")._window_stack) do
+                local w = entry.widget
+                if w.name == "bookshelf" and w._pre_read_rotation ~= nil then
+                    was = w._pre_read_rotation
+                    w._pre_read_rotation = now
+                end
+            end
+            G_reader_settings:saveSetting("fm_rotation_mode", now)
+            if was ~= now then
+                logger.info(string.format("CrossPlay SHELF close: book closed at rotation %d, shelf was %d; the shelf takes %d", now, was, now))
+            end
+        end)
+        if not ok then logger.warn("CrossPlay SHELF close: rotation not kept:", err) end
+        return orig(self, ...)
+    end
+    return true
+end
+
 --- Bookshelf's start menu: opens on its first page (the top of the list), not its last, and its pager arrows
 -- wrap around at both ends.
 -- StartMenu:init seeds `_page` past the end ("open on the LAST page ... so the final rows sit by the thumb"), so
