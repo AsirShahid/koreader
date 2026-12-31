@@ -127,7 +127,7 @@ if phase == "c" then
             check("the book opens that way", ReaderUI.instance ~= nil and Screen:getRotationMode() == 2, Screen:getRotationMode())
             check("the light's own message, with the level, is installed", ReaderUI.instance._crossplay_light_notices == true
                 or not Device:hasFrontlight(), "front light " .. tostring(Device:hasFrontlight()))
-            check("both buttons twice switch touch", require("util").tableSize(G_reader_settings:readSetting("buttonshortcuts").actions.hold_combo or {}) == 1)
+            check("holding both buttons switches touch", require("util").tableSize(G_reader_settings:readSetting("buttonshortcuts").actions.hold_combo or {}) == 1)
             check("no late re-layout of the text", G_reader_settings:readSetting("cre_partial_rerendering") == false)
             ReaderUI.instance:handleEvent(Event:new("SetRotationMode", 1))
         end },
@@ -141,6 +141,156 @@ if phase == "c" then
             check("closed in landscape, opened upright: upright", ReaderUI.instance ~= nil and Screen:getRotationMode() == 0, Screen:getRotationMode())
             shot("c-1-book")
             ReaderUI.instance:onClose()
+        end },
+    })
+    return
+end
+
+if phase == "d" then
+    -- The Libra has no Home button: both page buttons together are one (Asir, Dec 30: "There's no good, easy way to go
+    -- to the home screen without that dedicated button"). The presses are the reader's: down, down, up, up.
+    local book = home .. "/books/" .. os.getenv("KT_OPEN")
+    local Notification = require("ui/widget/notification")
+    local Core
+    local function conf() return Core.getConf() end
+    local function top()
+        for i = #UIManager._window_stack, 1, -1 do
+            local w = UIManager._window_stack[i].widget
+            if not w.toast then return w end
+        end
+    end
+    local function stack()
+        local t = {}
+        for _i, e in ipairs(UIManager._window_stack) do t[#t + 1] = tostring(e.widget.name or e.widget.item_id or e.widget.title or "?") end
+        return table.concat(t, " > ")
+    end
+    local function onShelf() return top() ~= nil and top().name == "bookshelf" end
+    local function inBook() return ReaderUI.instance ~= nil and top() == ReaderUI.instance end
+    local function pair(first, second)
+        first, second = first or "RPgFwd", second or "RPgBack"
+        press("KeyPress", first) press("KeyPress", second)
+        press("KeyRelease", first) press("KeyRelease", second)
+    end
+    local function one(name) press("KeyPress", name) press("KeyRelease", name) end
+    local function page() return ReaderUI.instance and ReaderUI.instance.document:getCurrentPage() end
+    local function app(id)
+        local shelf = (ReaderUI.instance or FM.instance or {}).shelf or require("pluginloader"):getPluginInstance("shelf")
+        for _i, desc in ipairs(shelf:discover()) do if desc.id == id then shelf:openItem(desc) end end
+    end
+    local shown
+    local real_show = UIManager.show
+    UIManager.show = function(self, w, ...)
+        if w and w.toast and type(w.text) == "string" then shown = w.text end
+        return real_show(self, w, ...)
+    end
+    local at, turns
+    steps({
+        { 8, function()
+            closeDialogs()
+            Core = require("pluginloader"):getPluginInstance("buttonshortcuts").Core
+            check("both page buttons are Home", conf().actions.combo.crossplay_home == true and conf().actions.combo.full_refresh == nil)
+            local labels = {}
+            for _i, item in ipairs(require("pluginloader"):getPluginInstance("buttonshortcuts"):genMenu()) do
+                labels[#labels + 1] = item.text_func and item.text_func() or item.text or ""
+            end
+            local menu = table.concat(labels, " | ")
+            check("the menu says so", menu:find("Both page buttons: Home button", 1, true) ~= nil, menu)
+            check("and that holding both switches touch", menu:find("Hold both page buttons: Toggle touch screen", 1, true) ~= nil)
+            ReaderUI:showReader(book)
+        end },
+        { 5, function()
+            check("in the book", inBook(), stack())
+            at = page()
+            one("RPgFwd")
+        end },
+        { 1, function()
+            check("one button alone still turns the page", page() == at + 1, tostring(at) .. " -> " .. tostring(page()))
+            at = page()
+            press("KeyPress", "RPgFwd") press("KeyPress", "RPgBack")
+        end },
+        { 0.3, function()
+            check("nothing happens while they are down", inBook() and page() == at, stack())
+            press("KeyRelease", "RPgFwd") press("KeyRelease", "RPgBack")
+        end },
+        { 3, function()
+            check("both together in a book: the home screen", onShelf(), stack())
+            check("no page was turned on the way", ReaderUI.instance == nil or page() == at, page())
+            shot("d-1-home")
+            pair()
+        end },
+        { 0.2, function() check("on the shelf the first press waits for a second", onShelf(), stack()) pair("RPgBack", "RPgFwd") end },
+        { 5, function()
+            check("twice on the home screen: back in the last book", inBook() and ReaderUI.instance.document.file == book, stack())
+            check("at its page", page() == at, page())
+            ReaderUI.instance:handleEvent(Event:new("ShowToc"))
+        end },
+        { 1.5, function() check("the contents are over the book", ReaderUI.instance ~= nil and not inBook(), stack()) pair() end },
+        { 1.5, function()
+            check("over a menu: closes it, the book stays", inBook(), stack())
+            pair()
+        end },
+        { 3, function()
+            check("home again", onShelf(), stack())
+            app("calculator")
+        end },
+        { 1.5, function() check("an app is open", top().item_id == "calculator", stack()) pair() end },
+        { 2, function()
+            check("both together in an app: the home screen", onShelf(), stack())
+            app("readingstats")
+        end },
+        { 2.5, function() check("Reading Stats is open", top().item_id == "readingstats", stack()) pair() end },
+        { 0.25, function() pair() end },
+        { 5, function()
+            check("twice in an app: the last book", inBook(), stack())
+            ReaderUI.instance:handleEvent(Event:new("SetRotationMode", 1))
+        end },
+        { 2, function() pair() end },
+        { 3, function()
+            check("held in landscape: the home screen too", onShelf(), stack())
+            Core.rotate(-1)
+        end },
+        { 2, function() ReaderUI:showReader(book) end },
+        { 5, function()
+            check("in the book once more", inBook(), stack())
+            turns = Device.screen:getRotationMode()
+            shown = nil
+            press("KeyPress", "RPgBack") press("KeyPress", "RPgFwd")
+        end },
+        { 1.4, function()
+            check("both held: touch is off, and the note says how to get it back", Core.touch_user_off == true
+                and (shown or ""):find("Hold both", 1, true) ~= nil, shown)
+            press("KeyRelease", "RPgBack") press("KeyRelease", "RPgFwd")
+        end },
+        { 1.5, function()
+            check("... and that is no Home, no turn of the screen", inBook() and Device.screen:getRotationMode() == turns, stack())
+            press("KeyPress", "RPgBack") press("KeyPress", "RPgFwd")
+        end },
+        { 1.4, function()
+            check("both held again: touch is on", Core.touch_user_off == false, shown)
+            press("KeyRelease", "RPgBack") press("KeyRelease", "RPgFwd")
+            Core.touch_user_off = true
+            pair()
+        end },
+        { 3, function()
+            check("Home from a book turns touch back on, as on the Verta", onShelf() and Core.touch_user_off == false, stack())
+            -- What he set himself stays; KOReader's own File browser becomes Home; the choice is made once.
+            conf().actions.combo, conf().pair_home_rev = { toggle_frontlight = true }, nil
+            Core.applyTouchDefault(Device)
+            check("another action he gave the pair is kept", conf().actions.combo.toggle_frontlight == true and not Core.pairIsHome())
+            conf().actions.combo, conf().pair_home_rev = { filemanager = true }, nil
+            Core.applyTouchDefault(Device)
+            check("File browser on the pair becomes Home", Core.pairIsHome() and conf().actions.combo.filemanager == nil)
+            conf().actions.combo = { full_refresh = true }
+            Core.applyTouchDefault(Device)
+            check("switched back by him: not changed again", conf().actions.combo.full_refresh == true and not Core.pairIsHome())
+            local model = Device.model
+            Device.model = "PB635"
+            conf().actions.combo, conf().pair_home_rev = { full_refresh = true }, nil
+            Core.applyTouchDefault(Device)
+            check("the Verta keeps its full refresh", conf().actions.combo.full_refresh == true and conf().pair_home_rev == nil)
+            conf().actions.combo = { crossplay_home = true }
+            check("and never a timer for holding both", not Core.pairIsHome())
+            Device.model = model
         end },
     })
     return

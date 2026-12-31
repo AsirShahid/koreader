@@ -55,7 +55,7 @@ check("a model that merely looks like a Verta does not get its profile", not Cap
 local monza = other("Kobo_monza")
 check("Libra Colour: Open KOReader at start and the Wi-Fi fix", Caps.has("kobo_autostart", monza) == true)
 check("Libra Colour: what makes it the Verta's twin, and nothing of PocketBook's", join(Caps.names(monza))
-    == join({ "disable_wipe_anim", "holds_turn_by_place", "kinda_lock_overlay_off", "kobo_autostart", "light_notice", "list_tap_opens", "opens_as_held", "quiet_sync", "reading_defaults",
+    == join({ "disable_wipe_anim", "holds_turn_by_place", "kinda_lock_overlay_off", "kobo_autostart", "light_notice", "list_tap_opens", "opens_as_held", "pair_is_home", "quiet_sync", "reading_defaults",
         "shelf_follows_rotation", "toast_hold", "touch_hold_ms", "touch_toggle", "upper_page_button", "verta_twin" }))
 for _, m in ipairs({ "Kobo_spaColour", "Kobo_spaBW", "Kobo_io", "Kobo_monzaTolino", "kobo_monza" }) do
     check(m .. " does not get it", not Caps.has("kobo_autostart", other(m)))

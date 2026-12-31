@@ -48,6 +48,10 @@ While a page hold turns the screen, the holds go by the physical button, named a
 the right-hand button always turns right and the left-hand one left, so one button goes round all four
 orientations (Asir, Dec 18); page turns keep the upper-or-right-button-forward rule;
 press both page buttons twice = Toggle touch screen on the Verta.
+The Libra Colour has no Home button (capability pair_is_home; Asir, Dec 30: "There's no good, easy way to go to the home
+screen without that dedicated button"), so there both page buttons together are one: action crossplay_home, which does
+what a press of the Verta's Home does wherever you are (Core.pressHome), twice for the last book included. Touch is then
+switched by holding both for Core.COMBO_HOLD_S; no Kobo firmware listens for that.
 A page hold that turns the screen also works over a shelf app or game (Core.turnableApp: Wikipedia, xkcd, ...;
 Asir, Dec 26), where page presses then act on release as they do in a book. Kept down Core.SECOND_TURN_S after
 the turn (from the first key repeat seen after it), the button turns the screen once more (Core.secondTurn). A key whose hold has run never counts as the
@@ -1177,18 +1181,45 @@ function Core.onResumed()
     Core.sleep_guard_until = math.max(Core.sleep_guard_until or 0, monoMs() + AFTER_RESUME_MS)
 end
 
+--- Are both page buttons the Home button here (the Libra Colour, unless he gave the pair another action)?
+function Core.pairIsHome()
+    local okd, Device = pcall(require, "device")
+    local combo = getConf().actions.combo
+    return okd and hasCap("pair_is_home", Device) and type(combo) == "table" and combo.crossplay_home == true
+end
+
+--- A press of the Home button, for a reader without one: what the Verta's does (Core.navHome), or KOReader's own.
+function Core.pressHome()
+    local key = require("device/key"):new("Home", {})
+    local press, release = Event:new("KeyPress", key), Event:new("KeyRelease", key)
+    logger.info("ButtonShortcuts HOME: pressed for the button this reader does not have")
+    if getConf().nav_keys and Core.navHome("onKeyPress", press) then
+        Core.navHome("onKeyRelease", release)
+        return true
+    end
+    Core.orig_sendEvent(UIManager, press)
+    Core.orig_sendEvent(UIManager, release)
+    return true
+end
+
 --- The second page button came down while the first was held. Without a usable hold_combo action this is the
 --- quick both-press as always. With one, PB635 runs the first pair as its quick action at once and treats a
 --- second pair started within PAIR_GAP_S as hold_combo, with no timer and no hold. Other devices retain
 --- their original hold timer.
 function Core.startCombo(st, other)
+    local home = Core.pairIsHome()
+    if home and Core.home_pending then
+        -- The second pair of a double press: at once, so it only has to begin inside the double-press window.
+        Core.execute("combo")
+        return
+    end
     if not (hasAction("hold_combo") and usableHere("hold_combo")) then
         Core.execute("combo")
         return
     end
     -- Preserve existing actions, including a cleared or customized hold_combo. PB635 reserves the
     -- long chord for force-close; never start a hold timer here. Require two distinct press cycles.
-    if Core.touchAvailable() then
+    if Core.touchAvailable() and not home then
         local now = nowMs()
         local second = Core.pair_last_ms ~= nil and (now - Core.pair_last_ms) <= Core.PAIR_GAP_S * 1000
         if second then Core.pair_last_ms = nil end
@@ -1298,7 +1329,8 @@ function Core.stageTouch(event, handler)
             and not (hold and hold.reminders >= Core.WAKE_HOLD_REMINDERS) then
         if hold then hold.reminders = hold.reminders + 1 end
         Core.touch_remind_at = now
-        Core.touchNotice(why == "user" and _("Touch is off. Press both page buttons twice to turn it on.")
+        Core.touchNotice(why == "user" and (Core.pairIsHome() and _("Touch is off. Hold both page buttons to turn it on.")
+                or _("Touch is off. Press both page buttons twice to turn it on."))
             or _("Press a page button to use the screen."), 2.5)
     end
     if hold then wakeHoldOverdue(hold) end
@@ -1444,7 +1476,8 @@ function Core.toggleTouch()
     else
         local pair = getConf().actions.hold_combo
         Core.touchNotice(type(pair) == "table" and pair.crossplay_toggle_touch
-            and _("Touch screen off. Press both buttons twice to turn it on.") or _("Touch screen off."), 4)
+            and (Core.pairIsHome() and _("Touch screen off. Hold both buttons to turn it on.")
+                or _("Touch screen off. Press both buttons twice to turn it on.")) or _("Touch screen off."), 4)
     end
     return true
 end
@@ -1483,6 +1516,20 @@ end
 --- settings file (touch_toggle_rev), so a user who clears it keeps it cleared.
 function Core.applyTouchDefault(Device)
     local conf = getConf()
+    if hasCap("pair_is_home", Device) and conf.pair_home_rev == nil then
+        -- Once, and only over the default (a full refresh; it is in the control centre too) or over KOReader's own
+        -- "File browser", which goes home from a book but not from an app or a menu.
+        conf.pair_home_rev = 1
+        local combo, only_old = conf.actions.combo, true
+        for k in pairs(type(combo) == "table" and combo or {}) do
+            if k ~= "full_refresh" and k ~= "filemanager" and k ~= "settings" then only_old = false end
+        end
+        if only_old and combo ~= nil then
+            conf.actions.combo = { crossplay_home = true }
+            logger.info("ButtonShortcuts defaults: both page buttons are now Home")
+        end
+        G_reader_settings:saveSetting(SETTING, conf)
+    end
     if conf.touch_toggle_rev ~= nil then return false end
     conf.touch_toggle_rev = 1
     local given = false
@@ -1930,6 +1977,11 @@ function Core.stagePower(event, handler)
         if not ok then logger.err("buttonshortcuts: toggle touch error", err) end
         return true
     end
+    if handler == "onCrossPlayHome" then
+        local ok, err = pcall(Core.pressHome)
+        if not ok then logger.err("buttonshortcuts: home error", err) end
+        return true
+    end
     if handler == "onCrossPlayRotate" then
         local ok, err = pcall(Core.rotate, event and event.args and event.args[1])
         if not ok then logger.err("buttonshortcuts: rotate error", err) end
@@ -1963,6 +2015,8 @@ function Core.install()
     -- Offered wherever the other actions are; on a reader without the switch it says so and does nothing.
     Dispatcher:registerAction("crossplay_toggle_touch", { category = "none", event = "CrossPlayToggleTouch",
         title = _("Toggle touch screen"), general = true })
+    Dispatcher:registerAction("crossplay_home", { category = "none", event = "CrossPlayHome",
+        title = _("Home button"), general = true })
     -- Rotate the book or the library (KOReader's own rotation actions do nothing on the library screen).
     Dispatcher:registerAction("crossplay_rotate_left", { category = "none", event = "CrossPlayRotate", arg = -1,
         title = _("Rotate left (book or library)"), general = true })
@@ -2125,7 +2179,7 @@ function ButtonShortcuts:genMenu()
     local items = {}
     for _i, trig in ipairs(TRIGGERS) do
         local id, title = trig[1], trig[2]
-        if id == "hold_combo" and Core.touchAvailable() then title = _("Press both page buttons twice") end
+        if id == "hold_combo" and Core.touchAvailable() and not Core.pairIsHome() then title = _("Press both page buttons twice") end
         table.insert(items, {
             text_func = function()
                 return T(_("%1: %2"), title, Dispatcher:menuTextFunc(self.conf.actions[id] or {}))
