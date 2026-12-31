@@ -296,6 +296,186 @@ if phase == "d" then
     return
 end
 
+if phase == "e" then
+    -- The same with a finger (Asir, Dec 30: "Could there be a screen gesture or something for the Home Screen too?
+    -- Pressing the back/forward button together isn't as comfortable as just the home button."). The strokes go in as
+    -- the panel's own events, so KOReader reads them, and reports them on the way, as on the reader.
+    local ffi = require("ffi")
+    local C = ffi.C
+    require("ffi/linux_input_h")
+    local util = require("ffi/util")
+    local Screen = Device.screen
+    local book = home .. "/books/" .. os.getenv("KT_OPEN")
+    local Core, PB
+    local read = {} -- what KOReader's detector called the last stroke
+    local function top()
+        for i = #UIManager._window_stack, 1, -1 do
+            local w = UIManager._window_stack[i].widget
+            if not w.toast then return w end
+        end
+    end
+    local function stack()
+        local t = {}
+        for _i, e in ipairs(UIManager._window_stack) do t[#t + 1] = tostring(e.widget.name or e.widget.item_id or e.widget.title or "?") end
+        return table.concat(t, " > ") .. " [" .. table.concat(read, ", ") .. "]"
+    end
+    local function onShelf() return top() ~= nil and top().name == "bookshelf" end
+    local function inBook() return ReaderUI.instance ~= nil and top() == ReaderUI.instance end
+    local function page() return ReaderUI.instance and ReaderUI.instance.document:getCurrentPage() end
+    --- Where the panel, which does not turn with the screen, has this point of the screen.
+    local function raw(x, y)
+        local W, H, r = Screen:getWidth(), Screen:getHeight(), Screen:getRotationMode()
+        if r == 1 then return y, W - x elseif r == 2 then return W - x, H - y elseif r == 3 then return H - y, x end
+        return x, y
+    end
+    --- A finger along `points` (shares of the screen as it is held), `ms` between the frames.
+    local function finger(points, ms)
+        local sec, usec = util.gettime()
+        local t0, evs = sec * 1000000 + usec, {}
+        local function add(k, type_, code, value)
+            local us = t0 + k * ms * 1000
+            evs[#evs + 1] = { type = type_, code = code, value = value, time = { sec = math.floor(us / 1000000), usec = us % 1000000 } }
+        end
+        for k, p in ipairs(points) do
+            local x, y = raw(p[1] * Screen:getWidth(), p[2] * Screen:getHeight())
+            add(k, C.EV_ABS, C.ABS_MT_SLOT, 0)
+            if k == 1 then add(k, C.EV_ABS, C.ABS_MT_TRACKING_ID, 0) end
+            add(k, C.EV_ABS, C.ABS_MT_POSITION_X, math.floor(x))
+            add(k, C.EV_ABS, C.ABS_MT_POSITION_Y, math.floor(y))
+            add(k, C.EV_SYN, C.SYN_REPORT, 0)
+        end
+        add(#points + 1, C.EV_ABS, C.ABS_MT_SLOT, 0)
+        add(#points + 1, C.EV_ABS, C.ABS_MT_TRACKING_ID, -1)
+        add(#points + 1, C.EV_SYN, C.SYN_REPORT, 0)
+        read = {}
+        for _i, ev in ipairs(evs) do
+            for _j, e in ipairs(Device.input:handleTouchEv(ev) or {}) do
+                local g = e.args[1]
+                if read[#read] ~= g.ges then read[#read + 1] = g.ges end
+                UIManager:handleInputEvent(e)
+            end
+        end
+    end
+    local function line(x0, y0, x1, y1, n)
+        local t = {}
+        for k = 0, n do t[#t + 1] = { x0 + (x1 - x0) * k / n, y0 + (y1 - y0) * k / n } end
+        return t
+    end
+    local function up() finger(line(0.55, 0.99, 0.52, 0.7, 8), 15) end
+    local function app(id)
+        local shelf = (ReaderUI.instance or FM.instance or {}).shelf or require("pluginloader"):getPluginInstance("shelf")
+        for _i, desc in ipairs(shelf:discover()) do if desc.id == id then shelf:openItem(desc) end end
+    end
+    --- What an edge slide opened: the light's in a book is KOReader's Gestures plugin, which wants a front light, and this
+    -- KOReader has none. All that counts here is that the stroke was not Home.
+    local function closeOver()
+        while top() and top() ~= ReaderUI.instance do UIManager:close(top()) end
+    end
+    local at, dialog, viewer
+    local list = {
+        { 8, function()
+            closeDialogs()
+            Core = require("pluginloader"):getPluginInstance("buttonshortcuts").Core
+            PB = require("kinda/page_browser")
+            for _i, item in ipairs(require("pluginloader"):getPluginInstance("buttonshortcuts"):genMenu()) do
+                if (item.text or ""):find("Swipe up from the bottom edge", 1, true) then at = item end
+            end
+            check("the menu has a row for it, on", at ~= nil and at.checked_func() == true)
+            ReaderUI:showReader(book)
+        end },
+        { 5, function() check("in the book", inBook(), stack()) at = page() up() end },
+        { 0.1, function() check("Kinda's page browser did not open on the way", not PB.is_shown(), stack()) end },
+        { 3, function()
+            check("a stroke up from the bottom edge in a book: the home screen", onShelf(), stack())
+            check("no page was turned", ReaderUI.instance == nil or page() == at, page())
+            up()
+        end },
+        { 0.25, function() up() end },
+        { 5, function()
+            check("twice on the home screen: back in the last book, at its page", inBook() and page() == at, stack() .. " " .. tostring(page()))
+            finger(line(0.55, 0.88, 0.52, 0.6, 8), 15)
+        end },
+        { 1.5, function()
+            check("begun above the edge: the page browser, as before", PB.is_shown() and not inBook(), stack())
+            up()
+        end },
+        { 1.5, function() check("over it: closed, the book stays", not PB.is_shown() and inBook(), stack()) finger(line(0.5, 0.99, 0.5, 0.75, 30), 60) end },
+        { 3, function()
+            check("a slow drag, 1.8 s: the home screen", onShelf() and read[#read] == "pan_release", stack())
+            ReaderUI:showReader(book)
+        end },
+        { 4, function()
+            check("in the book again", inBook(), stack())
+            local there = line(0.5, 0.99, 0.5, 0.75, 8)
+            for _i, p in ipairs(line(0.5, 0.75, 0.5, 0.97, 8)) do there[#there + 1] = p end
+            finger(there, 15)
+        end },
+        { 1.5, function() check("up and back down: called off", inBook() and page() == at and not PB.is_shown(), stack()) finger(line(0.5, 0.99, 0.5, 0.92, 5), 15) end },
+        { 1.5, function() check("too short: nothing", inBook() and page() == at and not PB.is_shown(), stack()) finger(line(0.7, 0.98, 0.3, 0.97, 8), 15) end },
+        { 1.5, function() check("along the bottom to the left: the next page", inBook() and page() == at + 1, stack() .. " " .. page()) finger(line(0.3, 0.98, 0.7, 0.97, 8), 15) end },
+        { 1.5, function() check("to the right: back", inBook() and page() == at, stack() .. " " .. page()) finger(line(0.05, 0.99, 0.05, 0.6, 8), 15) end },
+        { 1.5, function() check("up the left edge: the light's, not Home", not onShelf() and ReaderUI.instance ~= nil, stack()) closeOver() finger(line(0.95, 0.99, 0.95, 0.6, 8), 15) end },
+        { 1.5, function()
+            check("up the right edge: the same", not onShelf() and ReaderUI.instance ~= nil, stack())
+            closeOver()
+            -- A thumb from the corner of the hand: an arc.
+            finger({ { 0.62, 0.99 }, { 0.6, 0.93 }, { 0.56, 0.87 }, { 0.5, 0.82 }, { 0.42, 0.78 } }, 25)
+        end },
+        { 3, function() check("a thumb's arc: the home screen", onShelf(), stack()) app("calculator") end },
+        { 1.5, function() check("an app is open", top().item_id == "calculator", stack()) up() end },
+        { 2, function() check("in an app: the home screen", onShelf(), stack()) app("readingstats") end },
+        { 2.5, function() check("Reading Stats is open", top().item_id == "readingstats", stack()) up() end },
+        { 2, function()
+            check("in Reading Stats: the home screen, not its next page", onShelf(), stack())
+            G_reader_settings:saveSetting("virtual_keyboard_enabled", true) -- this KOReader has a real one, too
+            dialog = require("ui/widget/inputdialog"):new{ title = "Test", input = "", buttons = { { { text = "Close", id = "close", callback = function() UIManager:close(dialog) end } } } }
+            UIManager:show(dialog)
+            dialog:onShowKeyboard()
+        end },
+        { 1.5, function() up() end },
+        { 1.5, function()
+            check("over the keyboard: left to the keys", UIManager:isWidgetShown(dialog) and dialog:isKeyboardVisible() == true
+                and stack():find("VirtualKeyboard", 1, true) ~= nil, stack())
+            dialog:onCloseKeyboard()
+            UIManager:close(dialog)
+            viewer = require("ui/widget/imageviewer"):new{ image = require("ffi/blitbuffer").new(300, 300), fullscreen = true, with_title_bar = false }
+            UIManager:show(viewer)
+        end },
+        { 1, function() up() end },
+        { 1.5, function()
+            check("over a picture: moves the picture", UIManager:isWidgetShown(viewer), stack())
+            UIManager:close(viewer)
+        end },
+    }
+    for _i, r in ipairs({ 1, 2, 3 }) do
+        list[#list + 1] = { 0.5, function() ReaderUI:showReader(book) end }
+        list[#list + 1] = { 4, function() ReaderUI.instance:handleEvent(Event:new("SetRotationMode", r)) end }
+        list[#list + 1] = { 2.5, function() check("turned to " .. r .. ", in the book", inBook() and Screen:getRotationMode() == r, stack()) up() end }
+        list[#list + 1] = { 3, function() check("turned to " .. r .. ": from the edge that is at the bottom now", onShelf(), stack()) end }
+    end
+    list[#list + 1] = { 0.5, function() ReaderUI:showReader(book) end }
+    list[#list + 1] = { 4, function() Core.touch_user_off = true up() end }
+    list[#list + 1] = { 2, function()
+        check("touch switched off: no Home from a brush of the edge", inBook(), stack())
+        Core.touch_user_off = false
+        Core.getConf().home_swipe = false
+        up()
+    end }
+    list[#list + 1] = { 2, function()
+        check("switched off in the menu: the page browser, as before", PB.is_shown(), stack())
+        Core.getConf().home_swipe = nil
+        local model = Device.model
+        Device.model = "PB635"
+        check("the Verta has its button: off there", not Core.homeSwipeOn())
+        Core.getConf().home_swipe = true
+        check("... unless he switches it on", Core.homeSwipeOn())
+        Core.getConf().home_swipe = nil
+        Device.model = model
+    end }
+    steps(list)
+    return
+end
+
 local feed = require("rapidjson").load(os.getenv("KT_FEED_FILE"))
 local open_rel = os.getenv("KT_OPEN")
 local open_file = home .. "/books/" .. open_rel

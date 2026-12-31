@@ -51,7 +51,8 @@ press both page buttons twice = Toggle touch screen on the Verta.
 The Libra Colour has no Home button (capability pair_is_home; Asir, Dec 30: "There's no good, easy way to go to the home
 screen without that dedicated button"), so there both page buttons together are one: action crossplay_home, which does
 what a press of the Verta's Home does wherever you are (Core.pressHome), twice for the last book included. Touch is then
-switched by holding both for Core.COMBO_HOLD_S; no Kobo firmware listens for that.
+switched by holding both for Core.COMBO_HOLD_S; no Kobo firmware listens for that. A stroke up from the bottom edge of the
+screen is the same press (home_swipe.lua, Core.stageHome).
 A page hold that turns the screen also works over a shelf app or game (Core.turnableApp: Wikipedia, xkcd, ...;
 Asir, Dec 26), where page presses then act on release as they do in a book. Kept down Core.SECOND_TURN_S after
 the turn (from the first key repeat seen after it), the button turns the screen once more (Core.secondTurn). A key whose hold has run never counts as the
@@ -1202,6 +1203,26 @@ function Core.pressHome()
     return true
 end
 
+--- The router's "home" stage: a stroke up from the bottom edge presses Home (home_swipe.lua).
+function Core.stageHome(event, handler)
+    if handler ~= "onGesture" then return false end
+    local ges = event.args and event.args[1]
+    if type(ges) ~= "table" or ges.from_focus_navigation then return false end
+    if not Core.homeSwipeOn() then return false end
+    local HomeSwipe = require("home_swipe")
+    local ours, home = HomeSwipe.take(ges, function() return HomeSwipe.free(UIManager._window_stack) end)
+    if home then
+        logger.info("ButtonShortcuts HOME: a stroke up from the bottom edge")
+        Core.pressHome()
+    end
+    return ours
+end
+
+function Core.homeSwipeOn()
+    local okd, Device = pcall(require, "device")
+    return okd and require("home_swipe").enabled(getConf(), hasCap("pair_is_home", Device))
+end
+
 --- The second page button came down while the first was held. Without a usable hold_combo action this is the
 --- quick both-press as always. With one, PB635 runs the first pair as its quick action at once and treats a
 --- second pair started within PAIR_GAP_S as hold_combo, with no timer and no hold. Other devices retain
@@ -2048,10 +2069,12 @@ function Core.install()
         Input.observe("trace", Core.stageTrace)
         Input.register("power", Core.stagePower)
         Input.register("touch", Core.stageTouch)
+        require("home_swipe") -- while this folder is on the search path
+        Input.register("home", Core.stageHome)
         Input.register("keys", Core.stageKeys)
         -- The short press replay below goes around every stage, to what UIManager.sendEvent was before.
         Core.orig_sendEvent = function(...) return Input.original(...) end
-        logger.info("ButtonShortcuts INPUT stages registered with the CrossPlay router: lock, trace, power, touch, keys")
+        logger.info("ButtonShortcuts INPUT stages registered with the CrossPlay router: lock, trace, power, touch, home, keys")
         return
     end
     -- CrossPlay is not there: one wrapper of our own, the stages in the same order.
@@ -2235,6 +2258,15 @@ function ButtonShortcuts:genMenu()
         callback = function()
             self.conf.nav_keys = not self.conf.nav_keys
             Core.reset()
+            self.updated = true
+        end,
+    })
+    table.insert(items, {
+        text = _("Swipe up from the bottom edge: Home"),
+        help_text = _("A swipe up that begins at the very bottom of the screen does what a Home button does: it closes the menu or dialog on top, or leaves the book or app for the home screen. Twice opens the last book. Not in the left and right eighth, where swipes change the light, and not over the keyboard or a picture. In a book, a swipe up that begins a little higher opens the page browser."),
+        checked_func = function() return Core.homeSwipeOn() end,
+        callback = function()
+            self.conf.home_swipe = not Core.homeSwipeOn()
             self.updated = true
         end,
     })

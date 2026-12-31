@@ -17,9 +17,10 @@ same order whatever the load order was:
   4. touch    touch gestures while the user turned the touch screen off with the buttons (buttonshortcuts
               Core.stageTouch): dropped before any widget or corner shortcut sees them; keys pass
   5. corners  the library's top corners (crossplay_corner.lua)
-  6. light    the light's edge slides while a full-screen page is over the book or the library
+  6. home     a stroke up from the bottom edge as a press of Home (buttonshortcuts home_swipe.lua)
+  7. light    the light's edge slides while a full-screen page is over the book or the library
               (crossplay_screenlight.lua)
-  7. keys     button shortcuts (buttonshortcuts Core.onKey)
+  8. keys     button shortcuts (buttonshortcuts Core.onKey)
 
 A stage is fn(event, handler) and returns true to consume the event. Observers (Input.observe) see every event
 after the lock stage has let it through and before the other stages; they never consume. A stage that raises an
@@ -32,7 +33,7 @@ set it off: see Input.dispatch.
 local logger = require("logger")
 
 local Input = {
-    ORDER = { "lock", "power", "window", "touch", "corners", "light", "keys" },
+    ORDER = { "lock", "power", "window", "touch", "corners", "home", "light", "keys" },
     stages = {},        -- name -> fn
     observers = {},     -- list of { name, fn }, in the order they were added
     errors_logged = {}, -- stage or observer name -> true once its error was logged

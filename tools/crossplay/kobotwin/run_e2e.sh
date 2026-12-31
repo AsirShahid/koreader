@@ -1,11 +1,12 @@
 #!/bin/sh
 # The Kobo as the Verta's twin, end to end: a KOReader that says it is a Libra Colour, at its screen size, started
-# four times on one KO_HOME (phases in tools/crossplay/headless/kobo_twin_test.lua).
+# five times on one KO_HOME (phases in tools/crossplay/headless/kobo_twin_test.lua).
 #   a  as after the USB install: Kinda's home. The home screen is changed and a restart asked for.
 #   b  Bookshelf: the Verta's shelves, grid and menu side; the other reader's history from a stub server; a book from
 #      it opens at its place; a held page button and its note; the auto-rotate row and the accelerometer.
 #   c  a book opens as the reader is held; the upper or right-hand page button is forward.
 #   d  both page buttons together are the Home button the Libra does not have; held, they switch touch.
+#   e  a stroke up from the bottom edge is that button too: a finger on the panel, in every orientation.
 #   tools/crossplay/kobotwin/run_e2e.sh [SHOTS]
 # KT_BOOKS=DIR KT_FEED=history.json: real books and a real answer instead of the fixtures.
 set -u
@@ -81,7 +82,7 @@ PY
 SRV=$!
 EXTRA="$TP/kinda.koplugin $TP/bookshelf.koplugin"
 rc=0
-for ph in a b c d; do
+for ph in ${KT_PHASES:-a b c d e}; do
     KO_EXTRA_PLUGINS="$EXTRA" KT_PHASE=$ph KT_REAL="${KT_BOOKS:+1}" KT_OPEN="${KT_OPEN:-Author 0/Fixture 0.epub}" KT_FEED_FILE="$H/srv/history.json" \
         KO_SCREEN_W=1264 KO_SCREEN_H=1680 KO_DISPLAY="${KO_DISPLAY:-:131}" KO_HOME_DIR="$H" \
         "$ROOT/tools/crossplay/headless/run.sh" "$ROOT/tools/crossplay/headless/kobo_twin_test.lua" "$SHOTS" 200 > "$SHOTS/phase-$ph.log" 2>&1

@@ -87,10 +87,10 @@ step(0.8, function()
     check("one wrapper on UIManager.sendEvent: the router's", Input.installed and UI.sendEvent == Input.wrapper)
     local src = Input.orig and debug.getinfo(Input.orig, "S").short_src or ""
     check("... above KOReader's own sendEvent, with no wrapper between", src:find("uimanager.lua", 1, true) ~= nil, src)
-    check("the order is fixed: lock, power, window, touch, corners, light, keys",
-        table.concat(Input.ORDER, " > ") == "lock > power > window > touch > corners > light > keys")
+    check("the order is fixed: lock, power, window, touch, corners, home, light, keys",
+        table.concat(Input.ORDER, " > ") == "lock > power > window > touch > corners > home > light > keys")
     check("both plugins registered their stages (window only on the Verta)",
-        Input.describe() == "lock > power > window > touch > corners > light > keys (registered: lock, power, touch, corners, light, keys)", Input.describe())
+        Input.describe() == "lock > power > window > touch > corners > home > light > keys (registered: lock, power, touch, corners, home, light, keys)", Input.describe())
     -- Observers see every event after the lock stage and never consume: the sleep trace (buttonshortcuts) and the
     -- touch counts (crossplay_touchlog.lua, 0.5.10).
     local names = {}
@@ -102,7 +102,7 @@ step(0.8, function()
     local from = #logs + 1
     UI:sendEvent(Event:new("Dummy"))
     check("the chain is logged once, at the first event",
-        logged("CrossPlay INPUT chain: lock > power > window > touch > corners > light > keys (registered: lock, power, touch, corners, light, keys)", from) ~= nil)
+        logged("CrossPlay INPUT chain: lock > power > window > touch > corners > home > light > keys (registered: lock, power, touch, corners, home, light, keys)", from) ~= nil)
     local n = #logs
     UI:sendEvent(Event:new("Dummy"))
     check("... and not again", not logged("CrossPlay INPUT chain", n + 1))
@@ -225,7 +225,7 @@ step(0.3, function()
     NativeApp.installed, NativeApp.inventory_logged = false, false
     check("the NativeApp install registers the window stage",
         NativeApp.install(dev) == true and Input.stages.window ~= nil and
-        Input.describe() == "lock > power > window > touch > corners > light > keys (registered: lock, power, window, touch, corners, light, keys)", Input.describe())
+        Input.describe() == "lock > power > window > touch > corners > home > light > keys (registered: lock, power, window, touch, corners, home, light, keys)", Input.describe())
     local reached = 0
     local orig = Input.orig
     Input.orig = function(...) reached = reached + 1; return orig(...) end
