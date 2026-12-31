@@ -1271,6 +1271,39 @@ local function installArticleStatus()
     LR.amboss_status = true
 end
 
+--- The series a Rads lesson's file belongs to: "Rads Primer" or "Rads Ultrasound", and the lesson's number.
+function BS.radsSeries(filepath)
+    if type(filepath) ~= "string" then return nil end
+    local block, num = filepath:match("/AMBOSS/Radiology/([^/]+)/(%d*)[^/]*%.epub$")
+    if not block then return nil end
+    return "Rads " .. block, tonumber(num)
+end
+
+-- Bookshelf stacks books by the series in their files. AMBOSS articles carry one ("AMBOSS - PHD - Unit 1"), the Rads
+-- lessons none, so Recent showed every lesson by itself (Asir, Dec 30). The files stay as they are (a new file would
+-- be a new book to his reading places): the series is given where Bookshelf reads a book's details, for both kinds of
+-- record it makes. A series the file has, or one set in KOReader's book details, still comes first.
+local function installRadsSeries()
+    local Repo, confirm = hookModule("amboss.rads_series", "lib/bookshelf_book_repository", { "_withComicInfo" })
+    if not Repo then return end
+    if Repo.amboss_rads_series then return confirm() end
+    local original = Repo._withComicInfo
+    Repo._withComicInfo = function(fp, info, ...)
+        local out = original(fp, info, ...)
+        local series, num = BS.radsSeries(fp)
+        if not series or (type(out) == "table" and out.series and out.series ~= "") then return out end
+        local with = {}
+        for k, v in pairs(out or {}) do with[k] = v end
+        with.series, with.series_index = series, num
+        return with
+    end
+    Repo.amboss_rads_series = true
+    -- What the shelf read before this was in place.
+    if Repo.invalidateLightMeta then pcall(Repo.invalidateLightMeta) end
+    if Repo.invalidateBookCache then pcall(Repo.invalidateBookCache) end
+    confirm()
+end
+
 function BS.register(ui)
     BS.ui = ui or BS.ui
     local bs = ui and ui.bookshelf
@@ -1298,6 +1331,8 @@ function BS.register(ui)
     end
     report("ok")
     installArticleStatus()
+    local series_ok, series_err = pcall(installRadsSeries)
+    if not series_ok then logger.warn("Radiology series:", series_err) end
     BS.applyOneTimeSetup()
     BS.applyViewDefault()
     BS.applyRowsDefault()

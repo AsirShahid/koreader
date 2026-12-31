@@ -145,6 +145,10 @@ Hooks.SPECS = {
         text_in = { ["lib/bookshelf_widget"] = { '"bookshelf_columns"', '"bookshelf_rows"', '"top_panel_rows_taken"' } } },
     ["amboss.list_status"] = { plugin = "bookshelf", module = "lib/bookshelf_list_row", needs = { "new" },
         text = { "local text_w = L.text_w", "group[#group + 1] = text_col", "local positioned = CenterContainer:new" } },
+    -- Rads lessons get a series, so Recent stacks them (amboss_bookshelf.lua installRadsSeries): rests on both record
+    -- builders passing a book's details through _withComicInfo before its series is read.
+    ["amboss.rads_series"] = { plugin = "bookshelf", module = "lib/bookshelf_book_repository", needs = { "_withComicInfo" },
+        text = { "info = Repo._withComicInfo(filepath, info)", "info = Repo._withComicInfo(fp, info or {})" } },
     ["amboss.tab_model"] = { plugin = "bookshelf", module = "lib/bookshelf_tab_model", needs = { "load", "save" } },
     ["amboss.start_menu"] = { plugin = "bookshelf", module = "lib/bookshelf_start_menu_model", needs = { "load", "save" } },
     ["amboss.module_kit"] = { plugin = "bookshelf", module = "lib/bookshelf_module_kit", needs = { "valueCard" } },
