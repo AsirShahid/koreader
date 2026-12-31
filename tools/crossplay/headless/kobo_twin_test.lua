@@ -58,7 +58,8 @@ local function toast()
     end
 end
 local function press(kind, name) UIManager:sendEvent(Event:new(kind, Key:new(name, {}))) end
-local said
+local said, ui_repaint
+local turn_lines = {}
 local cp = function() return (ReaderUI.instance or FM.instance).crossplay end
 local dir = home .. "/plugins"
 local Home = require("crossplay_home")
@@ -602,6 +603,14 @@ steps({
                 Device.screen:shot(shots .. "/b-4-turning.png")
             end
         end
+        ui_repaint = rawget(UIManager, "_repaint")
+        local logger = require("logger")
+        local info = logger.info
+        logger.info = function(...)
+            local s = tostring((...))
+            if s:find("ButtonShortcuts TURN", 1, true) then turn_lines[#turn_lines + 1] = s end
+            return info(...)
+        end
         press("KeyPress", "RPgFwd")
     end },
     { 0.25, function() check("0.25 s is not a hold yet", Device.screen:getRotationMode() == 0, Device.screen:getRotationMode()) end },
@@ -615,6 +624,16 @@ steps({
         local notes = 0
         for _i, e in ipairs(UIManager._window_stack) do if e.widget.toast then notes = notes + 1 end end
         check("one note, not KOReader's own as well", notes == 1, notes)
+        local Timing = package.loaded["turn_timing"]
+        check("the turn was timed, and the timing is over", Timing ~= nil and Timing.running() == false)
+        check("... the reader's methods are its own again", rawget(UIManager, "_repaint") == ui_repaint
+            and rawget(ReaderUI.instance.document, "getCurrentPos") == nil and rawget(ReaderUI.instance.rolling, "handleEvent") == nil)
+        local line = turn_lines[1] or ""
+        local total, sum = tonumber(line:match("TURN (%d+) ms")), 0
+        for ms in line:gsub("^.-%):?", "", 1):gsub("; panel %d+ more", ""):gmatch(" (%-?%d+)%f[,%z]") do sum = sum + tonumber(ms) end
+        check("... two lines, whose steps add up to the total", #turn_lines == 2 and total ~= nil and math.abs(total - sum) <= 12,
+            line .. " | sum " .. sum)
+        check("... with the page's layout and drawing among them", line:find("layout", 1, true) and line:find("draw page", 1, true))
         shot("b-4-turned")
         press("KeyRepeat", "RPgFwd")
     end },

@@ -930,6 +930,12 @@ end
 
 --- Runs a held button's turn. In a book KOReader tells the new rotation in degrees by itself; one note is enough.
 function Core.executeTurn(trigger)
+    local okt, Timing = pcall(require, "turn_timing") -- loaded in Core's install, while this folder is on the search path
+    if okt and type(Timing) == "table" then return Timing.time(Core, Core.runTurn, trigger) end
+    return Core.runTurn(trigger)
+end
+
+function Core.runTurn(trigger)
     Core.turnNotice()
     Core.turnStarts(trigger)
     local okn, Notification = pcall(require, "ui/widget/notification")
@@ -2110,6 +2116,7 @@ function Core.install()
         Input.register("power", Core.stagePower)
         Input.register("touch", Core.stageTouch)
         require("home_swipe") -- while this folder is on the search path
+        pcall(require, "turn_timing")
         Input.register("home", Core.stageHome)
         Input.register("keys", Core.stageKeys)
         -- The short press replay below goes around every stage, to what UIManager.sendEvent was before.
