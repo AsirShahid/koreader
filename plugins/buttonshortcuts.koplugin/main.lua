@@ -37,7 +37,7 @@ Button navigation (nav_keys, on by default), for readers whose only keys are Hom
     from the home screen, an app, a menu or a dialog; the first press still does what it does there.
 
 Settings are stored in G_reader_settings under "buttonshortcuts":
-  { hold_time = 0.5, undo_first_turn = true, nav_keys = true, defaults_rev = 4,
+  { hold_time = 0.4, undo_first_turn = true, nav_keys = true, defaults_rev = 5,
     actions = { hold_home = <dispatcher table>, hold_menu = ..., hold_page_back = ...,
                 hold_page_fwd = ..., combo = ..., hold_combo = ... } }
 The dispatcher tables are the same format gestures and profiles use.
@@ -102,7 +102,8 @@ local _ = require("gettext")
 local T = ffiUtil.template
 
 local SETTING = "buttonshortcuts"
-local DEFAULT_HOLD_TIME = 0.5 -- 0.7 until revision 4 (Asir, Dec 30: "make the rotate to hold button a bit shorter")
+local DEFAULT_HOLD_TIME = 0.4 -- 0.7 until revision 4 (Asir, Dec 30: "make the rotate to hold button a bit shorter"), 0.5
+-- until revision 5 (Dec 31: "I need to [hold] the buttons for too long for the rotation. Especially in the libra")
 local STALE_MS = 15000 -- ignore a "held" key we have not heard about for this long (lost release)
 
 local DEFAULTS = {
@@ -110,7 +111,7 @@ local DEFAULTS = {
     undo_first_turn = true,
     nav_keys = true,
     instant_page_turn = false,
-    defaults_rev = 4,
+    defaults_rev = 5,
     actions = {
         combo = { full_refresh = true },
         hold_page_fwd = { crossplay_rotate_right = true },
@@ -122,7 +123,7 @@ local DEFAULTS = {
 -- Revision 3 turned the holds into Rotate right / Rotate left. Only a hold still on its old default (exactly
 -- next chapter / previous chapter) is changed; anything the user assigned or cleared is kept.
 -- Revision 4 shortened the hold from 0.7 s to 0.5 s, only where it was still 0.7.
-local DEFAULTS_REV = 4
+local DEFAULTS_REV = 5
 local REV3_REPLACES = {
     hold_page_fwd = "next_chapter",
     hold_page_back = "prev_chapter",
@@ -217,7 +218,7 @@ local function getConf()
                 end
             end
         end
-        if rev < 4 and conf.hold_time == 0.7 then conf.hold_time = DEFAULT_HOLD_TIME end
+        if (rev < 4 and conf.hold_time == 0.7) or (rev < 5 and conf.hold_time == 0.5) then conf.hold_time = DEFAULT_HOLD_TIME end
         conf.defaults_rev = DEFAULTS_REV
         G_reader_settings:saveSetting(SETTING, conf)
     end
@@ -911,9 +912,26 @@ function Core.turnNotice(trigger, turns)
     if not ok then logger.warn("ButtonShortcuts ROTATION notice failed:", err) end
 end
 
+--- Said the moment the hold counts, before the turn: a book takes 1 to 3 s to be laid out again (2.3 s on average on the
+-- Libra, Dec 31), and with nothing on the screen until then the button seems to want a longer hold. Drawn at once and
+-- taken off the window stack again before the turn, which draws over it.
+function Core.turnStarts(trigger)
+    local ok, err = pcall(function()
+        local a = getConf().actions[trigger] or {}
+        local left = a.crossplay_rotate_left or a.iterate_rotation_ccw
+        local toast = require("ui/widget/notification"):new{
+            text = left and _("↺ Turning left. You can let go.") or _("↻ Turning right. You can let go."), timeout = false }
+        UIManager:show(toast)
+        UIManager:forceRePaint()
+        UIManager:close(toast)
+    end)
+    if not ok then logger.warn("ButtonShortcuts ROTATION start notice failed:", err) end
+end
+
 --- Runs a held button's turn. In a book KOReader tells the new rotation in degrees by itself; one note is enough.
 function Core.executeTurn(trigger)
     Core.turnNotice()
+    Core.turnStarts(trigger)
     local okn, Notification = pcall(require, "ui/widget/notification")
     local own = okn and rawget(Notification, "notify")
     if own then Notification.notify = function() return false end end

@@ -23,7 +23,7 @@ that turns the screen works too: what lies under the app (the library, Bookshelf
 way, then the app lays itself out for the new size. Page presses there act on release, as in a book. Menus,
 dialogs and other windows are left alone.
 
-**An extra-long hold turns twice.** A button still down 1.5 s (`Core.SECOND_TURN_S`) after its hold turned the
+**An extra-long hold turns twice.** A button still down 1 s (`Core.SECOND_TURN_S`) after its hold turned the
 screen turns it once more, the same way: a half turn in one hold, and no third. The wait runs from the first key
 repeat that gets through after the turn, so a large book that takes a while to be laid out again does not turn
 twice by itself (`Core.secondTurn`). Log line `ButtonShortcuts ROTATION <key> still held ... a second turn`.

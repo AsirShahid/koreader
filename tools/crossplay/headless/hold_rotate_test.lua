@@ -119,7 +119,7 @@ local function run()
     end)
 end
 
---- A held button as steps: press, a repeat every 0.25 s for 1.25 s (the hold time is 0.5 s), release.
+--- A held button as steps: press, a repeat every 0.25 s for 1.25 s (the hold time is 0.4 s), release.
 -- `probe` runs before each repeat (to note the position once the screen has turned); `after` gets the key names.
 local function hold(button, probe, after)
     local names = {}
@@ -156,7 +156,7 @@ step(1.0, function()
     check("defaults: hold forward = Rotate right", conf.actions.hold_page_fwd and conf.actions.hold_page_fwd.crossplay_rotate_right == true)
     check("defaults: hold back = Rotate left", conf.actions.hold_page_back and conf.actions.hold_page_back.crossplay_rotate_left == true)
     check("defaults: both page buttons still a full refresh", conf.actions.combo and conf.actions.combo.full_refresh == true)
-    check("defaults: revision 4, a hold of 0.5 s", conf.defaults_rev == 4 and conf.hold_time == 0.5, tostring(conf.defaults_rev))
+    check("defaults: revision 5, a hold of 0.4 s", conf.defaults_rev == 5 and conf.hold_time == 0.4, tostring(conf.defaults_rev))
     local r = Dispatcher:menuTextFunc({ crossplay_rotate_right = true })
     local l = Dispatcher:menuTextFunc({ crossplay_rotate_left = true })
     check("dispatcher: Rotate right registered", r:find("Rotate right", 1, true) ~= nil, r)
@@ -170,8 +170,12 @@ step(1.0, function()
     check("migration: chapter defaults become Rotate right / left",
         m.actions.hold_page_fwd.crossplay_rotate_right == true and m.actions.hold_page_fwd.next_chapter == nil
         and m.actions.hold_page_back.crossplay_rotate_left == true and m.actions.hold_page_back.prev_chapter == nil)
-    check("migration: runs once (revision 4 saved)", G_reader_settings:readSetting("buttonshortcuts").defaults_rev == 4)
-    check("migration: a hold still at the old 0.7 s becomes 0.5 s", G_reader_settings:readSetting("buttonshortcuts").hold_time == 0.5, G_reader_settings:readSetting("buttonshortcuts").hold_time)
+    check("migration: runs once (revision 5 saved)", G_reader_settings:readSetting("buttonshortcuts").defaults_rev == 5)
+    check("migration: a hold still at the old 0.7 s becomes 0.4 s", G_reader_settings:readSetting("buttonshortcuts").hold_time == 0.4, G_reader_settings:readSetting("buttonshortcuts").hold_time)
+    G_reader_settings:saveSetting("buttonshortcuts", { hold_time = 0.5, defaults_rev = 4, nav_keys = true, actions = mine.actions })
+    check("migration: revision 4's 0.5 s becomes 0.4 s", Core.getConf().hold_time == 0.4)
+    G_reader_settings:saveSetting("buttonshortcuts", { hold_time = 0.8, defaults_rev = 4, nav_keys = true, actions = mine.actions })
+    check("migration: a hold time he chose stays", Core.getConf().hold_time == 0.8)
     -- Revision 2 with the user's own choices: kept, and a cleared hold stays cleared.
     G_reader_settings:saveSetting("buttonshortcuts", { hold_time = 0.7, defaults_rev = 2, nav_keys = true,
         actions = { combo = { full_refresh = true }, hold_page_back = { toggle_bookmark = true },
@@ -190,7 +194,7 @@ step(1.0, function()
     G_reader_settings:saveSetting("buttonshortcuts", { hold_time = 0.7, actions = { combo = { full_refresh = true } } })
     m = Core.getConf()
     check("migration from revision 1: holds added as rotations", m.actions.hold_page_fwd.crossplay_rotate_right == true
-        and m.actions.hold_page_back.crossplay_rotate_left == true and m.defaults_rev == 4)
+        and m.actions.hold_page_back.crossplay_rotate_left == true and m.defaults_rev == 5)
     G_reader_settings:saveSetting("buttonshortcuts", mine)
 
     -- The Verta's table and a library with several pages.

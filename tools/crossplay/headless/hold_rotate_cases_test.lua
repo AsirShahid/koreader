@@ -121,7 +121,7 @@ local function run()
     end)
 end
 
---- A held button as steps: press, `n` repeats 0.25 s apart (5 unless given: 1.25 s, the hold time is 0.5 s),
+--- A held button as steps: press, `n` repeats 0.25 s apart (5 unless given: 1.25 s, the hold time is 0.5 s here),
 -- release. `after` gets the key names.
 local function hold(button, after, n)
     local names = {}
@@ -197,6 +197,7 @@ local function fcNow() return FileManager.instance.file_chooser end
 step(1.0, function()
     G_reader_settings:delSetting("buttonshortcuts")
     local conf = Core.getConf()
+    conf.hold_time = 0.5 -- the steps below are timed for it (the default is 0.4 since Dec 31: hold_rotate_test, kobo_twin_test)
     check("defaults: hold forward = Rotate right, hold back = Rotate left",
         conf.actions.hold_page_fwd.crossplay_rotate_right == true and conf.actions.hold_page_back.crossplay_rotate_left == true)
     Device.model, Device.inkview_translates_buttons = "PB635", false

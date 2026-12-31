@@ -58,6 +58,7 @@ local function toast()
     end
 end
 local function press(kind, name) UIManager:sendEvent(Event:new(kind, Key:new(name, {}))) end
+local said
 local cp = function() return (ReaderUI.instance or FM.instance).crossplay end
 local dir = home .. "/plugins"
 local Home = require("crossplay_home")
@@ -590,11 +591,24 @@ steps({
         shot("b-3-book")
         Core = nil
         for _i, m in ipairs(ui) do if m.name == "buttonshortcuts" then Core = m end end
+        -- What is on the screen at each repaint asked for at once: the start of the turn must be there before the turn is.
+        said = {}
+        local repaint = UIManager.forceRePaint
+        UIManager.forceRePaint = function(...)
+            repaint(...)
+            local text = toast()
+            if text and text:find("You can let go", 1, true) then
+                said[#said + 1] = { text = text, rota = Device.screen:getRotationMode() }
+                Device.screen:shot(shots .. "/b-4-turning.png")
+            end
+        end
         press("KeyPress", "RPgFwd")
     end },
-    { 0.4, function() check("0.4 s is not a hold yet", Device.screen:getRotationMode() == 0, Device.screen:getRotationMode()) end },
-    { 0.35, function()
-        check("the upper button held: turned right after half a second", Device.screen:getRotationMode() == 1, Device.screen:getRotationMode())
+    { 0.25, function() check("0.25 s is not a hold yet", Device.screen:getRotationMode() == 0, Device.screen:getRotationMode()) end },
+    { 0.4, function()
+        check("the upper button held: turned right after 0.4 s", Device.screen:getRotationMode() == 1, Device.screen:getRotationMode())
+        check("said before the turn, once: turning right, let go", #said == 1 and said[1].rota == 0
+            and said[1].text:find("Turning right", 1, true) ~= nil, #said .. " " .. tostring(said[1] and said[1].rota))
     end },
     { 0.3, function()
         check("a note says so, and that holding on turns again", (toast() or ""):find("Keep holding", 1, true) ~= nil, toast())
