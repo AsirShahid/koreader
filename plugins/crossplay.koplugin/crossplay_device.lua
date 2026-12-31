@@ -69,6 +69,7 @@ local PROFILES = {
         upper_page_button = true,         -- the upper (or right-hand) page button turns forward, as on the Verta
         holds_turn_by_place = true,       -- held, that button turns the screen right, the lower (or left-hand) one left
         fast_is_two_tone = true,          -- KOReader's "fast" refresh is DU here: gray is not drawn at all (crossplay_meterui, shelf)
+        home_parks = true,                -- every way home slides the shelf over the open book: closing it takes 3 s here
         opens_as_held = true,             -- a book opens the way the reader is being held, never turned
         reading_defaults = true,          -- as on every PocketBook, above
         light_notice = true,

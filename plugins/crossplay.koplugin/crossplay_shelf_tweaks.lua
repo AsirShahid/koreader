@@ -203,6 +203,12 @@ end
 -- the file list, ended there too, and a reader without a Home button had no short way out (Asir, Dec 30: "The buttons I
 -- use to mark at finished and then go back to the shelf after I finish an article aren't working on the libra").
 -- A HOOPS or RSS post keeps its own way back, to its list (shelf.koplugin main.lua).
+--
+-- On the Libra the book is parked, as the Verta's Home button does it: the shelf slides over the open book, and Bookshelf
+-- closes that later, when nothing is touched. "Before you go" on a finished book and Kinda's "< Home" closed it on the
+-- spot, which takes the Libra 3 s (the Verta 1 s) with nothing on the screen to say so. He took the button for broken and
+-- tapped the X as well; that tap was read when the shelf came up, and its corner turned night mode or the light on (his
+-- log of Dec 30: after 5 of 7 finished articles). Where a book must be closed after all, taps made meanwhile are dropped.
 -- `ReaderUI` is for tests.
 function ShelfTweaks.installHomeIsShelf(ReaderUI)
     ReaderUI = ReaderUI or require("apps/reader/readerui")
@@ -219,13 +225,31 @@ function ShelfTweaks.installHomeIsShelf(ReaderUI)
             for _i, entry in ipairs(require("ui/uimanager")._window_stack) do
                 if entry.widget.name == "bookshelf" then live = entry.widget end
             end
+            if live and Caps.has("home_parks") then
+                local okp, parked = pcall(function()
+                    require("ui/uimanager"):setSuspendRepaints(false) -- as ReaderUI:onHome does
+                    return require("lib/bookshelf_reader_park").park(self.bookshelf, live)
+                end)
+                if okp and parked then return "parked" end
+                if not okp then logger.warn("CrossPlay SHELF home: the book could not be parked, it is closed:", parked) end
+            end
             if live and not live._opened_book then
                 logger.info("CrossPlay SHELF home: the book was not opened from the shelf; it closes to the shelf all the same")
                 live._opened_book = true -- Bookshelf's own way back (its onCloseDocument)
             end
             return true
         end)
+        if okw and want == "parked" then
+            logger.info("CrossPlay SHELF home: the shelf is up, the book closes later")
+            return true
+        end
         local ret = orig(self, ...)
+        if okw and want and Caps.has("home_parks") then
+            local UIManager = require("ui/uimanager")
+            UIManager:tickAfterNext(function()
+                pcall(function() require("device").input:inhibitInputUntil(0.3) end)
+            end)
+        end
         if okw and want and not live then
             -- No shelf under the book: put one over the file list now, before that is painted.
             local ok, err = pcall(function()

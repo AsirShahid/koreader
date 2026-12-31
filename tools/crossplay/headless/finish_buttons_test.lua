@@ -105,7 +105,7 @@ local function finish(name, file, opts)
         if opts.elsewhere or not shelf then ReaderUI:showReader(file) -- a list, Reading Stats, a download: not the shelf itself
         else shelf:_launchReader(file) end
     end)
-    step(3.5, function() check(label .. "open", doc() ~= nil and doc().file == file, stack()) end)
+    step(3.5, function() check(label .. "open", doc() ~= nil and doc().file == file and top() == ReaderUI.instance, stack()) end)
     if opts.before then opts.before() end
     step(0.6, function()
         ReaderUI.instance:handleEvent(Event:new("GotoPage", doc():getPrevPage(lastPage())))
@@ -121,16 +121,23 @@ local function finish(name, file, opts)
         local w = top()
         check(label .. "forward on it: Before you go, marked finished", w and w.name == "kinda_before_you_go" and w:summary().status == "complete",
             string.format("%s, page %s", stack(), tostring(doc() and doc():getCurrentPage())))
+        opts.at = rota()
         if opts.shot then Device.screen:shot(shots .. "/" .. opts.shot .. ".png") end
         if opts.on_page then opts.on_page() end
     end)
     if opts.on_page then step(1.5, function() end) end
     tapKey("fwd", opts.held)
-    step(2.5, function()
+    step(0.5, function()
+        if not opts.elsewhere then
+            check(label .. "forward again: the shelf is there at once, turned as the book was", top() and top().name == "bookshelf"
+                and rota() == opts.at, stack() .. " " .. rota())
+        end
+    end)
+    step(2, function()
         check(label .. "forward again: the shelf", top() and top().name == "bookshelf", stack())
         check(label .. "and it stays finished", status(file) == "complete", status(file))
         if top() and top().name == "kinda_before_you_go" then UIManager:close(top()) end
-        if ReaderUI.instance then ReaderUI.instance:onHome() end
+        if top() == ReaderUI.instance then ReaderUI.instance:onHome() end
     end)
     step(2, function() end)
 end
@@ -186,4 +193,77 @@ for n, f in ipairs(files) do
         end
     end
 end
+-- The parked book is closed when nothing has been touched for half a minute; the shelf stays as it is.
+step(40, function()
+    check("left alone, the book is closed behind the shelf", ReaderUI.instance == nil and top().name == "bookshelf", stack())
+end)
+-- The front light, switched as a Kobo does it: the callback comes when the fade has ended, long after the gesture.
+local Dispatcher, Notification = require("dispatcher"), require("ui/widget/notification")
+local powerd, on = Device:getPowerDevice(), false
+local function note()
+    for k = #UIManager._window_stack, 1, -1 do
+        local w = UIManager._window_stack[k].widget
+        if w.toast and getmetatable(w) and getmetatable(w).__index == Notification then return w.text end
+    end
+end
+step(0.2, function()
+    Device.hasFrontlight = function() return true end
+    powerd.isFrontlightOn = function() return on end
+    powerd.frontlightIntensity = function() return 30 end
+    powerd.updateResumeFrontlightState = function() end
+    powerd.toggleFrontlight = function(_self, cb) on = not on UIManager:scheduleIn(0.8, cb) return true end
+    local shelf = top()
+    shelf:_launchReader(dir .. files[1])
+end)
+local function light(name, press, want)
+    step(3, press)
+    step(0.4, function() check(name .. ": no note while the light still fades", note() == nil, note()) end)
+    step(0.9, function() check(name .. ": the note says " .. want, note() == want, note()) end)
+end
+local function gesture() Dispatcher:execute({ toggle_frontlight = true }) end
+step(3, function()
+    local ui = ReaderUI.instance
+    ui._crossplay_light_notices = nil
+    check("the light's notes are set up in a book", require("crossplay_light").installNotices(ui) == true)
+end)
+light("light on in a book", gesture, "Frontlight 30")
+light("light off in a book", gesture, "Frontlight off")
+step(1, function() ReaderUI.instance:onHome() end)
+step(1.5, function()
+    local fm = FM.instance
+    if fm then fm._crossplay_light_notices = nil require("crossplay_light").installNotices(fm) end
+    check("the shelf is up, the book under it", top().name == "bookshelf" and ReaderUI.instance ~= nil and FM.instance == nil, stack())
+end)
+-- The shelf's own corners, right after a book was left (it is still open under the shelf), in two orientations.
+local Geom = require("ui/geometry")
+local function tapAt(rx, ry)
+    local W, H = Device.screen:getWidth(), Device.screen:getHeight()
+    UIManager:sendEvent(Event:new("Gesture", { ges = "tap", pos = Geom:new{ x = math.floor(rx * W), y = math.floor(ry * H), w = 0, h = 0 },
+        time = require("ui/time").now() }))
+end
+local before
+local function corners(name)
+    light(name .. ", top left", function() tapAt(0.05, 0.02) end, "Frontlight 30")
+    step(1, function() on = false end)
+    step(0.5, function() before = G_reader_settings:isTrue("night_mode") tapAt(0.96, 0.02) end)
+    step(0.12, function() tapAt(0.96, 0.02) end)
+    step(1.5, function()
+        check(name .. ", two taps top right: night mode", G_reader_settings:isTrue("night_mode") ~= before)
+        tapAt(0.96, 0.02)
+        UIManager:scheduleIn(0.12, function() tapAt(0.96, 0.02) end)
+    end)
+    step(2, function() check(name .. ", and back", G_reader_settings:isTrue("night_mode") == before) tapAt(0.96, 0.02) end)
+    step(1.5, function()
+        check(name .. ", one tap top right: the rotation menu", top().name ~= "bookshelf", stack())
+        UIManager:close(top())
+    end)
+end
+corners("over the book just left")
+hold("fwd")
+step(0.5, function()
+    before = rota()
+    check("a held button turns the shelf", top().name == "bookshelf" and Device.screen:getWidth() == (before % 2 == 1 and 1680 or 1264), stack() .. " " .. before)
+end)
+corners("... turned")
+step(1, function() check("still the shelf over the book", top().name == "bookshelf" and ReaderUI.instance ~= nil, stack()) end)
 run()

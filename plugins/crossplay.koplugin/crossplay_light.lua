@@ -395,6 +395,12 @@ function Light.installNotices(ui)
     local powerd = Device:getPowerDevice()
     if dl and dl.onToggleFrontlight and powerd then
         local function toggle(self)
+            -- Where the toggle came from, taken now: a Kobo fades the light and calls back about a second later, when the
+            -- gesture is over and KOReader's filter of notes (gestures: shown, "other": not) took the note for one from
+            -- nowhere and dropped it (Asir, Dec 30, on the Libra: "there's no brightness on/off indicator when I'm in a
+            -- book"). The library's corner sends the event without a gesture: the same note, so the same source.
+            local source = Notification.notify_source
+            if source == nil or source == Notification.SOURCE_OTHER then source = Notification.SOURCE_DISPATCHER end
             local cb = function()
                 local text
                 if powerd:isFrontlightOn() then
@@ -405,10 +411,10 @@ function Light.installNotices(ui)
                 else
                     text = _("Frontlight off")
                 end
-                Notification:notify(text)
+                Notification:notify(text, source)
             end
             if not powerd:toggleFrontlight(cb) then
-                Notification:notify(_("Frontlight unchanged."))
+                Notification:notify(_("Frontlight unchanged."), source)
             end
             powerd:updateResumeFrontlightState()
             return true

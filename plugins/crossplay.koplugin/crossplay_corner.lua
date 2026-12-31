@@ -403,12 +403,20 @@ local LIB_ROTATE = {
     ratio_x = 0.84, ratio_y = 0, ratio_w = 0.16, ratio_h = 0.12,
 }
 
+--- The reader under the shelf: Bookshelf keeps a book open there for a while after it was left (its "park"), and
+-- KOReader has no FileManager as long as a book is open. Nil when there is none.
+local function parkedReader()
+    local ReaderUI = package.loaded["apps/reader/readerui"]
+    local rui = ReaderUI and ReaderUI.instance
+    return rui and rui.document and rui or nil
+end
+
 --- One tap in the library's top-left corner: the front light, as the bottom-left does in a book.
 function Corner.onLightTap()
-    -- Send directly to the host when the shelf is covering FileManager.
-    local fm = require("apps/filemanager/filemanager").instance
-    if not fm then return false end
-    local ok, err = pcall(fm.handleEvent, fm, Event:new("ToggleFrontlight"))
+    -- Send directly to the host when the shelf is covering FileManager, or the book just left.
+    local host = require("apps/filemanager/filemanager").instance or parkedReader()
+    if not host then return false end
+    local ok, err = pcall(host.handleEvent, host, Event:new("ToggleFrontlight"))
     if not ok then logger.warn("CrossPlay CORNER front light failed:", err) end
     logger.info("CrossPlay CORNER library top left: front light toggled")
     return true
@@ -464,12 +472,14 @@ local function libraryOnTop()
     end
     local FM = package.loaded["apps/filemanager/filemanager"]
     local inst = FM and FM.instance
-    if not inst or not inst._crossplay_lib_installed then return nil end
+    if inst and not inst._crossplay_lib_installed then return nil end
+    -- No FileManager: the shelf may still be up, over the book just left (parkedReader).
+    if not inst and not (Corner.lib_zones and parkedReader()) then return nil end
     local stack = UIManager._window_stack
     for i = #stack, 1, -1 do
         local w = stack[i].widget
         if not w.toast then
-            if w == inst or (w.name == "bookshelf" and w.onSetRotationMode) then return w end
+            if (inst and w == inst) or (w.name == "bookshelf" and w.onSetRotationMode) then return w end
             return nil
         end
     end
@@ -537,6 +547,17 @@ function Corner.onBookshelfStartMenuTap(menu, bw, pos)
     return false
 end
 
+--- Is the tap in this library corner? The zones belong to the FileManager and turn with it; over a book just left there
+-- is none, and the screen may have been turned since: then by the same shares of the screen as it is now.
+local function inCorner(zone, at, ges)
+    local FM = package.loaded["apps/filemanager/filemanager"]
+    if FM and FM.instance then return zone ~= nil and zone.gs_range:match(ges) and true or false end
+    local Screen = require("device").screen
+    local w, h = Screen:getWidth(), Screen:getHeight()
+    local x, y = ges.pos.x, ges.pos.y
+    return x >= at.ratio_x * w and x <= (at.ratio_x + at.ratio_w) * w and y >= at.ratio_y * h and y <= (at.ratio_y + at.ratio_h) * h
+end
+
 --- Takes the two library corner taps before the widget stack can (once): the "corners" stage of CrossPlay's input
 -- router (crossplay_input.lua), which runs after the lock and the power key and before button shortcuts.
 function Corner.installTapHook()
@@ -555,11 +576,11 @@ function Corner.installTapHook()
             end
             local lib = type(ges) == "table" and ges.ges == "tap" and ges.pos and libraryOnTop()
             if lib and not Corner.onShelfTabs(lib, ges.pos) then
-                if zones.light and zones.light.gs_range:match(ges) then
+                if inCorner(zones.light, LIB_LIGHT, ges) then
                     Corner.onLightTap()
                     return true
                 end
-                if zones.rotate and zones.rotate.gs_range:match(ges) then
+                if inCorner(zones.rotate, LIB_ROTATE, ges) then
                     Corner.onLibraryTap(ges)
                     return true
                 end
