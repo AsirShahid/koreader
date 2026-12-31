@@ -56,6 +56,13 @@ def article(name, ident, sections, paras, terms):
             z.writestr(f, b)
 article("Fixture article one", "amboss-A1-r1", 6, 40, 160)
 article("Fixture article two", "amboss-A2-r1", 2, 12, 40)
+out = out.replace("/Unit 1", "/Unit 1 class cut")
+os.makedirs(out)
+for n, r in (("one", "r1"), ("one", "r2"), ("three", "r1")):
+    article("Cut of " + n, "amboss-A-cut-" + r, 1, 4, 4)
+    if r == "r2":
+        os.rename(os.path.join(out, "Cut of one--r1.epub"), os.path.join(out, "Cut of one--r2.epub"))
+        article("Cut of one", "amboss-A-cut-r1", 1, 4, 4)
 EOF
 EXTRA="$TP/kinda.koplugin $TP/bookshelf.koplugin"
 D0=${AMBOSSPROGRESS_DISPLAY:-941}

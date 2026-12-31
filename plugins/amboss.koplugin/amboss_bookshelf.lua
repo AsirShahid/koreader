@@ -337,6 +337,9 @@ local function makeBookRecord(meta, lecture_ctx)
 
     local status = (info and info.status) or meta.read_status or "unread"
     local pct = (info and info.percent) or tonumber(meta.percent_read) or 0
+    -- A class cut whose full article is finished counts as read; the cut's own file is left alone.
+    local by_full = meta.full_finished and status ~= "finished"
+    if by_full then status, pct = "finished", 1 end
     local fp = on_disk and local_path or (BS.REMOTE_PREFIX .. "book/" .. tostring(meta.book_id or meta.eid or meta.title))
 
     local cover = meta.book_id and Store.studyCover(meta.book_id)
@@ -374,7 +377,7 @@ local function makeBookRecord(meta, lecture_ctx)
         book_pct = pct,
         percent_finished = pct,
         status = status,
-        raw_status = info and info.raw_status,
+        raw_status = not by_full and info and info.raw_status or nil,
         read_status = status,
         format = "EPUB",
         pose_key = meta.book_id or meta.eid or fp,
@@ -467,9 +470,42 @@ local function continueReading(plan, records, order)
     return out
 end
 
+-- Which class cuts are read because the full article is finished (Asir, Dec 30: "If I read an uncut document but
+-- not the cut one, the cut one should still be marked read"). Never the other way round: the cut leaves text out.
+-- Finished on this reader, or on the other one (the plan). Answers for a plan entry, or for a cut's path: an
+-- earlier edition kept on the reader is no longer in the plan.
+local function fullFinishedLookup(plan)
+    local articles = plan.articles or {}
+    local in_plan, cut_of_path, known = {}, {}, {}
+    for _, group in ipairs({ "all_sessions", "this_week" }) do
+        for _, session in ipairs(plan[group] or {}) do
+            for _, m in ipairs(session.matches or {}) do
+                if m.eid and not m.class_cut_of and m.read_status == "finished" then in_plan[m.eid] = true end
+            end
+        end
+    end
+    local function base(rel) return type(rel) == "string" and rel:gsub("%-%-r%d+%.epub$", "") or nil end
+    for _, art in pairs(articles) do
+        if type(art) == "table" and art.class_cut_of and art.relpath then
+            cut_of_path[base(art.relpath)] = art.class_cut_of
+        end
+    end
+    return function(cut_of, rel)
+        local eid = cut_of or cut_of_path[base(rel) or ""]
+        if not eid then return false end
+        if known[eid] == nil then
+            local rel_full = type(articles[eid]) == "table" and articles[eid].relpath
+            known[eid] = in_plan[eid] or (type(rel_full) == "string" and rel_full ~= ""
+                and Store.inspectLocalBook(Store.booksDir() .. "/" .. rel_full).status == "finished") or false
+        end
+        return known[eid]
+    end
+end
+
 local function buildLevelItems(drill)
     local plan = Store.loadPlan()
     local articles = plan.articles or {}
+    local fullFinished = fullFinishedLookup(plan)
 
     -- Build a combined view of plan articles + any local EPUBs on disk
     local all_records_by_rel = {}
@@ -486,6 +522,7 @@ local function buildLevelItems(drill)
                 bytes = art.bytes,
                 revision = art.revision,
                 delivered = art.delivered,
+                full_finished = art.class_cut_of and fullFinished(art.class_cut_of),
             })
             all_records[#all_records + 1] = rec
             if art.relpath then all_records_by_rel[art.relpath] = rec end
@@ -495,7 +532,7 @@ local function buildLevelItems(drill)
         local rel = Store.relPath(full)
         if not rel:match("^AMBOSS/Review/") and not Store.isRadRel(rel) and not all_records_by_rel[rel] then
             local title = (full:match("([^/]+)%-%-r%d+%.epub$") or full:match("([^/]+)%.epub$") or full)
-            local rec = makeBookRecord({ title = title, relpath = rel })
+            local rec = makeBookRecord({ title = title, relpath = rel, full_finished = fullFinished(nil, rel) })
             all_records[#all_records + 1] = rec
             all_records_by_rel[rel] = rec
         end
@@ -522,6 +559,7 @@ local function buildLevelItems(drill)
                     delivered = (m.delivered ~= nil) and m.delivered or art.delivered,
                     read_status = m.read_status,
                     percent_read = m.percent_read,
+                    full_finished = m.class_cut_of and fullFinished(m.class_cut_of),
                 }, {
                     lecture_id = sess.lecture_id,
                     tentative = m.tentative,
@@ -773,6 +811,7 @@ local function buildLevelItems(drill)
 
     return withBulkTile(all_records, "all", 2)
 end
+BS.levelItems = buildLevelItems -- for the tests
 
 --- Summary string for the Bookshelf micro-module card ("3 of 5 read for Dec 14 · Gouty Arthritis").
 function BS.nextDueSummary()

@@ -92,6 +92,7 @@ local function run(i)
 end
 
 local GROUP = "BMD · Unit 1"
+local CUTS = "Unit 1 class cut"
 local ONE, TWO = "Fixture article one", "Fixture article two"
 local MARKED = "the afternoon light moved slowly"
 local BS, Store, shelf
@@ -117,6 +118,22 @@ local function queued(title)
     for _k, b in pairs(type(q.books) == "table" and q.books or {}) do
         if type(b) == "table" and tostring(b.path):find(title, 1, true) then return b end
     end
+end
+-- Every article the AMBOSS tab knows, as its lists would show it.
+local function allRecords() return BS.levelItems({ kind = "all" }) end -- falls through to every record
+local function cutPath(file) return Store.booksDir() .. "/AMBOSS/BMD/" .. CUTS .. "/" .. file end
+local function cutsByPath()
+    local out = {}
+    for _i, r in ipairs(allRecords()) do
+        local file = tostring(r.relpath):match("class cut/([^/]+)$")
+        if file then out[file] = r.status end
+    end
+    return out
+end
+local function allByTitle()
+    local out = {}
+    for _i, r in ipairs(allRecords()) do if r.title then out[r.title] = r.status end end
+    return out
 end
 local function near(a, b) return math.abs((tonumber(a) or -1) - b) < 0.011 end
 -- The pages of the article itself (flow 0), in order.
@@ -177,6 +194,12 @@ step(5, function()
         articles["A" .. i] = { title = title, course = "BMD", block = "Unit 1", book_id = "amboss-A" .. i .. "-r1",
             relpath = "AMBOSS/BMD/Unit 1/" .. title .. "--r1.epub", revision = 1, delivered = true }
     end
+    -- Their class cuts, on the reader and never opened: of article one, and of an article nobody has read.
+    for _i, n in ipairs({ "one", "three" }) do
+        local id = n == "one" and "A1" or "A3"
+        articles[id .. "-cut"] = { title = "Cut of " .. n, course = "BMD", block = CUTS, class_cut_of = id, delivered = true,
+            book_id = "amboss-" .. id .. "-cut-r2", relpath = "AMBOSS/BMD/" .. CUTS .. "/Cut of " .. n .. (n == "one" and "--r2.epub" or "--r1.epub") }
+    end
     Store.savePlan({ v = 1, generated_at = os.time(), this_week = {}, completed_sessions = {}, all_sessions = {},
         articles = articles, review_books = {} })
     check("both articles are on the Verta", lfs.attributes(pathOf(ONE), "mode") == "file" and lfs.attributes(pathOf(TWO), "mode") == "file", pathOf(ONE))
@@ -211,6 +234,8 @@ step(2.5, function()
     local a, b = itemNamed(shelf, ONE), itemNamed(shelf, TWO)
     check("the group's list: both articles, unread", depth(shelf) == 2 and a and b and a.status == "unread" and b.status == "unread"
         and (a.book_pct or 0) == 0, tostring(a and a.status) .. " / " .. tostring(b and b.status))
+    local cuts = cutsByPath()
+    check("[cut] the cut of an unread article is unread", cuts["Cut of one--r2.epub"] == "unread", tostring(cuts["Cut of one--r2.epub"]))
     openFromList(ONE)
 end)
 
@@ -439,6 +464,33 @@ step(1, function()
         and (tonumber(q.percent_read) or 0) >= 0.98, tostring(q and q.status) .. " " .. tostring(q and q.percent_read))
     local one = itemNamed(shelf, ONE)
     check("[buttons] article one is as it was: finished", one ~= nil and one.status == "finished", tostring(one and one.status))
+end)
+
+-- 6. The class cut of a finished article counts as read (Asir, Dec 30); an article's own status is never changed by its cut.
+step(1, function()
+    local cuts = cutsByPath()
+    check("[cut] article one finished: its unopened cut is finished", cuts["Cut of one--r2.epub"] == "finished", tostring(cuts["Cut of one--r2.epub"]))
+    check("[cut] ... and so is the earlier edition kept on the reader", cuts["Cut of one--r1.epub"] == "finished", tostring(cuts["Cut of one--r1.epub"]))
+    check("[cut] the cut of an unread article stays unread", cuts["Cut of three--r1.epub"] == "unread", tostring(cuts["Cut of three--r1.epub"]))
+    check("[cut] nothing is written for the cut itself", not DocSettings:hasSidecarFile(cutPath("Cut of one--r2.epub")))
+    -- Finished on the other reader: only the plan knows.
+    local plan = Store.loadPlan()
+    plan.all_sessions = { { lecture_id = "L", course = "BMD", block = "Unit 1", date = "2026-12-10", title = "Lecture",
+        matches = { { eid = "A3", book_id = "amboss-A3-r1", read_status = "finished", percent_read = 1 } } } }
+    Store.savePlan(plan)
+    cuts = cutsByPath()
+    check("[cut] full article finished on the other reader: its cut too", cuts["Cut of three--r1.epub"] == "finished", tostring(cuts["Cut of three--r1.epub"]))
+    -- The cut read, the full article not.
+    plan.all_sessions[1].matches[1].read_status = "unread"
+    Store.savePlan(plan)
+    local ds = DocSettings:open(cutPath("Cut of three--r1.epub"))
+    ds:saveSetting("summary", { status = "complete" }); ds:flush()
+    plan.articles.A3 = { title = "Fixture article three", course = "BMD", block = "Unit 1", book_id = "amboss-A3-r1",
+        relpath = "AMBOSS/BMD/Unit 1/Fixture article three--r1.epub", delivered = true }
+    Store.savePlan(plan)
+    local all = allByTitle()
+    check("[cut] a finished cut does not finish the full article", all["Cut of three"] == "finished" and all["Fixture article three"] == "unread",
+        tostring(all["Cut of three"]) .. " / " .. tostring(all["Fixture article three"]))
 end)
 
 run(1)
