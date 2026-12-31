@@ -2,6 +2,7 @@
 -- next update/sync"). The server lists copies it withdrew in plan.withdrawn (e.g. the 14 duplicate revisions
 -- of Dec 16); Store.removeWithdrawnCopies, run at the end of every AMBOSS sync, deletes a listed file only when
 -- it is exactly the withdrawn copy, not open, never opened (no sidecar) and not a current plan path.
+-- Dec 31: an opened class cut gives way to its new edition; its place and finished mark move, highlights keep it.
 -- Run: tools/crossplay/headless/run.sh tools/crossplay/headless/amboss_withdrawn_test.lua SHOTS 90
 local UIManager = require("ui/uimanager")
 local DataStorage = require("datastorage")
@@ -123,6 +124,55 @@ UIManager:scheduleIn(2, function()
         -- No withdrawn list (old server / normal plan): nothing happens.
         local res3 = Store.removeWithdrawnCopies({ articles = {} })
         check("plan without withdrawn: no-op", #res3.removed == 0 and #res3.kept == 0)
+
+        -- Class cuts Asir opened (Dec 31).
+        local C, B = "AMBOSS/PHD/Unit 1 class cut/", "AMBOSS/BMD/Unit 1 class cut/"
+        local cplan = { articles = {}, withdrawn = {} }
+        local function cut(eid, over)
+            local o = over or {}
+            local old, new = (o.old_dir or C) .. eid .. "--r1.epub", C .. eid .. "--r3.epub"
+            write(books .. "/" .. old, "old cut " .. eid)
+            if not o.no_new then write(books .. "/" .. new, "new cut " .. eid) end
+            local d = DocSettings:open(books .. "/" .. old)
+            d:saveSetting("percent_finished", o.pct or 0.33)
+            d:saveSetting("last_xpointer", "/body/DocFragment[3]/body/p[2]/text().0")
+            d:saveSetting("summary", { status = o.status or "reading" })
+            if o.annotations then d:saveSetting("annotations", o.annotations) end
+            d:flush()
+            cplan.articles[eid .. "-cut"] = { relpath = new, class_cut_of = eid, book_id = "amboss-" .. eid .. "-cut-r3" }
+            cplan.withdrawn[#cplan.withdrawn + 1] = { book_id = "amboss-" .. eid .. "-cut-r1", path = old,
+                sha256 = o.sha or BookSync.fileSha256(books .. "/" .. old), bytes = 0 }
+            return books .. "/" .. old, books .. "/" .. new
+        end
+        local r_old, r_new = cut("Read", { old_dir = B })
+        local f_old, f_new = cut("-Fin", { status = "complete", pct = 1 })
+        local h_old = cut("High", { annotations = { { text = "mine", page = 1 } } })
+        local n_old = cut("Late", { no_new = true })
+        local x_old = cut("Other", { sha = string.rep("b", 64) })
+        local s_old, s_new = cut("Seen")
+        local sd = DocSettings:open(s_new); sd:saveSetting("percent_finished", 0.8); sd:flush()
+        local ReadHistory = require("readhistory")
+        ReadHistory:addItem(r_old, os.time())
+        local cres = Store.removeWithdrawnCopies(cplan, { open_file = false })
+        local why = {}
+        for _i, k in ipairs(cres.kept) do why[k.book_id] = k.reason end
+        check("[cut] six opened cuts: three replaced, three kept", #cres.removed == 3 and #cres.kept == 3,
+            #cres.removed .. "/" .. #cres.kept)
+        check("[cut] opened cut and its sidecar gone", not exists(r_old) and not DocSettings:hasSidecarFile(r_old))
+        local nd = DocSettings:open(r_new)
+        check("[cut] its place is in the new edition, across folders", nd:readSetting("percent_finished") == 0.33
+            and (nd:readSetting("last_xpointer") or ""):match("p%[2%]") ~= nil)
+        check("[cut] a finished cut stays finished", not exists(f_old) and Store.inspectLocalBook(f_new).status == "finished")
+        check("[cut] highlights keep the old copy", exists(h_old) and DocSettings:hasSidecarFile(h_old)
+            and (why["amboss-High-cut-r1"] or ""):match("highlights") ~= nil, why["amboss-High-cut-r1"])
+        check("[cut] kept until the new edition is here", exists(n_old) and (why["amboss-Late-cut-r1"] or ""):match("not on this reader") ~= nil)
+        check("[cut] a different file at the path is kept", exists(x_old))
+        check("[cut] a new edition already opened keeps its own place", not exists(s_old)
+            and DocSettings:open(s_new):readSetting("percent_finished") == 0.8)
+        Store.savePlan(cplan)
+        Store.followReplacedCuts()
+        check("[cut] history follows to the new edition", ReadHistory:getIndexByFile(r_new) ~= nil
+            and ReadHistory:getIndexByFile(r_old) == nil)
 
         -- Through syncWithServer, as on the reader (the Delta book is no longer open).
         write(books .. "/" .. files.dup, content.dup)

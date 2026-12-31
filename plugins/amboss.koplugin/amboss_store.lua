@@ -643,15 +643,72 @@ local function currentOpenFile()
     return ui and ui.document and ui.document.file or nil
 end
 
+-- The current edition of a withdrawn class cut (book id amboss-<eid>-cut-rN), as a path under the books folder;
+-- nil for any other book. By id, not by path: a cut can move to the other course's folder.
+local function currentCutRel(plan, book_id)
+    local eid = tostring(book_id or ""):match("^amboss%-(.+%-cut)%-r%d+$")
+    local art = eid and type(plan.articles) == "table" and plan.articles[eid]
+    return type(art) == "table" and art.class_cut_of and type(art.relpath) == "string" and art.relpath or nil
+end
+
+-- An opened class cut gives way to its new edition (Asir, Dec 31: "We can replace the old copies that I opened with
+-- the new ones"). The place and the finished mark go to the new copy unless it was opened already.
+-- @treturn string|nil why the old copy has to stay; nil when it may be deleted
+local function handOverCut(full, new_full)
+    if not new_full or lfs.attributes(new_full, "mode") ~= "file" then
+        return "opened, and the new edition is not on this reader yet"
+    end
+    local old = DocSettings:open(full)
+    for _i, key in ipairs({ "annotations", "bookmarks", "highlight" }) do
+        local v = old:readSetting(key)
+        if type(v) == "table" and next(v) ~= nil then return "has highlights, notes or bookmarks" end
+    end
+    if not DocSettings:hasSidecarFile(new_full) then
+        local new = DocSettings:open(new_full)
+        for _i, key in ipairs({ "summary", "percent_finished", "last_xpointer" }) do
+            local v = old:readSetting(key)
+            if v ~= nil then new:saveSetting(key, v) end
+        end
+        new:flush()
+        if not DocSettings:hasSidecarFile(new_full) then return "could not carry the place over" end
+    end
+    return nil
+end
+
+--- History and collections follow a replaced class cut to its new edition. For KOReader's own process: a sync runs
+-- in a subprocess, whose copy of the history is lost.
+function Store.followReplacedCuts()
+    local plan = Store.loadPlan()
+    if type(plan) ~= "table" or type(plan.withdrawn) ~= "table" then return end
+    local ReadHistory, ReadCollection = require("readhistory"), require("readcollection")
+    for _i, w in ipairs(plan.withdrawn) do
+        local rel = type(w) == "table" and type(w.path) == "string" and currentCutRel(plan, w.book_id)
+        if rel and rel ~= w.path then
+            local old, new = Store.booksDir() .. "/" .. w.path, Store.booksDir() .. "/" .. rel
+            if lfs.attributes(old, "mode") == nil and lfs.attributes(new, "mode") == "file" then
+                local at = ReadHistory:getIndexByFile(old)
+                if at and ReadHistory:getIndexByFile(new) then
+                    ReadHistory:removeItem(ReadHistory.hist[at], at)
+                elseif at then
+                    ReadHistory:updateItem(old, new)
+                end
+                ReadCollection:updateItem(old, new)
+                if G_reader_settings:readSetting("lastfile") == old then G_reader_settings:saveSetting("lastfile", new) end
+            end
+        end
+    end
+end
+
 --- Removes AMBOSS copies the server has withdrawn (plan.withdrawn: { {book_id, path, sha256, bytes}, ... }),
--- e.g. a duplicate revision delivered by mistake. Never touches anything with reading state. A listed file is
+-- e.g. a duplicate revision delivered by mistake. Of what was opened, only a class cut goes (handOverCut). A listed file is
 -- deleted only when all hold:
 --   * its path is a FAT-safe .epub under AMBOSS/ and the plan does not list that path as a current article or
 --     review book;
 --   * its size and SHA-256 are exactly the withdrawn copy's (a different file at that path is left alone);
 --   * it is not the open book;
 --   * KOReader has no sidecar for it (never opened: no highlights, notes, bookmarks or position). The .sdr rule
---     above stays: a copy that has a sidecar is kept and reported, never deleted.
+--     above stays: a copy that has a sidecar is kept and reported, never deleted. The exception is a class cut
+--     without highlights, notes or bookmarks whose new edition is on the reader.
 -- opts (optional): open_file (default ReaderUI's open book), hash_fn (default crossplay_booksync.fileSha256).
 -- @treturn table { removed = { book_id, ... }, kept = { { book_id = , reason = } }, absent = n }
 function Store.removeWithdrawnCopies(plan, opts)
@@ -687,22 +744,31 @@ function Store.removeWithdrawnCopies(plan, opts)
         else
             local full = bdir .. "/" .. rel
             local attr = lfs.attributes(full)
+            local new_rel = currentCutRel(plan, entry.book_id)
+            local opened = DocSettings:hasSidecarFile(full)
             if not (attr and attr.mode == "file") then
                 out.absent = out.absent + 1
             elseif open_real and (ffiUtil.realpath(full) or full) == open_real then
                 reason = "open"
-            elseif DocSettings:hasSidecarFile(full) then
+            elseif opened and not new_rel then
                 reason = "has reading state (opened on this reader)"
             elseif tonumber(entry.bytes) and tonumber(entry.bytes) > 0 and attr.size ~= tonumber(entry.bytes) then
                 reason = "a different file is at this path"
             elseif BookSync.normalizeSha(hash_fn(full)) ~= want then
                 reason = "a different file is at this path"
             else
-                local ok, err = os.remove(full)
+                local ok, err
+                if opened then
+                    local okh, why = pcall(handOverCut, full, new_rel and (bdir .. "/" .. new_rel))
+                    if not okh then why = "could not carry the place over: " .. tostring(why) end
+                    reason = why
+                end
+                if not reason then ok, err = os.remove(full) end
                 if ok then
+                    if opened then pcall(function() DocSettings:open(full):purge() end) end
                     out.removed[#out.removed + 1] = id
                     logger.info("AMBOSS: removed withdrawn copy " .. id)
-                else
+                elseif not reason then
                     reason = "could not delete: " .. tostring(err)
                 end
             end

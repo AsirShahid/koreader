@@ -852,6 +852,8 @@ function BS.nextDueSummary()
 end
 
 function BS.notifyChanged(ui)
+    local okf, errf = pcall(Store.followReplacedCuts)
+    if not okf then logger.warn("AMBOSS: history of replaced cuts: " .. tostring(errf)) end
     local u = ui or BS.ui
     if u and u.bookshelf and u.bookshelf.sourceChanged then
         pcall(u.bookshelf.sourceChanged, u.bookshelf, BS.SOURCE_ID)
