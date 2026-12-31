@@ -200,7 +200,7 @@ function Insider:refreshClock()
     if not r or not self.body_dimen then return self:refreshBody("fast") end
     local b = self.body_dimen
     UIManager:setDirty(self, function()
-        return "fast", Geom:new{ x = b.x + r.x, y = b.y + r.y, w = r.w, h = r.h }
+        return self:refreshMode("fast"), Geom:new{ x = b.x + r.x, y = b.y + r.y, w = r.w, h = r.h }
     end)
 end
 

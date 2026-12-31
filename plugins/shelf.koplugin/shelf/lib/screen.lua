@@ -178,8 +178,14 @@ function GameScreen:refresh(mode)
     UIManager:setDirty(self, function() return self:refreshMode(mode or "ui"), self.dimen end)
 end
 
---- Notes the refresh a paint gets (UIManager asks for it once the paint is done), for colourPainted.
+--- The refresh a paint really gets, noted for colourPainted (UIManager asks for it once the paint is done). "fast" is
+-- black and white only on the Libra Colour: a pixel that should be gray, or a colour, is left as it was. There the
+-- timers and cursors that ask for it get "ui".
 function GameScreen:refreshMode(mode)
+    if mode == "fast" then
+        local ok, Caps = pcall(require, "crossplay_device")
+        if ok and type(Caps) == "table" and Caps.has("fast_is_two_tone") then mode = "ui" end
+    end
     self._refresh_mode = mode
     return mode
 end

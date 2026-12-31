@@ -112,6 +112,13 @@ end
 
 --- Shows the latest numbers. The box keeps its size when it can; when it grows or shrinks, what is
 -- underneath is repainted too.
+--
+-- On the Verta each second's update is a "fast" refresh. On the Libra Colour that is the panel's DU mode, which drives
+-- a pixel to black or white and leaves one that should be gray as it was: the gray bar never grew, and the numbers
+-- broke up (Asir, Dec 30: "The progress bar when updating/downloading stuff doesn't work properly in my libra").
+-- "ui" there: it draws gray, does not flash, and is done well within the second.
+local function twoTone() return require("crossplay_device").has("fast_is_two_tone") end
+
 function MeterDialog:refresh()
     local before = (not self.invisible) and self:boxRegion() or nil
     self:rebuild()
@@ -120,7 +127,7 @@ function MeterDialog:refresh()
     if before and (before.w ~= after.w or before.h ~= after.h) then
         UIManager:setDirty("all", "ui", before:combine(after))
     else
-        UIManager:setDirty(self, "fast", after)
+        UIManager:setDirty(self, twoTone() and "ui" or "fast", after)
     end
 end
 

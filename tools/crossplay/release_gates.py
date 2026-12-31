@@ -70,6 +70,8 @@ def jobs():
     out.append(("headless wallpaper_sleep_test", [str(RUN), str(T / "headless/wallpaper_sleep_test.lua"), str(W / "wallpaper_sleep_test"), "260"], libra))
     # Colour in the games and apps: hues as bright as the grays, night mode, the colour refresh of what changed only,
     # and a gray screen left as it was.
+    # The download box on a panel whose "fast" refresh cannot draw gray (the Libra), kept as such a panel shows it.
+    out.append(("headless meter_panel_test", [str(RUN), str(T / "headless/meter_panel_test.lua"), str(W / "meter_panel_test"), "150"], libra))
     out.append(("shelf app_colour_ui_test", [str(RUN), str(T / "shelf/tests/app_colour_ui_test.lua"), str(W / "app_colour_ui_test"), "240"], libra))
     # Wikipedia: install over a local fake pack host (port 18118), the sizes between the essentials and everything
     # in portrait and turned, search, the held backspace, an article kept in place across a turn and a text size.
