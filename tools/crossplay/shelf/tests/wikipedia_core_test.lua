@@ -709,11 +709,15 @@ do
     T.eq(job.blocks_done, 0, "nothing was kept")
     T.ok(P.fileSize(CARD .. "/wikipedia/fetched/" .. KEY .. "/0/11.blk") == nil, "and no block file was written")
 
-    -- Stop keeps what arrived; a new start fetches only the rest.
+    -- Stop keeps what arrived; a new start fetches only the rest. The first step writes all its request brought,
+    -- however slow the machine is (a slow one ran out of the slice after one block, and the rest took two requests).
     fresh()
     inst = fakeInstaller({ chunk = 2 * 1024 * 1024 })
     job = assert(inst:start(m, I.MEDICINE, ""))
+    local slice = I.SLICE_S
+    I.SLICE_S = 60
     T.eq(job:step(), "working", "the first request is made")
+    I.SLICE_S = slice
     local first_done = job.blocks_done
     T.ok(first_done > 0 and first_done < 7, "it kept the blocks of one part (" .. first_done .. ")")
     job:stop()
