@@ -38,6 +38,24 @@ function M.rowState(row, fresh)
     return "done"
 end
 
+--- True when a finished row still lacks the cover the book card needs: none was looked for (a read without cover_specs
+--- takes the text only), or the one kept is under 80% of the size asked for (Bookshelf's own tolerance).
+function M.coverShort(row, specs)
+    if not (row and specs) or row.unsupported or row.ignore_cover then return false end
+    if row.cover_fetched ~= "Y" then return true end
+    if row.has_cover ~= "Y" then return false end -- the file has none
+    local have_w, have_h = tonumber(row.cover_w), tonumber(row.cover_h)
+    local w, h = tostring(row.cover_sizetag or ""):match("(%d+)x(%d+)")
+    w, h = tonumber(w), tonumber(h)
+    if not (have_w and have_h and w and h) or w == 0 or h == 0 then return false end
+    local scale = math.min(1, specs.max_cover_w / w, specs.max_cover_h / h)
+    return have_w < w * scale * 0.8 or have_h < h * scale * 0.8
+end
+
+--- Cover sizes wanted with the read (path -> cover_specs): the open book's, for the home screen's card. In memory only;
+--- after a restart the book is read for its text and Bookshelf fetches the cover, as before.
+M.covers = {}
+
 --- Adds paths to a ledger table (path -> times queued), keeping counts already there. Returns how many were new.
 function M.merge(ledger, paths)
     local n = 0
@@ -59,8 +77,11 @@ function M.plan(ledger, getRow, exists)
         if not exists(fp) then
             p.gone[#p.gone + 1] = fp
         else
-            local st = M.rowState(getRow(fp), true)
-            if st == "done" then
+            local row = getRow(fp)
+            local st = M.rowState(row, true)
+            if st == "done" and M.coverShort(row, M.covers[fp]) and (tonumber(tries) or 0) < M.MAX_TRIES then
+                p.todo[#p.todo + 1] = fp
+            elseif st == "done" then
                 p.done = p.done + 1
             elseif st == "bad" then
                 p.bad[#p.bad + 1] = fp
@@ -238,6 +259,7 @@ function M.run(env)
         local waited = env.now()
         local function poll()
             M._timer = nil
+            if env.reap then pcall(env.reap) end
             local ok, busy = pcall(env.bim.isExtractingInBackground, env.bim)
             if ok and busy and env.now() - waited < M.MAX_WAIT_S then
                 return schedule(env, M.POLL_S, poll)
@@ -259,6 +281,9 @@ function M.run(env)
         -- Finished, gone or bad paths leave the ledger.
         local keep = {}
         for _i, fp in ipairs(p.todo) do keep[fp] = ledger[fp] end
+        for fp in pairs(M.covers) do
+            if keep[fp] == nil then M.covers[fp] = nil end
+        end
         for _i, fp in ipairs(p.given_up) do
             env.log("CrossPlay REINDEX: gave up on " .. fp .. " (no finished read after "
                 .. M.MAX_TRIES .. " tries)")
@@ -275,7 +300,7 @@ function M.run(env)
         local files = {}
         for _i, fp in ipairs(p.todo) do
             keep[fp] = (tonumber(keep[fp]) or 0) + 1
-            files[#files + 1] = { filepath = fp }
+            files[#files + 1] = { filepath = fp, cover_specs = M.covers[fp] }
         end
         store(env.settings, keep)
         rounds = rounds + 1

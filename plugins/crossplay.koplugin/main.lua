@@ -551,11 +551,56 @@ function CrossPlay:reindexOpened()
     local env = self:reindexEnv()
     if not env or not env.isBook(fp) then return false end
     local ok, row = pcall(env.bim.getBookInfo, env.bim, fp, false)
-    local state = Reindex.rowState(ok and row or nil, true)
-    if state ~= "missing" and state ~= "cut" then return false end
-    logger.info("CrossPlay REINDEX: the open book has no book info yet; queued")
+    row = ok and row or nil
+    local state = Reindex.rowState(row, true)
+    -- With its cover, at the size of the home screen's card: a text-only read left the card without one until
+    -- Bookshelf had read the book a second time (Asir, Dec 30: "Took some time for the cover to load").
+    local specs = self:cardCoverSpecs()
+    if state == "missing" or state == "cut" then
+        logger.info("CrossPlay REINDEX: the open book has no book info yet; queued")
+    elseif state == "done" and Reindex.coverShort(row, specs) then
+        logger.info("CrossPlay REINDEX: the open book has no cover for the home screen's card yet; queued")
+    else
+        return false
+    end
+    Reindex.covers[fp] = specs
     Reindex.add(env, { fp })
     return true
+end
+
+--- The size of the cover on the home screen's book card, as BookInfoManager's cover_specs; nil without Bookshelf.
+--- The shelf under the book knows it; without one, the widest Bookshelf allows upright (HERO_COVER_MAX_FRAC).
+function CrossPlay:cardCoverSpecs()
+    if not (self.ui and self.ui.bookshelf) and type(package.loaded["lib/bookshelf_widget"]) ~= "table" then return nil end
+    for _i, e in ipairs(UIManager._window_stack or {}) do
+        local d = e.widget.name == "bookshelf" and e.widget._hero_dims
+        local w, h = d and tonumber(d.hero_cover_w), d and tonumber(d.hero_cover_h)
+        if w and h and w > 0 and h > 0 then return { max_cover_w = w, max_cover_h = h } end
+    end
+    local screen = require("device").screen
+    local w = math.floor(math.min(screen:getWidth(), screen:getHeight()) * 0.58)
+    return { max_cover_w = w, max_cover_h = math.floor(w * 1.5) }
+end
+
+--- KOReader looks for finished background reads every 10 s only. Until then a read counts as running, and Bookshelf
+--- starts none of its own (covers). Takes the finished ones off the list now; its own timer finds the rest.
+function CrossPlay.reapReads(BIM, isDone)
+    local pids = BIM.subprocesses_pids
+    if type(pids) ~= "table" or #pids == 0 then return 0 end
+    isDone = isDone or require("ffi/util").isSubProcessDone
+    local n = 0
+    for i = #pids, 1, -1 do
+        if isDone(pids[i]) then
+            table.remove(pids, i)
+            UIManager:allowStandby() -- one prevent per read (extractInBackground)
+            n = n + 1
+        end
+    end
+    if #pids == 0 and BIM.delayed_cleanup then
+        BIM.delayed_cleanup = false
+        BIM:cleanUp()
+    end
+    return n
 end
 
 --- What crossplay_reindex.lua needs from KOReader, Bookshelf and this plugin.
@@ -568,6 +613,7 @@ function CrossPlay:reindexEnv()
         bim = BIM,
         books_dir = self.settings.books_dir,
         now = os.time,
+        reap = function() return CrossPlay.reapReads(BIM) end,
         log = function(msg) logger.info(msg) end,
         exists = function(fp) return lfs.attributes(fp, "mode") == "file" end,
         attr = function(fp) return lfs.attributes(fp, "mode") end,

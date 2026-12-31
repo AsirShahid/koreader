@@ -237,5 +237,49 @@ check("check line format, names sorted, | and = escaped", line == "CrossPlay LIB
     .. " folder, 3 read, 2 unread, 1 unreadable; series: A/B-C=1|Discworld=2", line)
 check("no books folder: no check", Reindex.census({ log = function() end }) == nil)
 
+-- The open book is read with its cover (Asir, Dec 30: "Took some time for the cover to load").
+local specs = { max_cover_w = 500, max_cover_h = 750 }
+local function r(t) t.in_progress = 0; return t end
+check("cover: never looked for is short", Reindex.coverShort(r{}, specs) == true)
+check("cover: the file has none is not short", Reindex.coverShort(r{ cover_fetched = "Y" }, specs) == false)
+check("cover: a list-row thumbnail is short", Reindex.coverShort(r{ cover_fetched = "Y", has_cover = "Y",
+    cover_w = 87, cover_h = 131, cover_sizetag = "1000x1500" }, specs) == true)
+check("cover: 80% of the card is enough", Reindex.coverShort(r{ cover_fetched = "Y", has_cover = "Y",
+    cover_w = 410, cover_h = 615, cover_sizetag = "1000x1500" }, specs) == false)
+check("cover: a small original is not short", Reindex.coverShort(r{ cover_fetched = "Y", has_cover = "Y",
+    cover_w = 100, cover_h = 150, cover_sizetag = "100x150" }, specs) == false)
+check("cover: none asked for, never short", Reindex.coverShort(r{}, nil) == false)
+bimrows, extract_calls, logs = { ["/lib/text.epub"] = { in_progress = 0 } }, 0, {}
+local asked, reaped = {}, 0
+bim.extractInBackground = function(_self, files)
+    extract_calls = extract_calls + 1
+    for _i, f in ipairs(files) do
+        asked[f.filepath] = f.cover_specs or false
+        bimrows[f.filepath] = { in_progress = 0, cover_fetched = f.cover_specs and "Y" or nil }
+    end
+    our_job = nil
+    return true
+end
+env.reap = function() reaped = reaped + 1 end
+Reindex.covers["/lib/text.epub"] = specs
+Reindex.add(env, { "/lib/text.epub", "/lib/other.epub" })
+tick()
+check("a text-only row is read again with the cover", asked["/lib/text.epub"] == specs)
+check("a book not opened is read for its text only", asked["/lib/other.epub"] == false)
+check("one pass, ledger and cover list empty", extract_calls == 1 and store[Reindex.KEY] == nil
+    and next(Reindex.covers) == nil, extract_calls)
+check("finished reads are taken off KOReader's list", reaped > 0)
+bimrows, extract_calls = {}, 0
+bim.extractInBackground = function(_self, files)
+    extract_calls = extract_calls + 1
+    for _i, f in ipairs(files) do bimrows[f.filepath] = { in_progress = 0 } end
+    return true
+end
+Reindex.covers["/lib/stuck.epub"] = specs
+Reindex.add(env, { "/lib/stuck.epub" })
+tick()
+check("a cover that never comes ends after MAX_TRIES", extract_calls == Reindex.MAX_TRIES and Reindex.idle()
+    and store[Reindex.KEY] == nil, extract_calls)
+
 io.stderr:write(string.format("reindex_core_test: %d passed, %d failed\n", passed, failed))
 os.exit(failed == 0 and 0 or 1)

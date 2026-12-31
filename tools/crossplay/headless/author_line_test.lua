@@ -13,7 +13,7 @@ local Reindex = require("crossplay_reindex")
 local Screen = require("device").screen
 local shots = os.getenv("KO_SHOTS")
 local article, novel = os.getenv("AUTHORLINE_ARTICLE"), os.getenv("AUTHORLINE_NOVEL")
-
+local synced = os.getenv("AUTHORLINE_SYNCED") -- read for its text only, as the sweep after a sync does
 local failed = 0
 local function check(name, ok, extra)
     io.stderr:write(string.format("CHECK %-74s %s %s\n", name, ok and "PASS" or "FAIL", extra or ""))
@@ -39,6 +39,27 @@ local function pending()
     local n = 0
     for _ in pairs(G_reader_settings:readSetting(Reindex.KEY) or {}) do n = n + 1 end
     return n
+end
+
+-- Bookshelf's own reads of a book, after the fact: the card must not need one.
+local shelf_reads = {}
+local extract = BIM.extractInBackground
+BIM.extractInBackground = function(self, files)
+    if Reindex.idle() then
+        for _i, f in ipairs(files) do
+            shelf_reads[f.filepath] = true
+            io.stderr:write(string.format("SHELF READ %s %sx%s on %s, row %s\n", f.filepath:match("[^/]+$"),
+                tostring(f.cover_specs and f.cover_specs.max_cover_w), tostring(f.cover_specs and f.cover_specs.max_cover_h),
+                top(), tostring((row(f.filepath) or {}).cover_fetched)))
+        end
+    end
+    return extract(self, files)
+end
+local function coverFits(fp)
+    local s, r = shelf(), row(fp)
+    local d = s and s._hero_dims
+    return r ~= nil and d ~= nil and not Reindex.coverShort(r, { max_cover_w = d.hero_cover_w, max_cover_h = d.hero_cover_h })
+        and r.has_cover == "Y", r and (tostring(r.cover_w) .. "x" .. tostring(r.cover_h)) or "no row"
 end
 
 -- Every text the book card draws.
@@ -95,6 +116,8 @@ step(8, function()
     check("opened, it was read in the background: a finished row", r ~= nil and Reindex.rowState(r, true) == "done",
         r and tostring(r.in_progress) or "no row")
     check("... with the author the file names", r ~= nil and r.authors == "AMBOSS", tostring(r and r.authors))
+    check("... and its cover, at the card's size", coverFits(article))
+    check("the read is over for KOReader too, within seconds", not BIM:isExtractingInBackground() and Reindex.idle())
     tapKey("Home")
 end)
 step(0.4, function()
@@ -119,5 +142,22 @@ step(0.4, function()
     local acc = card()
     check("Home after the novel: its author at once", has(acc, "Jane Austen"), table.concat(acc, " | "):sub(1, 160))
     check("... and not the article's", not has(acc, "AMBOSS"))
+    check("Bookshelf never had to read the article itself", not shelf_reads[article])
+end)
+-- A synced book: its row has the text and no cover until it is opened.
+step(2, function() extract(BIM, { { filepath = synced } }) end)
+step(12, function()
+    local r = row(synced)
+    check("the synced book has its text and no cover", r ~= nil and r.has_meta == "Y" and r.cover_fetched ~= "Y")
+    shelf_reads[synced] = nil -- the shelf may have asked for it before, on another screen
+    shelf():_launchReader(synced)
+end)
+step(8, function()
+    check("opened, its cover is there at the card's size", coverFits(synced))
+    tapKey("Home")
+end)
+step(1.5, function()
+    shot("authorline-synced-home")
+    check("home: Bookshelf did not read it again", not shelf_reads[synced] and top() == "bookshelf", top())
 end)
 run()
