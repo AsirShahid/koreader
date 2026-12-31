@@ -9,10 +9,11 @@ shelf, and on the shelf goes to its top; twice opens the last book.
 Its stage is "home" in CrossPlay's input router, after the lock and the touch switch and before the light's slides. A stroke
 is Home when the finger
 
-  * came down in the bottom EDGE_DP of the screen (10 mm), however the reader is held, but not in the left or right eighth:
+  * came down in the bottom EDGE_DP of the screen (15 mm; 10 until Dec 31, Asir: "The swipe from the bottom can be
+    inconsistent"), however the reader is held, but not in the left or right eighth:
     those are the light's slides;
-  * went more up than sideways, from its first move on, and
-  * lifted at least a tenth of the screen higher. Any speed. Going back down before lifting calls it off.
+  * went up, and not much more sideways than up (SLANT: a thumb swings), from its first move on, and
+  * lifted at least SHARE of the screen higher. Any speed. Going back down before lifting calls it off.
 
 From the first move on nobody else gets the stroke. KOReader reports it on the way too ("pan"), and Kinda opens its page
 browser on the first of those: it still does for a stroke that begins above the edge, in the bottom fifth of a book.
@@ -23,9 +24,12 @@ screen, and everything with two fingers.
 On where the reader has no Home button (capability pair_is_home); the menu's row switches it on or off on any reader.
 ]]
 
+local logger = require("logger")
+
 local HomeSwipe = {
-    EDGE_DP = 63, -- 10 mm
-    SHARE = 0.1,  -- of the screen's height, from where it began to where it lifted
+    EDGE_DP = 95, -- 15 mm
+    SLANT = 1.5,  -- sideways over up, at most
+    SHARE = 0.08, -- of the screen's height, from where it began to where it lifted
     stroke = nil, -- the stroke going on: { from = pos, ours = boolean }
 }
 
@@ -43,14 +47,32 @@ local function begins(pos, dx, dy)
     local s = screen()
     local w, h = s:getWidth(), s:getHeight()
     return pos.y >= h - s:scaleByDPI(HomeSwipe.EDGE_DP) and pos.x >= w / 8 and pos.x < w * 7 / 8
-        and dy < 0 and math.abs(dx) <= -dy
+        and dy < 0 and math.abs(dx) <= -dy * HomeSwipe.SLANT
 end
 
 --- Whether it got there.
 local function arrived(from, to)
     if not (from and to) then return false end
     local dx, dy = to.x - from.x, to.y - from.y
-    return -dy >= HomeSwipe.SHARE * screen():getHeight() and math.abs(dx) <= -dy
+    return -dy >= HomeSwipe.SHARE * screen():getHeight() and math.abs(dx) <= -dy * HomeSwipe.SLANT
+end
+
+--- One log line for a stroke up from low on the screen that was not Home: what he sees as a swipe that did nothing is
+-- otherwise not in the log at all. Lengths in mm.
+local function logMiss(from, to, ours)
+    if not (from and to and from.x and to.x) then return end
+    local s = screen()
+    local w, h, mm = s:getWidth(), s:getHeight(), s:scaleByDPI(1000) * 160 / 25400
+    local up, side = (from.y - to.y) / mm, (to.x - from.x) / mm
+    if from.y < h * 0.75 or up < 5 then return end
+    local why = "something on the screen keeps it"
+    if from.x < w / 8 or from.x >= w * 7 / 8 then why = "began at the side (the light's)"
+    elseif from.y < h - s:scaleByDPI(HomeSwipe.EDGE_DP) then why = "began too high"
+    elseif math.abs(side) > up * HomeSwipe.SLANT then why = "too slanted"
+    elseif -(to.y - from.y) < HomeSwipe.SHARE * h then why = "too short"
+    elseif not ours then why = "first move not up, or something on the screen keeps it" end
+    logger.info(string.format("ButtonShortcuts HOME: a stroke up was not Home: %s (began %.0f mm above the edge, %d%% across; %.0f mm up, %.0f mm sideways)",
+        why, (h - from.y) / mm, math.floor(100 * from.x / w), up, side))
 end
 
 --- Looks at one gesture. Returns whether it is this stroke's (and nobody else's), and whether it ended as Home.
@@ -66,12 +88,19 @@ function HomeSwipe.take(ges, free)
         return st.ours, false
     elseif kind == "swipe" or kind == "multiswipe" or kind == "pan_release" then
         HomeSwipe.stroke = nil
-        if st then return st.ours, st.ours and arrived(st.from, kind == "pan_release" and ges.pos or ges.end_pos) end
+        if st then
+            local to = kind == "pan_release" and ges.pos or ges.end_pos
+            local home = st.ours and arrived(st.from, to)
+            if not home then logMiss(st.from, to, st.ours) end
+            return st.ours, home
+        end
         -- So quick that there was nothing on the way.
         local to = ges.end_pos
         if kind ~= "swipe" or not (ges.pos and to) then return false, false end
         local ours = begins(ges.pos, to.x - ges.pos.x, to.y - ges.pos.y) and free()
-        return ours, ours and arrived(ges.pos, to)
+        local home = ours and arrived(ges.pos, to)
+        if not home then logMiss(ges.pos, to, ours) end
+        return ours, home
     end
     -- A new touch, a tap, a hold, a second finger: whatever went on is over.
     HomeSwipe.stroke = nil

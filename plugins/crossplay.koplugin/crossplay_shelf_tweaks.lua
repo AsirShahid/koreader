@@ -407,6 +407,17 @@ function ShelfTweaks.installStartMenuMark(SM, UI)
         end
         return orig_open(...)
     end
+    -- When it was first drawn, for crossplay_corner.lua (startMenuUnseen).
+    local orig_paint = SM.paintTo
+    if type(orig_paint) == "function" then
+        SM.paintTo = function(self, ...)
+            orig_paint(self, ...)
+            if not self._crossplay_painted_at then
+                local time = require("ui/time")
+                self._crossplay_painted_at = time.monotonic()
+            end
+        end
+    end
     function SM:onCloseWidget(...)
         if not self._open_painted then
             self._open_painted = true

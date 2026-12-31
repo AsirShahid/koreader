@@ -531,8 +531,24 @@ end
 -- are Bookshelf's own rects (the hamburger, and the grid button opposite it when Full-screen button is on):
 --   * the hamburger's corner is the start menu's own close X while it is open -> close the menu;
 --   * the opposite corner is the other footer menu -> close the start menu and open it in one tap.
+-- A tap there that was made before the menu could be seen is one more try at opening it, not a wish to close it: it is
+-- taken and does nothing. While a book closes (3 s on the Libra) taps wait, and the first opened the menu and the next
+-- closed it, undrawn or just drawn (Asir, Dec 31: "As can be pressing the hamburger menu"; his log, 13:04:12 to 13:04:15,
+-- has it closed from its own button four times).
+Corner.MENU_SEEN_MS = 600 -- from the menu's first paint: the panel shows it in about 0.4 s, and nobody aims that fast
+
+function Corner.startMenuUnseen(menu)
+    if not menu._open_painted then return true end
+    local at = menu._crossplay_painted_at
+    return at ~= nil and time.to_ms(time.monotonic() - at) < Corner.MENU_SEEN_MS
+end
+
 function Corner.onBookshelfStartMenuTap(menu, bw, pos)
     if not (menu and bw and pos) then return false end
+    if tapInDimen(pos, bw._burger_dimen) and Corner.startMenuUnseen(menu) then
+        logger.info("CrossPlay CORNER bookshelf: a tap from before the start menu was drawn; it stays open")
+        return true
+    end
     if tapInDimen(pos, bw._burger_dimen) then
         menu:_close()
         logger.info("CrossPlay CORNER bookshelf: start menu closed from its own button")

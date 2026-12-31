@@ -242,6 +242,28 @@ if phase == "d" then
         { 0.25, function() pair() end },
         { 5, function()
             check("twice in an app: the last book", inBook(), stack())
+            pair()
+        end },
+        -- An unhurried second pair: its first button inside the window, its second after it (Asir, Dec 31).
+        { 3, function() check("home for the slow pair", onShelf(), stack()) pair() end },
+        { 0.3, function() press("KeyPress", "RPgFwd") end },
+        { 0.35, function()
+            check("one button of the second pair is down: still waiting", Core.home_pending == true, stack())
+            press("KeyPress", "RPgBack") press("KeyRelease", "RPgFwd") press("KeyRelease", "RPgBack")
+        end },
+        { 5, function() check("a slow second pair: the last book", inBook(), stack()) pair() end },
+        { 3, function()
+            check("home for the rocked pair", onShelf(), stack())
+            press("KeyPress", "RPgFwd") press("KeyPress", "RPgBack") press("KeyRelease", "RPgFwd")
+        end },
+        { 0.2, function()
+            press("KeyPress", "RPgFwd") press("KeyRelease", "RPgFwd") press("KeyRelease", "RPgBack")
+        end },
+        { 5, function() check("second pair with one button never let go: the last book", inBook(), stack()) pair() end },
+        { 3, function() check("home for the single pair", onShelf(), stack()) pair() end },
+        { 1, function() check("a single pair does not go on waiting", Core.home_pending == nil and onShelf(), stack()) ReaderUI:showReader(book) end },
+        { 5, function()
+            check("in the book for landscape", inBook(), stack())
             ReaderUI.instance:handleEvent(Event:new("SetRotationMode", 1))
         end },
         { 2, function() pair() end },
@@ -421,7 +443,12 @@ if phase == "e" then
             -- A thumb from the corner of the hand: an arc.
             finger({ { 0.62, 0.99 }, { 0.6, 0.93 }, { 0.56, 0.87 }, { 0.5, 0.82 }, { 0.42, 0.78 } }, 25)
         end },
-        { 3, function() check("a thumb's arc: the home screen", onShelf(), stack()) app("calculator") end },
+        { 3, function() check("a thumb's arc: the home screen", onShelf(), stack()) ReaderUI:showReader(book) end },
+        -- The strokes that did nothing before Dec 31: begun 12 mm up, and more sideways than up.
+        { 5, function() finger(line(0.5, 0.915, 0.48, 0.7, 8), 15) end },
+        { 3, function() check("begun a little higher: the home screen", onShelf(), stack()) ReaderUI:showReader(book) end },
+        { 5, function() finger(line(0.75, 0.98, 0.45, 0.8, 8), 15) end },
+        { 3, function() check("a slanted stroke: the home screen", onShelf(), stack()) app("calculator") end },
         { 1.5, function() check("an app is open", top().item_id == "calculator", stack()) up() end },
         { 2, function() check("in an app: the home screen", onShelf(), stack()) app("readingstats") end },
         { 2.5, function() check("Reading Stats is open", top().item_id == "readingstats", stack()) up() end },

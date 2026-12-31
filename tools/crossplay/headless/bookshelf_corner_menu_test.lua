@@ -241,7 +241,7 @@ end)
 -- together therefore leave a mark with no crash:
 --   * a book parked under the shelf: each tap asks for the menu once the book is closed (two tasks). The first makes
 --     the menu, the second makes another over it before any paint, sees the first one's mark, and has its modules off;
---   * no book: the first makes the menu, the second closes it from its own button before any paint. The mark stays,
+--   * no book: the first made the menu, the second closed it from its own button before any paint (until Dec 31). The mark stayed,
 --     and the next menu has its modules off.
 -- His log, Dec 26: Home in a book 18:08:45, the library is made again 18:08:50 (the parked book closed), "start menu
 -- closed from its own button" 18:08:51, Sync tapped in the menu 18:08:53. KOReader had been running since Dec 25.
@@ -317,8 +317,14 @@ step(1.2, function()
     check("quick taps: the first makes the menu, which is not drawn yet", #made == 1 and not made[1]._open_painted,
         #made .. " menu(s), painted " .. tostring(made[1] and made[1]._open_painted))
     waitingTap(x, y) -- lands on the menu's own button
-    check("quick taps: the second closes it from its own button", #startMenus() == 0
-        and has("CrossPlay CORNER bookshelf: start menu closed from its own button") ~= nil, #startMenus() .. " menu(s)")
+    check("quick taps: the second leaves it open, he has not seen it yet (Asir, Dec 31)", #startMenus() == 1
+        and has("a tap from before the start menu was drawn") ~= nil, #startMenus() .. " menu(s)")
+    UIManager:forceRePaint()
+    waitingTap(x, y)
+    check("... and so does one made while the panel was drawing it", #startMenus() == 1, #startMenus() .. " menu(s)")
+    closeMenus()
+    waitingTap(x, y) -- made again, and gone before it is drawn
+    for _k, m in ipairs(startMenus()) do m:_close() end
     check("... and no open is left marked as in progress", not Breaker.openCrashed(Store))
     check("... which the log says", has("the start menu was closed before it was drawn") ~= nil)
 end)

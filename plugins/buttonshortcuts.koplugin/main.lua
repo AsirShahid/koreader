@@ -438,6 +438,7 @@ end
 -- so a quick second press on the home screen goes to the top shelf and does not bounce straight back into the
 -- book.
 Core.DOUBLE_HOME_MS = 400 -- two Home presses closer together than this are a double press
+Core.DOUBLE_HOME_MAX_MS = 1500 -- a second press begun inside the window has this long, from the first, to finish
 Core.home_last_ms = nil -- time of a press that went to KOReader's own Home at once
 Core.home_pending = nil -- a first press whose Home waits out the window (true while it does)
 Core.home_pending_ev = nil -- the event that press carried
@@ -564,6 +565,20 @@ function Core.firePendingHome()
     Core.homeOnce(ev)
 end
 
+--- Where Home is a pair or a stroke, is the next one already on its way? One of the two buttons is down, or a finger is on
+-- the panel. The window is for its beginning: a pair takes two presses and a stroke has to be drawn, so the 0.4 s that
+-- suit a button were over before the second one counted (Asir, Dec 31: "Both together, twice Leads to just the home
+-- screen?").
+function Core.homeComing()
+    if not Core.pairIsHome() and not Core.homeSwipeOn() then return false end
+    -- By time, not by its lift: an earlier stage (the corners) may take the tap that ends a touch.
+    if Core.finger_at and nowMs() - Core.finger_at < 700 then return true end
+    for name, st in pairs(Core.down) do
+        if PAGE_DIR[name] and not st.fired and nowMs() - st.last <= STALE_MS then return true end
+    end
+    return false
+end
+
 function Core.navHome(handler, event)
     if handler ~= "onKeyPress" then
         if Core.home_nav then
@@ -610,7 +625,12 @@ function Core.navHome(handler, event)
         -- still does its Home once the window has passed.
         Core.home_pending, Core.home_pending_ev = true, event
         Core.home_nav = true
+        local began = nowMs()
         Core.home_timer = function()
+            if Core.homeComing() and nowMs() - began < Core.DOUBLE_HOME_MAX_MS then
+                UIManager:scheduleIn(0.1, Core.home_timer)
+                return
+            end
             Core.home_timer = nil
             Core.firePendingHome()
         end
@@ -1209,6 +1229,7 @@ function Core.stageHome(event, handler)
     local ges = event.args and event.args[1]
     if type(ges) ~= "table" or ges.from_focus_navigation then return false end
     if not Core.homeSwipeOn() then return false end
+    Core.finger_at = (ges.ges == "touch" or ges.ges == "pan") and nowMs() or nil
     local HomeSwipe = require("home_swipe")
     local ours, home = HomeSwipe.take(ges, function() return HomeSwipe.free(UIManager._window_stack) end)
     if home then
@@ -1626,7 +1647,8 @@ function Core.onKey(handler, event)
                 -- Dec 26: "sometimes I'll hold a next page button and orientation won't actually change ... And then
                 -- I'll need to hold it again and it'll work"; his log of Dec 22 11:31:15 and Dec 26 08:18:41).
                 if other_name ~= name and PAGE_DIR[other_name] and PAGE_DIR[other_name] ~= dir
-                        and not other.combo and not other.fired and now - other.last <= STALE_MS then
+                        and (not other.combo or (Core.home_pending and other.cs and not other.cs.pending))
+                        and not other.fired and now - other.last <= STALE_MS then
                     st.swallowed = true
                     st.combo = true
                     other.combo = true
@@ -2099,6 +2121,7 @@ function Core.reset()
     Core.menu_down_at = nil
     Core.menu_guarded = false
     Core.home_nav = nil
+    Core.finger_at = nil
     Core.dropPendingHome()
     Core.home_last_ms = nil
 end
