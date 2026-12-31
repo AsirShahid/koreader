@@ -404,7 +404,7 @@ function A.toggle(menu)
     if why then return say(why) end
     local UIManager = require("ui/uimanager")
     UIManager:show(require("ui/widget/confirmbox"):new{
-        text = _("At each start you first see Kobo's own screen for about 35 seconds, then KOReader opens; touch the screen in that time to stay.\n\nLeaving KOReader still takes you to Kobo's own software.\n\nTo switch this off from the iPad, make a file or folder called no-koreader-autostart at the top level of the KOBOeReader drive.\n\nIf Kobo ever offers a factory reset at start, do not accept it. Hold the power button until the reader is off."),
+        text = _("At each start you first see Kobo's own screen for about 10 seconds, then KOReader opens; touch the screen in that time to stay.\n\nLeaving KOReader still takes you to Kobo's own software.\n\nTo switch this off from the iPad, make a file or folder called no-koreader-autostart at the top level of the KOBOeReader drive.\n\nIf Kobo ever offers a factory reset at start, do not accept it. Hold the power button until the reader is off."),
         ok_text = _("Turn on"),
         ok_callback = function()
             local ok, err = A.install()
@@ -443,7 +443,7 @@ function A.menuRows()
                     or _("Open KOReader when the Kobo starts")
             end,
             help_text_func = function()
-                return A.statusLine() .. "\n\n" .. _("Kobo's own software starts first. About 35 seconds later KOReader opens, unless the screen or a button was used, a computer or iPad is connected, or an update is waiting. After two starts on which KOReader did not work, this turns itself off.")
+                return A.statusLine() .. "\n\n" .. _("Kobo's own software starts first. About 10 seconds later KOReader opens, unless the screen or a button was used, a computer or iPad is connected, or an update is waiting. After two starts on which KOReader did not work, this turns itself off.")
             end,
             checked_func = function()
                 local state = A.status().state

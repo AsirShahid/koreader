@@ -18,9 +18,13 @@ DEST="$R/usr/local/crossplay-autostart"
 RULE="$R/etc/udev/rules.d/99-crossplay-autostart.rules"
 MAX_UPTIME=${CPA_MAX_UPTIME:-180}
 NICKEL_WAIT=${CPA_NICKEL_WAIT:-240}
-# Longer than NickelMenu's failsafe window (its docs say 20 s), and time for Nickel to finish starting.
-SETTLE=${CPA_SETTLE:-30}
+# From the moment Nickel is up: at least SETTLE seconds, the time to touch the screen and stay. NickelMenu's own check
+# must be over by then (launcher_ready); where that cannot be seen, the wait is SETTLE_MAX, as it was for everyone up to
+# 0.6.5 (Asir, Dec 30: "Let's decrease that time").
+SETTLE=${CPA_SETTLE:-10}
+SETTLE_MAX=${CPA_SETTLE_MAX:-30}
 COUNTER_WAIT=${CPA_COUNTER_WAIT:-90}
+MODS="$R/usr/local/Kobo/imageformats"
 
 mounted() { grep -q " /mnt/onboard " "$R/proc/mounts" 2>/dev/null; }
 
@@ -83,6 +87,17 @@ wifi_fix_ok() { cmp -s "$KO/enable-wifi.sh" "$KO/plugins/crossplay.koplugin/kobo
 # fifth boot in a row that nothing cleared it offers a factory reset. READ ONLY. 0 = safe to go on.
 boot_counter() {
     dd if="$R/dev/mmcblk0" bs=1 skip=311 count=1 2>/dev/null | od -An -tu1 | tr -d ' \n'
+}
+
+# NickelMenu, and every add-on built on the same NickelHook, renames its library to *.failsafe when Nickel loads it and
+# back once Nickel has run with it for a few seconds (3 in NickelMenu 0.6.0). KOReader ends Nickel: done in between, the
+# library would keep that name and NickelMenu would be gone at the next start.
+launcher_ready() {
+    for f in "$MODS"/*.failsafe; do
+        [ -e "$f" ] && return 1
+    done
+    [ -e "$MODS/libnm.so" ] || return 0 # NickelMenu is not on this Kobo
+    grep -q '/libnm\.so$' "$R/proc/${npid%% *}/maps" 2>/dev/null # loaded, so the name is back, not still to go
 }
 
 # Somebody at the reader: event0 is the power button, sleep cover and page buttons, event1 the screen
@@ -162,19 +177,27 @@ if [ "$n" -ge 2 ]; then
 fi
 
 npid=$(pidof nickel)
+nickel_up=$(upnow)
 watch_input
-nap "$SETTLE"
-
+notice "KOReader opens in $SETTLE seconds. Touch the screen to stay here."
 t=0
-while c=$(boot_counter); [ "$c" != 0 ]; do
-    [ "$t" -ge "$COUNTER_WAIT" ] && stop "Kobo's boot counter is '${c:-unreadable}', not 0"
-    nap 5
-    t=$((t + 5))
+for_nm="" for_counter=""
+while :; do
+    nap 1
+    t=$((t + 1))
+    touched && stop "the screen or a button was used, so you stay in Kobo's software"
+    # Once more, for Nickel draws its home screen over the first one.
+    [ "$t" = $((SETTLE - 5)) ] && notice "KOReader opens in 5 seconds. Touch the screen to stay here."
+    [ "$t" -lt "$SETTLE" ] && continue
+    if [ "$t" -lt "$SETTLE_MAX" ] && ! launcher_ready; then
+        for_nm=", waited for NickelMenu"
+        continue
+    fi
+    c=$(boot_counter)
+    [ "$c" = 0 ] && break
+    for_counter=", waited for the boot counter"
+    [ "$t" -ge $((SETTLE + COUNTER_WAIT)) ] && stop "Kobo's boot counter is '${c:-unreadable}', not 0"
 done
-
-preflight
-notice "KOReader opens in 5 seconds. Touch the screen to stay here."
-nap 5
 preflight
 [ "$(pidof nickel)" = "$npid" ] || stop "Nickel restarted while we were waiting"
 unwatch
@@ -183,7 +206,8 @@ unwatch
 # once KOReader has run for 5 minutes, or when it is powered off or restarted from its menu.
 echo $((n + 1)) >"$STRIKES.tmp" && mv -f "$STRIKES.tmp" "$STRIKES" || stop "cannot write the strike counter"
 sync
-log "starting KOReader (attempt $((n + 1)) since the last good start)"
+# In seconds since power-on, and what it took beyond SETTLE: so that the log can say whether SETTLE may be shorter.
+log "starting KOReader (attempt $((n + 1)) since the last good start; Kobo's software up at $nickel_up s, KOReader at $(upnow) s$for_nm$for_counter)"
 
 # Clean environment: koreader.sh copies what it needs from the running Nickel and udevd.
 env -i PATH="$PATH" HOME=/ sh "$KO/koreader.sh" </dev/null >/dev/null 2>&1 &

@@ -29,10 +29,12 @@ check() {
     if "$@"; then ok "$d"; else bad "$d"; fi
 }
 
+nm_loaded() { echo "7f0000-7f1000 r-xp 00000000 b3:0a 42 /usr/local/Kobo/imageformats/libnm.so" >"$T/proc/100/maps"; }
 new_tree() {
     T=$(mktemp -d "$W/t.XXXXXX")
     KO="$T/mnt/onboard/.adds/koreader"
     ONB="$T/mnt/onboard"
+    NM_DIR="$T/usr/local/Kobo/imageformats"
     mkdir -p "$T/proc" "$T/tmp" "$T/state" "$T/bin" "$T/dev/input" "$T/etc/udev/rules.d" "$T/usr/local" \
         "$T/sys/class/power_supply/bd71827_bat" "$KO" "$ONB/.kobo"
     echo "/dev/mmcblk0p12 /mnt/onboard vfat rw 0 0" >"$T/proc/mounts"
@@ -44,6 +46,11 @@ new_tree() {
     : >"$T/state/procs"
     : >"$T/state/starts"
     echo quit >"$T/state/ko_mode"
+    echo 0 >"$T/state/naps"
+    # NickelMenu, loaded by Nickel and past its own check.
+    mkdir -p "$T/usr/local/Kobo/imageformats" "$T/proc/100"
+    : >"$NM_DIR/libnm.so"
+    nm_loaded
     mkdir -p "$KO/plugins/crossplay.koplugin/kobo"
     cp "$P/enable-wifi.sh" "$KO/plugins/crossplay.koplugin/kobo/"
     cp "$P/enable-wifi.sh" "$KO/enable-wifi.sh"
@@ -57,11 +64,15 @@ EOF
 for last; do :; done
 grep -Eq "\$last" "$T/state/procs"
 EOF
-    # Fake sleep: records the call, runs a one-shot event for that duration, then naps briefly.
+    # Fake sleep: records the call, counts the one-second naps of the wait, runs what is set for the Nth, naps briefly.
     cat >"$T/bin/sleep" <<EOF
 #!/bin/sh
 echo "\$1" >>"$T/state/sleeps"
-if [ -f "$T/state/on_sleep_\$1" ]; then mv "$T/state/on_sleep_\$1" "$T/state/ev"; sh "$T/state/ev"; fi
+if [ "\$1" = 1 ]; then
+    n=\$((\$(cat "$T/state/naps") + 1))
+    echo \$n >"$T/state/naps"
+    if [ -f "$T/state/on_nap_\$n" ]; then mv "$T/state/on_nap_\$n" "$T/state/ev"; sh "$T/state/ev"; fi
+fi
 exec "$APP/sleep" 0.02
 EOF
     cat >"$T/bin/udevadm" <<EOF
@@ -91,15 +102,17 @@ run() { CPA_ROOT="$T" PATH="$T/bin:$PATH" ACTION=change CPA_NICKEL_WAIT=8 CPA_CO
 reboot_sim() {
     rm -rf "$T/tmp/crossplay-autostart"
     : >"$T/state/procs"
+    echo 0 >"$T/state/naps"
 }
 starts() { wc -l <"$T/state/starts" | tr -d ' '; }
 started() { [ "$(starts)" = "$1" ]; }
 logged() { grep -q "$1" "$KO/autostart.log" "$T/tmp/crossplay-autostart.log" 2>/dev/null; }
 no_strikes() { [ ! -e "$KO/autostart.strikes" ]; }
 strikes_are() { [ "$(cat "$KO/autostart.strikes" 2>/dev/null)" = "$1" ]; }
-on_sleep() { printf '%s\n' "$2" >"$T/state/on_sleep_$1"; }
+on_nap() { printf '%s\n' "$2" >"$T/state/on_nap_$1"; }
+naps_are() { [ "$(cat "$T/state/naps")" = "$1" ]; }
 # A tap (or a press) is one 16-byte input event.
-touch_ev() { on_sleep "$1" "dd if=/dev/zero of='$T/dev/input/event$2' bs=16 count=1 2>/dev/null; '$APP/sleep' 0.3"; }
+touch_ev() { on_nap "$1" "dd if=/dev/zero of='$T/dev/input/event$2' bs=16 count=1 2>/dev/null; '$APP/sleep' 0.3"; }
 # Processes whose command line matches (the bracket keeps grep from finding itself).
 procs() { grep -l "$1" /proc/[0-9]*/cmdline 2>/dev/null | cut -d/ -f3; }
 no_readers_left() { [ -z "$(procs 'dev/input/even[t]')" ]; }
@@ -118,8 +131,10 @@ check "leaving on purpose leaves no strike" no_strikes
 check "logs the exit code" logged "exited with 0"
 check "log lines start with CrossPlay AUTOSTART and a date" grep -q '^CrossPlay AUTOSTART 20[0-9][0-9]-[0-9][0-9]-[0-9][0-9] [0-9:]* starting KOReader' "$KO/autostart.log"
 check "clean environment (no udev ACTION, no NICKEL_HOME)" grep -q "NICKEL_HOME=unset ACTION=unset" "$T/state/starts"
-check "settle of 30 s before taking over" grep -qx 30 "$T/state/sleeps"
-check "notice says how to stay" grep -q "Touch the screen to stay here" "$T/state/fbink"
+check "10 s from Kobo's software being up" naps_are 10
+check "the notice is there from the start and says how to stay" grep -q "opens in 10 seconds. Touch the screen to stay here" "$T/state/fbink"
+check "  and again for the last 5 s" grep -q "opens in 5 seconds. Touch the screen to stay here" "$T/state/fbink"
+check "the log has the times" logged "Kobo's software up at 25 s, KOReader at 25 s)"
 check "no input reader left behind" no_readers_left
 run
 check "second udev event in the same boot (exit to Nickel) does not restart" started 1
@@ -170,7 +185,7 @@ echo "luajit ./reader.lua" >"$T/state/procs"
 run
 check "KOReader already running (opened by hand)" started 0
 new_tree
-on_sleep 30 "echo 1 >'$T/tmp/crossplay-autostart/ran'"
+on_nap 3 "echo 1 >'$T/tmp/crossplay-autostart/ran'"
 run
 check "KOReader opened and left again while we waited" started 0
 new_tree
@@ -200,21 +215,22 @@ check "the CrossPlay plugin is gone" started 0
 
 echo "== somebody at the reader, or it sleeps"
 new_tree
-touch_ev 30 1
+touch_ev 1 1
 run
-check "a touch during the settle: stays in Kobo's software" started 0
+check "a touch in the first second: stays in Kobo's software" started 0
+check "  at once, not after the wait" naps_are 1
 check "  reason logged" logged "was used"
 new_tree
-touch_ev 30 0
+touch_ev 4 0
 run
 check "power button, sleep cover or page button during the settle" started 0
 new_tree
-touch_ev 5 1
+touch_ev 9 1
 run
-check "a touch during the 5 s notice" started 0
+check "a touch in the last second" started 0
 check "no input reader left after stopping" no_readers_left
 new_tree
-on_sleep 30 "echo '900.0 1.0' >'$T/proc/uptime'"
+on_nap 3 "echo '900.0 1.0' >'$T/proc/uptime'"
 run
 check "the Kobo slept during the settle (uptime jumped)" started 0
 check "  reason logged" logged "slept while waiting"
@@ -231,9 +247,11 @@ check "counter not cleared: not started" started 0
 check "  reason logged" logged "boot counter is '3'"
 new_tree
 printf '\002' | dd of="$T/dev/mmcblk0" bs=1 seek=311 conv=notrunc 2>/dev/null
-on_sleep 5 "dd if=/dev/zero of='$T/dev/mmcblk0' bs=1 count=1 seek=311 conv=notrunc 2>/dev/null"
+on_nap 14 "dd if=/dev/zero of='$T/dev/mmcblk0' bs=1 count=1 seek=311 conv=notrunc 2>/dev/null"
 run
 check "counter cleared while waiting: started" started 1
+check "  right then" naps_are 14
+check "  and the log says so" logged "waited for the boot counter)"
 new_tree
 rm "$T/dev/mmcblk0"
 run
@@ -244,17 +262,51 @@ new_tree
 run
 check "boot counter beyond the end of the device: not started" started 0
 
+echo "== NickelMenu's own check"
+new_tree
+mv "$NM_DIR/libnm.so" "$NM_DIR/libnm.so.failsafe"
+on_nap 4 "mv '$NM_DIR/libnm.so.failsafe' '$NM_DIR/libnm.so'"
+run
+check "over within the 10 s: no longer wait" naps_are 10
+check "  started" started 1
+new_tree
+mv "$NM_DIR/libnm.so" "$NM_DIR/libnm.so.failsafe"
+on_nap 15 "[ ! -s '$T/state/starts' ] && mv '$NM_DIR/libnm.so.failsafe' '$NM_DIR/libnm.so'"
+run
+check "still going after 10 s: KOReader waits for it" naps_are 15
+check "  NickelMenu has its name back before Nickel is ended" [ -e "$NM_DIR/libnm.so" ]
+check "  and the log says so" logged "waited for NickelMenu)"
+new_tree
+echo "7f0000-7f1000 r-xp 00000000 b3:0a 41 /usr/local/Kobo/libnickel.so.1.0.0" >"$T/proc/100/maps"
+on_nap 12 "echo '7f0000-7f1000 r-xp 00000000 b3:0a 42 /usr/local/Kobo/imageformats/libnm.so' >'$T/proc/100/maps'"
+run
+check "not loaded by Nickel yet: KOReader waits for that too" naps_are 12
+new_tree
+mv "$NM_DIR/libnm.so" "$NM_DIR/libnm.so.failsafe"
+run
+check "left over from a crash: 30 s, as before" naps_are 30
+check "  started" started 1
+new_tree
+: >"$NM_DIR/libother.so.failsafe"
+on_nap 13 "mv '$NM_DIR/libother.so.failsafe' '$NM_DIR/libother.so'"
+run
+check "another add-on of that kind is waited for too" naps_are 13
+new_tree
+rm "$NM_DIR/libnm.so"
+run
+check "no NickelMenu on the Kobo: 10 s" naps_are 10
+
 echo "== things change while waiting"
 new_tree
-on_sleep 30 "echo 'proc /proc proc rw 0 0' >'$T/proc/mounts'"
+on_nap 3 "echo 'proc /proc proc rw 0 0' >'$T/proc/mounts'"
 run
 check "USB storage during the settle" started 0
 new_tree
-on_sleep 5 ": >'$ONB/no-koreader-autostart'"
+on_nap 8 ": >'$ONB/no-koreader-autostart'"
 run
 check "off switch appears during the countdown" started 0
 new_tree
-on_sleep 30 "echo 222 >'$T/state/nickel'"
+on_nap 3 "echo 222 >'$T/state/nickel'"
 run
 check "Nickel restarted during the settle" started 0
 
