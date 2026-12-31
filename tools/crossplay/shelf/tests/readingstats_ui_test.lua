@@ -289,6 +289,7 @@ H.run({
         H.check("the calendar opens on this month", S.cal_year == 2026 and S.cal_month == 11)
         H.check("12 days of November can be opened (a minute or more each)", countHits("day:") == 12, countHits("day:"))
         H.check("there is no later month to go to, and no Today button on this month", not hasHit("month:next") and hasHit("month:prev") and not hasHit("cal:today"))
+        H.check("the shades' legend fits under the calendar", S.legend_over ~= nil and S.legend_over <= 0, tostring(S.legend_over))
         H.shot("rs-04-calendar-november")
         H.check("the left arrow goes to October", tapHit("month:prev") and S.cal_month == 10 and at("calendar"))
         H.check("October: its four days, and the Today button appears", countHits("day:") == 4 and hasHit("cal:today"), countHits("day:"))
@@ -562,6 +563,7 @@ H.run({
         H.check("landscape: fewer rows a page, so more pages; the walk still covers them", S:bookPages() >= 3 and #Core.sequence(S:bookPages()) == S:bookPages() + 3,
             S:bookPages())
         S:goTo({ tab = "calendar" })
+        H.check("landscape: the shades' legend fits too", S.legend_over ~= nil and S.legend_over <= 0, tostring(S.legend_over))
         H.check("landscape: the calendar's days are still targets", countHits("day:") == 12)
         H.check("landscape: a tap on the Totals tab", tapHit("tab:totals") and at("totals"))
         UIManager:broadcastEvent(Event:new("SetRotationMode", Device.screen.DEVICE_ROTATED_UPRIGHT or 0))

@@ -566,13 +566,15 @@ function Core.monthGrid(year, month)
     return { year = year, month = month, first = first, last = last, weeks = weeks }
 end
 
---- How dark a calendar day is drawn: 0 nothing, 1 under 15 minutes, 2 under 30, 3 under an hour, 4 an hour or more.
+--- How dark a calendar day is drawn: 0 nothing, 1 under 30 minutes, 2 under an hour, 3 under two, 4 under three,
+--- 5 three hours or more (Asir, Dec 31: under 15 and 15 to 30 apart "doesn't make sense", nor one shade over an hour).
 function Core.heat(secs)
     if not secs or secs < Core.COUNTED_SECONDS then return 0 end
-    if secs < 15 * 60 then return 1 end
-    if secs < 30 * 60 then return 2 end
-    if secs < 60 * 60 then return 3 end
-    return 4
+    if secs < 30 * 60 then return 1 end
+    if secs < 60 * 60 then return 2 end
+    if secs < 120 * 60 then return 3 end
+    if secs < 180 * 60 then return 4 end
+    return 5
 end
 
 --- "45m", "1h 5m", "2h": a duration for a calendar cell or a table column.

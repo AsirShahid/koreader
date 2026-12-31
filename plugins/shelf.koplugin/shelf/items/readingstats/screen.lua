@@ -76,16 +76,17 @@ local HEAD_H = Draw.S(26)
 local FILTER_H = Draw.S(38)
 local GAP = Draw.S(10)
 -- A calendar day, by Core.heat: the fill and the ink on it (high-contrast 16-level e-ink steps).
-local HEAT_FILL = { Blitbuffer.COLOR_GRAY_D, Blitbuffer.COLOR_GRAY_B, Blitbuffer.COLOR_GRAY_4, Blitbuffer.COLOR_BLACK }
+local HEAT_FILL = { Blitbuffer.COLOR_GRAY_D, Blitbuffer.COLOR_GRAY_B, Blitbuffer.COLOR_GRAY_7, Blitbuffer.COLOR_GRAY_4, Blitbuffer.COLOR_BLACK }
 -- The bars and the calendar's shades in one colour, on a screen that has it: each at the brightness of its gray.
 local function blue(gray, shade) return Draw.ink("blue", gray, shade) end
 local BAR = 0x50
-local function heatFill(i) return blue(HEAT_FILL[i], i == 4 and 0x28 or i == 3 and 0x58 or nil) end
-local HEAT_INK = { Draw.BLACK, Draw.BLACK, Draw.WHITE, Draw.WHITE }
+local HEAT_BLUE = { nil, nil, 0x84, 0x58, 0x28 }
+local function heatFill(i) return blue(HEAT_FILL[i], HEAT_BLUE[i]) end
+local HEAT_INK = { Draw.BLACK, Draw.BLACK, Draw.WHITE, Draw.WHITE, Draw.WHITE }
 -- Small print (a line under a title, a label over a figure). Not Draw.DARK: mid grey in thin letters this size
 -- all but vanishes on the Verta's panel (Asir's photo of Books, Dec 17: the line under each title unreadable).
 local SOFT = Blitbuffer.COLOR_GRAY_3 or Draw.BLACK
-local HEAT_LABEL = { _("under 15 min"), _("15 to 30"), _("30 to 60"), _("an hour or more") }
+local HEAT_LABEL = { _("under 30 min"), _("30 to 60 min"), _("1 to 2 h"), _("2 to 3 h"), _("3 h or more") }
 
 local function F(units) return Draw.px2size(Draw.S(units)) end
 local function line(n) return math.max(1, Draw.S(n)) end
@@ -1527,12 +1528,13 @@ function Stats:paintCalendar(bb, x, y, w, h)
     -- What the shades mean.
     local sq = Draw.S(14)
     local lx = colx
-    for i = 1, 4 do
+    for i = 1, #HEAT_LABEL do
         Draw.rect(bb, lx, cy + Draw.S(2), sq, sq, heatFill(i))
         if i == 1 then Draw.frame(bb, lx, cy + Draw.S(2), sq, sq, 1, Draw.GRAY) end
         local tw = Draw.text(bb, HEAT_LABEL[i], lx + sq + Draw.S(5), cy, { size = F(15), color = SOFT })
         lx = lx + sq + Draw.S(5) + tw + Draw.S(16)
     end
+    self.legend_over = lx - Draw.S(16) - (colx + colw) -- for the tests: past the calendar's right edge
 end
 
 -- A day --------------------------------------------------------------------------------------------

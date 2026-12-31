@@ -464,8 +464,9 @@ do
 end
 
 do
-    T.eq({ Core.heat(nil), Core.heat(0), Core.heat(59), Core.heat(60), Core.heat(899), Core.heat(900), Core.heat(1799), Core.heat(1800),
-           Core.heat(3599), Core.heat(3600), Core.heat(86400) }, { 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4 }, "calendar shades: under 15, under 30, under 60, an hour or more")
+    T.eq({ Core.heat(nil), Core.heat(0), Core.heat(59), Core.heat(60), Core.heat(1799), Core.heat(1800), Core.heat(3599), Core.heat(3600),
+           Core.heat(7199), Core.heat(7200), Core.heat(10799), Core.heat(10800), Core.heat(86400) }, { 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5 },
+        "calendar shades: under 30 min, under 1 h, under 2 h, under 3 h, 3 h or more")
     T.eq({ Core.shortDuration(0), Core.shortDuration(59), Core.shortDuration(60), Core.shortDuration(3540), Core.shortDuration(3600),
            Core.shortDuration(3900), Core.shortDuration(7200), Core.shortDuration(nil) }, { "0m", "0m", "1m", "59m", "1h", "1h 5m", "2h", "0m" }, "shortDuration")
     T.eq({ Core.clockText(0, false), Core.clockText(605, false), Core.clockText(1439, false) }, { "0:00", "10:05", "23:59" }, "24 hour clock")
