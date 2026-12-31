@@ -597,6 +597,7 @@ function XKCD:buildPicture(vw, vh)
         if sw == gw and sh == gh then scaled = bb else scaled = RenderImage:scaleBlitBuffer(bb, sw, sh, true) end
     end
     pic.bb = scaled
+    pic.coloured = kind == "original" and Draw.pictureHasColour(scaled) -- the pack's pictures are black and white
     pic.w, pic.h = scaled:getWidth(), scaled:getHeight()
     pic.scale = scale
     pic.crisp = crisp
@@ -642,6 +643,9 @@ function XKCD:paintReader(bb, x, y, w, h)
         local dx = pic.w < L.vw and math.floor((L.vw - pic.w) / 2) or 0
         local dy = pic.h < L.vh and math.floor((L.vh - pic.h) / 2) or 0
         bb:blitFrom(pic.bb, x + dx, y + dy, sx, sy, vw_used, vh_used)
+        if pic.coloured then
+            Draw.picturePainted(table.concat({ pic.key, sx, sy }, ":"), x + dx, y + dy, vw_used, vh_used)
+        end
         -- A thin rule marks the picture's bottom edge when it is shorter than the screen.
         self:hit(x, y, w, math.floor(G.vh / 2), "pan_back")
         self:hit(x, y + math.floor(G.vh / 2), w, G.vh - math.floor(G.vh / 2), "pan_fwd")

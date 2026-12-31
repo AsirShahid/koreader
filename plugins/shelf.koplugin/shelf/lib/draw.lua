@@ -37,6 +37,100 @@ local Draw = {
     RANK_LABEL = { [1] = "A", [11] = "J", [12] = "Q", [13] = "K", [14] = "A" },
 }
 
+-- Colour ----------------------------------------------------------------------------------------------------
+-- For a colour screen (Asir's Libra Colour, Dec 30: "We can also adjust the apps to have color as needed?"). An app
+-- names a hue AND the gray it stands in for: Draw.ink("green", Draw.DARK). A gray screen gets that gray back, the
+-- same object as before, so nothing on the Verta changes by a pixel. A colour screen gets the hue at the brightness
+-- of the gray (or `shade`, 0 black to 255 white, where the gray is plain black or white), so text on it reads as well
+-- as it did.
+local HUE = {
+    red = { 214, 24, 24 }, orange = { 240, 120, 0 }, yellow = { 250, 200, 0 }, green = { 0, 160, 60 },
+    teal = { 0, 150, 150 }, blue = { 0, 92, 214 }, purple = { 130, 40, 180 }, pink = { 236, 80, 150 }, brown = { 150, 84, 30 },
+}
+Draw.HUES = HUE
+local inks = {}
+
+--- Is this a colour screen with colour switched on (KOReader's own setting)?
+function Draw.colour()
+    return Screen.isColorEnabled ~= nil and Screen:isColorEnabled() == true
+end
+
+function Draw.ink(name, gray, shade)
+    if not Draw.colour() then return gray end
+    local level = shade or gray:getColor8().a
+    local night = Screen.night_mode == true
+    local key = name .. level .. (night and "n" or "")
+    local ink = inks[key]
+    if not ink then
+        local c = assert(HUE[name], name)
+        local own = 0.299 * c[1] + 0.587 * c[2] + 0.114 * c[3]
+        local rgb = {}
+        for i = 1, 3 do
+            local v = level > own and c[i] + (255 - c[i]) * (level - own) / (255 - own) or c[i] * level / own
+            rgb[i] = math.floor(math.min(255, v) + 0.5)
+        end
+        if night then
+            -- Night mode turns every colour into its opposite on the way to the panel: hand it the opposite hue at
+            -- the same lightness, so red comes out as a red on black.
+            local around = math.max(rgb[1], rgb[2], rgb[3]) + math.min(rgb[1], rgb[2], rgb[3])
+            for i = 1, 3 do rgb[i] = around - rgb[i] end
+        end
+        ink = Blitbuffer.ColorRGB32(rgb[1], rgb[2], rgb[3], 0xFF)
+        inks[key] = ink
+    end
+    return ink
+end
+
+--- True for a Draw.ink colour. While a screen paints (Draw.track is its list) where the colour goes is noted:
+-- GameScreen gives those places, and only those, the slower refresh that shows colour in full.
+local function tinted(color, x, y, w, h)
+    if not color or Blitbuffer.isColor8(color) then return false end -- not `== nil`: a colour compares itself, and fails
+    local t = Draw.track
+    if t then
+        x, y, w, h = math.floor(x), math.floor(y), math.ceil(w), math.ceil(h)
+        t[string.format("%d,%d,%d,%d,%d,%d,%d", x, y, w, h, color.r, color.g, color.b)] = { x, y, w, h }
+    end
+    return true
+end
+
+--- Has this picture colour in it? Looks at every few pixels; always false on a gray screen.
+function Draw.pictureHasColour(pic)
+    if not Draw.colour() or not pic:isRGB() then return false end
+    local w, h = pic:getWidth(), pic:getHeight()
+    local step = math.max(1, math.floor(math.min(w, h) / 160))
+    for y = 0, h - 1, step do
+        for x = 0, w - 1, step do
+            local c = pic:getPixel(x, y):getColorRGB32()
+            if math.max(c.r, c.g, c.b) - math.min(c.r, c.g, c.b) > 24 then return true end
+        end
+    end
+    return false
+end
+
+--- Notes a coloured picture painted at this place, as the drawing helpers do for their inks. `key` says which picture
+-- and which part of it, so turning to another one is seen as a change.
+function Draw.picturePainted(key, x, y, w, h)
+    if Draw.track then
+        Draw.track["picture:" .. key] = { math.floor(x), math.floor(y), math.ceil(w), math.ceil(h) }
+    end
+end
+
+--- The box round every coloured place that is in one of two such lists and not in the other; nil when they are alike.
+function Draw.changed(old, new)
+    local x0, y0, x1, y1
+    local function take(from, other)
+        for key, r in pairs(from) do
+            if not other[key] then
+                x0, y0 = math.min(x0 or r[1], r[1]), math.min(y0 or r[2], r[2])
+                x1, y1 = math.max(x1 or r[1] + r[3], r[1] + r[3]), math.max(y1 or r[2] + r[4], r[2] + r[4])
+            end
+        end
+    end
+    take(old, new)
+    take(new, old)
+    return x0 and { x = x0, y = y0, w = x1 - x0, h = y1 - y0 } or nil
+end
+
 --- Screen-independent size in pixels (design units at 160 dpi).
 function Draw.S(n) return Screen:scaleBySize(n) end
 
@@ -54,6 +148,10 @@ end
 
 function Draw.rect(bb, x, y, w, h, color)
     if w <= 0 or h <= 0 then return end
+    if tinted(color, x, y, w, h) then
+        bb:paintRectRGB32(math.floor(x), math.floor(y), math.floor(w), math.floor(h), color)
+        return
+    end
     bb:paintRect(math.floor(x), math.floor(y), math.floor(w), math.floor(h), color or Draw.BLACK)
 end
 
@@ -61,6 +159,10 @@ end
 function Draw.frame(bb, x, y, w, h, t, color, r)
     t = t or 1
     if r and r > 0 then
+        if tinted(color, x, y, w, h) then
+            bb:paintBorderRGB32(math.floor(x), math.floor(y), math.floor(w), math.floor(h), t, color, r)
+            return
+        end
         bb:paintBorder(math.floor(x), math.floor(y), math.floor(w), math.floor(h), t, color or Draw.BLACK, r)
         return
     end
@@ -73,7 +175,9 @@ end
 --- Filled rectangle with an optional outline: Draw.box(bb, x, y, w, h, { fill = Draw.LIGHT, border = 2, r = 8 })
 function Draw.box(bb, x, y, w, h, opts)
     opts = opts or {}
-    if opts.r and opts.r > 0 then
+    if opts.r and opts.r > 0 and tinted(opts.fill, x, y, w, h) then
+        bb:paintRoundedRectRGB32(math.floor(x), math.floor(y), math.floor(w), math.floor(h), opts.fill, opts.r)
+    elseif opts.r and opts.r > 0 then
         bb:paintRoundedRect(math.floor(x), math.floor(y), math.floor(w), math.floor(h), opts.fill or Draw.WHITE, opts.r)
     else
         Draw.rect(bb, x, y, w, h, opts.fill or Draw.WHITE)
@@ -99,8 +203,9 @@ function Draw.line(bb, x0, y0, x1, y1, t, color)
     local dx, dy = math.abs(x1 - x0), -math.abs(y1 - y0)
     local sx, sy = x0 < x1 and 1 or -1, y0 < y1 and 1 or -1
     local err = dx + dy
+    local paint = tinted(color, math.min(x0, x1) - half, math.min(y0, y1) - half, dx + t, -dy + t) and bb.paintRectRGB32 or bb.paintRect
     while true do
-        bb:paintRect(x0 - half, y0 - half, t, t, color)
+        paint(bb, x0 - half, y0 - half, t, t, color)
         if x0 == x1 and y0 == y1 then break end
         local e2 = 2 * err
         if e2 >= dy then err = err + dy; x0 = x0 + sx end
@@ -110,6 +215,7 @@ end
 
 --- Ring of thickness t.
 function Draw.circle(bb, cx, cy, r, t, color)
+    tinted(color, cx - r, cy - r, 2 * r + 1, 2 * r + 1)
     bb:paintCircle(math.floor(cx), math.floor(cy), math.floor(r), color or Draw.BLACK, math.max(1, math.floor(t or 1)))
 end
 
@@ -117,6 +223,7 @@ end
 function Draw.disc(bb, cx, cy, r, color)
     r = math.floor(r)
     if r <= 0 then return end
+    tinted(color, cx - r, cy - r, 2 * r + 1, 2 * r + 1)
     bb:paintCircle(math.floor(cx), math.floor(cy), r, color or Draw.BLACK, r)
 end
 
@@ -161,7 +268,20 @@ function Draw.text(bb, str, x, y, opts)
     if opts.align == "center" then px = x - s.w / 2 elseif opts.align == "right" then px = x - s.w end
     local py = y
     if opts.valign == "middle" then py = y - s.h / 2 elseif opts.valign == "bottom" then py = y - s.h end
-    tw:paintTo(bb, math.floor(px), math.floor(py))
+    px, py = math.floor(px), math.floor(py)
+    if tinted(opts.color, px, py, s.w, s.h) and s.w > 0 and s.h > 0 then
+        -- KOReader's one-line text knows grays only (TextWidget paints with colorblitFrom, which takes the brightness
+        -- of a colour): the letters go white on black into a mask, and the colour through it.
+        local pad = 4
+        local mask = Blitbuffer.new(s.w + 2 * pad, s.h + 2 * pad, Blitbuffer.TYPE_BB8)
+        mask:fill(Draw.BLACK)
+        tw.fgcolor = Draw.WHITE
+        tw:paintTo(mask, pad, pad)
+        bb:colorblitFromRGB32(mask, px - pad, py - pad, 0, 0, s.w + 2 * pad, s.h + 2 * pad, opts.color)
+        mask:free()
+    else
+        tw:paintTo(bb, px, py)
+    end
     tw:free()
     return s.w, s.h
 end
@@ -179,6 +299,7 @@ function Draw.para(bb, str, x, y, w, opts)
         height_adjust = opts.maxh ~= nil,
     }
     local h = tb:getSize().h
+    tinted(opts.color, x, y, w, h)
     tb:paintTo(bb, math.floor(x), math.floor(y))
     tb:free()
     return h
@@ -221,7 +342,7 @@ end
 --[[--
 A playing card. card = { rank = 1..14 or "A", suit = "S"|"H"|"D"|"C" } (or nil with opts.back = true).
 opts: back (face down), selected (thick frame and inverted corner), dim (washed out), label (replaces rank/suit text).
-Hearts and diamonds are drawn hollow-ish (dark gray) so the two colours stay apart on grayscale.
+Hearts and diamonds are drawn hollow-ish (dark gray) so the two colours stay apart on grayscale; red on a colour screen.
 ]]
 function Draw.card(bb, x, y, w, h, card, opts)
     opts = opts or {}
@@ -234,7 +355,7 @@ function Draw.card(bb, x, y, w, h, card, opts)
         return
     end
     Draw.box(bb, x, y, w, h, { fill = Draw.WHITE, border = opts.selected and border * 3 or border, r = r })
-    local color = (card and (card.suit == "H" or card.suit == "D")) and Draw.DARK or Draw.BLACK
+    local color = (card and (card.suit == "H" or card.suit == "D")) and Draw.ink("red", Draw.DARK, 0x50) or Draw.BLACK
     if opts.label then
         Draw.para(bb, opts.label, x + 4, y + h * 0.3, w - 8, { size = Draw.px2size(h * 0.16), align = "center", color = color })
     elseif card then
@@ -248,12 +369,12 @@ function Draw.card(bb, x, y, w, h, card, opts)
     if opts.dim then Draw.dim(bb, x, y, w, h, 0.6) end
 end
 
---- A die showing 1..6 with pips. opts: selected (inverted), held (thick frame).
+--- A die showing 1..6 with pips. opts: selected (inverted, on `ink` instead of black), held (thick frame).
 function Draw.die(bb, x, y, s, value, opts)
     opts = opts or {}
     local r = math.floor(s * 0.15)
     local fg, bg = Draw.BLACK, Draw.WHITE
-    if opts.selected then fg, bg = Draw.WHITE, Draw.BLACK end
+    if opts.selected then fg, bg = Draw.WHITE, opts.ink or Draw.BLACK end
     Draw.box(bb, x, y, s, s, { fill = bg, border = opts.held and math.max(3, math.floor(s / 12)) or math.max(1, math.floor(s / 30)), r = r })
     local p = {
         [1] = { { 2, 2 } }, [2] = { { 1, 1 }, { 3, 3 } }, [3] = { { 1, 1 }, { 2, 2 }, { 3, 3 } },

@@ -56,6 +56,9 @@ Books: everything with reading time, books and articles alike. Filter by All, Bo
 Totals: every period side by side, your records (tap a record to jump to that day, month or finished list), and when you read — switch between Hours (last 90 days) and Days of the week. Tap a period to open it: how many days you read and your best one, a bar for each day (a week or a month) or each month (a year or all time), and what you read in it with the time each took. Tap a bar to open that day or month in the Calendar, and a title to open it in Books. All periods goes back to the table.
 
 The page buttons and a swipe go through the tabs in order and wrap around; inside a day they go a day at a time, inside a book a book at a time, and inside a period a period at a time. A streak is the number of days in a row, ending today (or yesterday, if you have not read yet today), with at least one minute of reading each. Pages you read for less than the Statistics plugin's minimum time are not recorded by it, so they are not counted here either.]]),
+    rules_colour = {
+        { _("(black bars are this week, grey bars last week"), _("(dark blue bars are this week, light blue bars last week") },
+    },
 }
 
 local TABS = {
@@ -74,6 +77,10 @@ local FILTER_H = Draw.S(38)
 local GAP = Draw.S(10)
 -- A calendar day, by Core.heat: the fill and the ink on it (high-contrast 16-level e-ink steps).
 local HEAT_FILL = { Blitbuffer.COLOR_GRAY_D, Blitbuffer.COLOR_GRAY_B, Blitbuffer.COLOR_GRAY_4, Blitbuffer.COLOR_BLACK }
+-- The bars and the calendar's shades in one colour, on a screen that has it: each at the brightness of its gray.
+local function blue(gray, shade) return Draw.ink("blue", gray, shade) end
+local BAR = 0x50
+local function heatFill(i) return blue(HEAT_FILL[i], i == 4 and 0x28 or i == 3 and 0x58 or nil) end
 local HEAT_INK = { Draw.BLACK, Draw.BLACK, Draw.WHITE, Draw.WHITE }
 -- Small print (a line under a title, a label over a figure). Not Draw.DARK: mid grey in thin letters this size
 -- all but vanishes on the Verta's panel (Asir's photo of Books, Dec 17: the line under each title unreadable).
@@ -780,7 +787,7 @@ end
 local function paintBar(bb, x, y, w, h, frac)
     Draw.frame(bb, x, y, w, h, line(0.8), Draw.BLACK)
     local fill = math.floor((w - 2) * math.min(math.max(frac or 0, 0), 1) + 0.5)
-    if fill > 0 then Draw.rect(bb, x + 1, y + 1, fill, h - 2, Draw.BLACK) end
+    if fill > 0 then Draw.rect(bb, x + 1, y + 1, fill, h - 2, blue(Draw.BLACK, BAR)) end
 end
 
 local function bracketsFor(bb, x, y, w, h, arm, t)
@@ -856,9 +863,9 @@ function Stats:paintChart(bb, cells, cx, cy, cw, ch)
             local bh = math.max(Draw.S(2), math.floor(c.seconds * scale))
             local by = baseline - bh
             if c.this_week then
-                Draw.rect(bb, bx, by, bar_w, bh, Draw.BLACK)
+                Draw.rect(bb, bx, by, bar_w, bh, blue(Draw.BLACK, BAR))
             else
-                Draw.rect(bb, bx, by, bar_w, bh, Draw.GRAY)
+                Draw.rect(bb, bx, by, bar_w, bh, blue(Draw.GRAY, 0xC0))
                 Draw.frame(bb, bx, by, bar_w, bh, math.max(2, Draw.S(1.2)), Draw.BLACK)
             end
             Draw.text(bb, Core.barLabel(c.seconds), bx + bar_w / 2, by - Draw.S(2),
@@ -899,11 +906,11 @@ function Stats:paintChart(bb, cells, cx, cy, cw, ch)
         end
     end
     local lx = plot_x
-    Draw.rect(bb, lx, lgy + Draw.S(3), sq, sq, Draw.GRAY)
+    Draw.rect(bb, lx, lgy + Draw.S(3), sq, sq, blue(Draw.GRAY, 0xC0))
     Draw.frame(bb, lx, lgy + Draw.S(3), sq, sq, 2, Draw.BLACK)
     local tw = Draw.text(bb, lbl_last, lx + sq + Draw.S(5), lgy, { size = num_size })
     lx = lx + sq + Draw.S(5) + tw + gap_lg
-    Draw.rect(bb, lx, lgy + Draw.S(3), sq, sq, Draw.BLACK)
+    Draw.rect(bb, lx, lgy + Draw.S(3), sq, sq, blue(Draw.BLACK, BAR))
     Draw.text(bb, lbl_this, lx + sq + Draw.S(5), lgy, { size = num_size })
 end
 
@@ -971,7 +978,7 @@ function Stats:paintHours(bb, hours, x, y, w, h, full, opts)
         local secs = hours[hr] or 0
         if secs > 0 and peak > 0 then
             local bh = math.max(Draw.S(2), math.floor(span_h * math.min(secs / peak, 1)))
-            Draw.rect(bb, bx, baseline - bh, bar_w, bh, Draw.BLACK)
+            Draw.rect(bb, bx, baseline - bh, bar_w, bh, blue(Draw.BLACK, BAR))
         end
         local tx = math.floor(plot_x + hr * col_w)
         if hr % 3 == 0 then
@@ -1017,7 +1024,7 @@ function Stats:paintWeekdays(bb, x, y, w, h)
         local cx = bx + bar_w / 2
         if b.secs > 0 and peak > 0 then
             local bh = math.max(Draw.S(2), math.floor(span_h * (b.secs / peak)))
-            Draw.rect(bb, bx, baseline - bh, bar_w, bh, Draw.BLACK)
+            Draw.rect(bb, bx, baseline - bh, bar_w, bh, blue(Draw.BLACK, BAR))
             if b.secs >= 60 then
                 Draw.text(bb, Core.shortDuration(b.secs), cx, baseline - bh - Draw.S(2),
                     { size = F(13), align = "center", valign = "bottom", bold = b.weekday == prof.peak_weekday, maxw = col_w - 2 })
@@ -1492,7 +1499,7 @@ function Stats:paintCalendar(bb, x, y, w, h)
                 local future = day > d.today
                 local ink = Draw.BLACK
                 if heat > 0 then
-                    Draw.rect(bb, px, py, bw, bh, HEAT_FILL[heat])
+                    Draw.rect(bb, px, py, bw, bh, heatFill(heat))
                     ink = HEAT_INK[heat]
                 else
                     Draw.frame(bb, px, py, bw, bh, 1, Draw.LIGHT)
@@ -1521,7 +1528,7 @@ function Stats:paintCalendar(bb, x, y, w, h)
     local sq = Draw.S(14)
     local lx = colx
     for i = 1, 4 do
-        Draw.rect(bb, lx, cy + Draw.S(2), sq, sq, HEAT_FILL[i])
+        Draw.rect(bb, lx, cy + Draw.S(2), sq, sq, heatFill(i))
         if i == 1 then Draw.frame(bb, lx, cy + Draw.S(2), sq, sq, 1, Draw.GRAY) end
         local tw = Draw.text(bb, HEAT_LABEL[i], lx + sq + Draw.S(5), cy, { size = F(15), color = SOFT })
         lx = lx + sq + Draw.S(5) + tw + Draw.S(16)
@@ -2015,7 +2022,7 @@ function Stats:paintBars(bb, chart, x, y, w, h)
         local bx = math.floor(plot_x + (i - 1) * col_w + (col_w - bar_w) / 2)
         if b.secs > 0 then
             local bh = math.max(Draw.S(2), math.floor(b.secs * scale))
-            Draw.rect(bb, bx, baseline - bh, bar_w, bh, Draw.BLACK)
+            Draw.rect(bb, bx, baseline - bh, bar_w, bh, blue(Draw.BLACK, BAR))
             if (values_fit and b.secs >= 60) or (not values_fit and i == peak_idx) then
                 Draw.text(bb, Core.barValue(b.secs, axis.unit), bx + bar_w / 2, baseline - bh - Draw.S(2),
                     { size = num_size, align = "center", valign = "bottom", bold = true })

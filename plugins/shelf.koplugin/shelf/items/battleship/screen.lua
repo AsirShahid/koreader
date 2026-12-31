@@ -41,6 +41,12 @@ TWO PLAYERS
 Choose "Two players on this device" in New game. Each player arranges a fleet while the other looks away. A cover screen appears between turns: pass the device, and the next player taps to continue.
 
 The game is saved when you leave. Wins and streak against the computer are kept.]]),
+    rules_colour = {
+        { _("A ring is a miss."), _("A blue ring is a miss.") },
+        { _("A black square is a hit."), _("A red square is a hit.") },
+        { _("it turns solid black (sunk)"), _("it turns solid dark red (sunk)") },
+        { _("black a hit on one, and a dot"), _("red a hit on one, and a blue dot") },
+    },
 }
 
 -- State ---------------------------------------------------------------------
@@ -561,12 +567,12 @@ function Battleship:paintTarget(bb, x, y, L)
             -- Their fleet is only consulted once the game is over, when there is nothing left to keep secret.
             if over and ship then Draw.rect(bb, cx + 3, cy + 3, cell - 6, cell - 6, Draw.LIGHT) end
         elseif not ship then
-            Draw.circle(bb, cx + cell / 2, cy + cell / 2, math.floor(cell * 0.2), math.max(3, math.floor(cell * 0.06)), Draw.BLACK)
+            Draw.circle(bb, cx + cell / 2, cy + cell / 2, math.floor(cell * 0.2), math.max(3, math.floor(cell * 0.06)), Draw.ink("blue", Draw.BLACK, 0x60))
         elseif Core.sunk(theirs, ship) then
-            Draw.rect(bb, cx, cy, cell, cell, Draw.BLACK)
+            Draw.rect(bb, cx, cy, cell, cell, Draw.ink("red", Draw.BLACK, 0x48))
         else
             local peg = math.floor(cell * 0.5)
-            Draw.box(bb, cx + (cell - peg) / 2, cy + (cell - peg) / 2, peg, peg, { fill = Draw.BLACK, r = 4 })
+            Draw.box(bb, cx + (cell - peg) / 2, cy + (cell - peg) / 2, peg, peg, { fill = Draw.ink("red", Draw.BLACK, 0x60), r = 4 })
         end
     end
     if self.aim and self:myTurn() then
@@ -586,10 +592,10 @@ function Battleship:paintFleet(bb, x, y, L)
         if ship then Draw.rect(bb, cx, cy, c, c, Draw.LIGHT) end
         if Core.shotAt(mine, cell) then
             if ship then
-                Draw.rect(bb, cx + 1, cy + 1, c - 2, c - 2, Draw.BLACK)
+                Draw.rect(bb, cx + 1, cy + 1, c - 2, c - 2, Draw.ink("red", Draw.BLACK, 0x60))
             else
                 local d = math.max(4, math.floor(c * 0.18))
-                Draw.disc(bb, cx + c / 2, cy + c / 2, d, Draw.BLACK)
+                Draw.disc(bb, cx + c / 2, cy + c / 2, d, Draw.ink("blue", Draw.BLACK, 0x60))
             end
         end
     end

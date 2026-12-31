@@ -69,8 +69,14 @@ local function diamond(bb, cx, cy, half, color)
     end
 end
 
+-- The cards' own colours for a colour screen: the mark, and the band it stands on. Black, white and light grey (2, 5
+-- and 7) are what they are on any screen.
+local HUE = { [0] = { "blue", 0x40, 0xB8 }, { "blue", 0x88, 0xDC }, false, { "yellow", 0xA8, 0xD8 }, { "green", 0x80, 0xD0 }, false,
+    { "purple", 0x50, 0xC0 }, false, { "orange", 0xA0, 0xDC }, { "pink", 0x90, 0xD8 }, { "orange", 0x78, 0xB4 } }
+
 --- Draws colour `colour` (0..10) as a mark of about `s` px centred on cx, cy.
 function Art.mark(bb, colour, cx, cy, s)
+    local BLACK = HUE[colour] and Draw.ink(HUE[colour][1], Draw.BLACK, HUE[colour][2]) or BLACK
     s = math.floor(s)
     local half = s / 2
     local t = math.max(3, math.floor(s / 6))
@@ -151,6 +157,10 @@ function Art.tile(bb, x, y, w, h, card, opts)
     local pad = u(12)
     local topH = math.floor(u(46) * k)
     local midY = y + u(6) + topH / 2
+
+    if Draw.colour() and HUE[colour] then
+        Draw.rect(bb, x + thick, y + math.max(thick, r), w - 2 * thick, topH + u(6) - math.max(thick, r), Draw.ink(HUE[colour][1], WHITE, HUE[colour][3]))
+    end
 
     -- colour mark and name, group points at the right
     local ms = math.floor(u(24) * k)

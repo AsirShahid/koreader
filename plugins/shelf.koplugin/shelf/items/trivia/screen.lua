@@ -692,19 +692,21 @@ function Trivia:paintSolo(bb, x, y, w, h)
         local ox, ow = x + L.m, w - 2 * L.m
         local is_correct = self.chosen and i == self.choices.correct
         local wrong_pick = self.chosen == i and i ~= self.choices.correct
+        local right = Draw.ink("green", Draw.BLACK, 0x60)
+        local wrong = Draw.ink("red", Draw.BLACK, 0x58)
         if is_correct then
-            Draw.rect(bb, ox, oy, ow, L.opt_h, Draw.BLACK)
+            Draw.rect(bb, ox, oy, ow, L.opt_h, right)
         else
             Draw.rect(bb, ox, oy, ow, L.opt_h, Draw.WHITE)
-            Draw.frame(bb, ox, oy, ow, L.opt_h, wrong_pick and Draw.S(2) + 2 or 2, Draw.BLACK)
+            Draw.frame(bb, ox, oy, ow, L.opt_h, wrong_pick and Draw.S(2) + 2 or 2, wrong_pick and wrong or Draw.BLACK)
         end
         local pad = Draw.S(12)
         self:paintProse(bb, self.choices.option[i], ox + pad + Draw.S(6), oy + Draw.S(3), ow - 2 * pad - Draw.S(12), L.opt_h - Draw.S(6),
             { middle = true, align = "center", max_px = Draw.S(24), min_px = Draw.S(11),
-              color = is_correct and Draw.WHITE or Draw.BLACK, bgcolor = is_correct and Draw.BLACK or Draw.WHITE })
+              color = is_correct and Draw.WHITE or Draw.BLACK, bgcolor = is_correct and right or Draw.WHITE })
         if self.chosen == i then
             -- The player's own pick: a tab on the left edge, white on the black box, black elsewhere.
-            Draw.rect(bb, ox + Draw.S(3), oy + Draw.S(3), Draw.S(4), L.opt_h - Draw.S(6), is_correct and Draw.WHITE or Draw.BLACK)
+            Draw.rect(bb, ox + Draw.S(3), oy + Draw.S(3), Draw.S(4), L.opt_h - Draw.S(6), is_correct and Draw.WHITE or wrong_pick and wrong or Draw.BLACK)
         end
     end
 end

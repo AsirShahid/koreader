@@ -58,7 +58,7 @@ H.run({
             H.tapBody(x, y)
         end
         H.check("two-player game ends with outlined winning", S.game.outcome == Core.LIGHT_WINS, S.game.outcome)
-        H.check("status announces the winner", tostring(S.status):find("Outlined wins") ~= nil, S.status)
+        H.check("status announces the winner", tostring(S.status):find(require("shelf/lib/draw").colour() and "Yellow wins" or "Outlined wins", 1, true) ~= nil, S.status)
         H.shot("cf-03-two-player-win")
     end },
     { 0.5, function()

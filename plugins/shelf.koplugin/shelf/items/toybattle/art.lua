@@ -15,6 +15,9 @@ local band, lshift = bit.band, bit.lshift
 local Art = {}
 
 local BLACK, WHITE, LIGHT, GRAY, DARK = Draw.BLACK, Draw.WHITE, Draw.LIGHT, Draw.GRAY, Draw.DARK
+
+--- The plate of a side: yours black, theirs white; blue and pale red on a colour screen.
+local function plate(mine) return mine and Draw.ink("blue", BLACK, 0x48) or Draw.ink("red", WHITE, 0xB8) end
 local floor, ceil, max, min = math.floor, math.ceil, math.max, math.min
 
 local function fs(px) return Draw.px2size(px) end
@@ -251,7 +254,7 @@ local function drawSlot(bb, geo, game, slot, candidate, viewer, cursor)
     if isHq then
         local mine = b.hqSeat[slot - b.baseCount] == viewer
         local inset = floor(S * 0.17)
-        Draw.box(bb, x + inset, y + inset, S - 2 * inset, S - 2 * inset, { fill = mine and BLACK or WHITE, border = 3, r = 6 })
+        Draw.box(bb, x + inset, y + inset, S - 2 * inset, S - 2 * inset, { fill = plate(mine), border = 3, r = 6 })
         Draw.text(bb, mine and "H" or "E", cx, cy, { size = numeralFont(S), bold = true, align = "center", valign = "middle",
             color = mine and WHITE or BLACK })
     elseif holder ~= 255 then
@@ -260,9 +263,9 @@ local function drawSlot(bb, geo, game, slot, candidate, viewer, cursor)
         local inset = floor(S * 0.16)
         local ix, iy, iw = x + inset, y + inset, S - 2 * inset
         if ours then
-            Draw.box(bb, ix, iy, iw, iw, { fill = BLACK, r = max(4, floor(S * 0.12)) })
+            Draw.box(bb, ix, iy, iw, iw, { fill = plate(true), r = max(4, floor(S * 0.12)) })
         else
-            Draw.box(bb, ix, iy, iw, iw, { fill = WHITE, border = 4, r = max(4, floor(S * 0.12)) })
+            Draw.box(bb, ix, iy, iw, iw, { fill = plate(false), border = 4, r = max(4, floor(S * 0.12)) })
         end
         local dy = kind == Core.KWAK and S * 0.1 or 0
         Draw.text(bb, Core.PIPS[kind], cx, cy + dy, { size = kind == Core.KWAK and fs(S * 0.9) or numeralFont(S), bold = true,
@@ -446,15 +449,15 @@ function Art.drawScene(bb, x, y, w, h, page, node, Howto)
         if hq then
             local mine = n.face == "H"
             local inset = floor(node / 6)
-            Draw.box(bb, bx0 + inset, by0 + inset, node - 2 * inset, node - 2 * inset, { fill = mine and BLACK or WHITE, border = 3, r = 6 })
+            Draw.box(bb, bx0 + inset, by0 + inset, node - 2 * inset, node - 2 * inset, { fill = plate(mine), border = 3, r = 6 })
             Draw.text(bb, n.face, cx, cy, { size = fsz, bold = true, align = "center", valign = "middle", color = mine and WHITE or BLACK })
         elseif n.face ~= " " then
             local ours = n.owner == Howto.YOURS
             local inset = floor(node / 6)
             if ours then
-                Draw.box(bb, bx0 + inset, by0 + inset, node - 2 * inset, node - 2 * inset, { fill = BLACK, r = 8 })
+                Draw.box(bb, bx0 + inset, by0 + inset, node - 2 * inset, node - 2 * inset, { fill = plate(true), r = 8 })
             else
-                Draw.box(bb, bx0 + inset, by0 + inset, node - 2 * inset, node - 2 * inset, { fill = WHITE, border = 4, r = 8 })
+                Draw.box(bb, bx0 + inset, by0 + inset, node - 2 * inset, node - 2 * inset, { fill = plate(false), border = 4, r = 8 })
             end
             Draw.text(bb, n.face, cx, cy, { size = fsz, bold = true, align = "center", valign = "middle", color = ours and WHITE or BLACK })
         end

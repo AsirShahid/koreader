@@ -219,7 +219,7 @@ function Knucklebones:paintGrid(bb, x, y, L, seat)
             if v ~= 0 then
                 local same = 0
                 for r = 1, 3 do if grid[col][r] == v then same = same + 1 end end
-                Draw.die(bb, x + px, y + py, L.cell, v, { selected = same >= 2 })
+                Draw.die(bb, x + px, y + py, L.cell, v, { selected = same >= 2, ink = same == 3 and Draw.ink("orange", Draw.BLACK, 0x70) or Draw.ink("blue", Draw.BLACK, 0x58) })
             else
                 Draw.box(bb, x + px, y + py, L.cell, L.cell, { fill = seat == 2 and Draw.LIGHT or Draw.WHITE, border = 2, border_color = Draw.GRAY, r = math.floor(L.cell * 0.15) })
             end

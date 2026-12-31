@@ -27,7 +27,14 @@ Outlined discs always move first.
 Tap a column to drop a disc there. With the page buttons, move the marker above the board, then tap Drop.
 
 Against the computer, Undo takes back your last move and its reply.]]),
+    rules_colour = { { _("Outlined discs always move first."), _("Yellow always moves first.") } },
 }
+
+--- What a side is called: by its disc, which is yellow or red on a colour screen.
+local function sideText(side, gray_light, gray_dark, colour_light, colour_dark)
+    if Draw.colour() then return side == Core.LIGHT and colour_light or colour_dark end
+    return side == Core.LIGHT and gray_light or gray_dark
+end
 
 function ConnectFour:setup()
     local saved = Store.load(self.item_id) or {}
@@ -65,16 +72,16 @@ function ConnectFour:afterMove()
         end
         local text
         if not winner then text = _("Draw. The board is full.")
-        elseif self.mode == "two" then text = winner == Core.LIGHT and _("Outlined wins!") or _("Solid wins!")
+        elseif self.mode == "two" then text = sideText(winner, _("Outlined wins!"), _("Solid wins!"), _("Yellow wins!"), _("Red wins!"))
         else text = winner == self.human and _("You win!") or _("The computer wins.") end
         self.status = text .. self:statsText()
     elseif self:computerTurn() then
         self.status = _("Computer is thinking\u{2026}")
         self:later(0.1, function() self:computerMove() end)
     elseif self.mode == "two" then
-        self.status = g.turn == Core.LIGHT and _("Outlined to move") or _("Solid to move")
+        self.status = sideText(g.turn, _("Outlined to move"), _("Solid to move"), _("Yellow to move"), _("Red to move"))
     else
-        self.status = _("Your turn") .. (self.human == Core.LIGHT and _(" (outlined)") or _(" (solid)")) .. self:statsText()
+        self.status = _("Your turn") .. sideText(self.human, _(" (outlined)"), _(" (solid)"), _(" (yellow)"), _(" (red)")) .. self:statsText()
     end
     if self.title_bar then self:setStatus(self.status) end
 end
@@ -165,7 +172,7 @@ function ConnectFour:paintBody(bb, x, y, w, h)
             Draw.rect(bb, cx - (s - i) / 2, by - L.cursor_h + i * 0.7, s - i, 1, Draw.BLACK)
         end
     end
-    Draw.box(bb, bx, by, L.bw, L.bh, { fill = Draw.LIGHT, border = Draw.S(3), r = Draw.S(8) })
+    Draw.box(bb, bx, by, L.bw, L.bh, { fill = Draw.ink("blue", Draw.LIGHT, 0x88), border = Draw.S(3), r = Draw.S(8) })
     local win = Core.over(g) and (Core.winningLine(g, Core.LIGHT) or Core.winningLine(g, Core.DARK)) or nil
     local radius = math.floor(cell * 0.4)
     for c = 1, Core.COLUMNS do
@@ -173,11 +180,11 @@ function ConnectFour:paintBody(bb, x, y, w, h)
             local cx = bx + (c - 0.5) * cell
             local cy = by + (Core.ROWS - r + 0.5) * cell
             local v = g.cell[c][r]
-            Draw.disc(bb, cx, cy, radius, Draw.WHITE)
+            Draw.disc(bb, cx, cy, radius, v == Core.LIGHT and Draw.ink("yellow", Draw.WHITE, 0xC8) or Draw.WHITE)
             if v == Core.LIGHT then
-                Draw.circle(bb, cx, cy, radius, math.max(3, math.floor(cell * 0.09)), Draw.BLACK)
+                Draw.circle(bb, cx, cy, radius, Draw.colour() and 2 or math.max(3, math.floor(cell * 0.09)), Draw.BLACK)
             elseif v == Core.DARK then
-                Draw.disc(bb, cx, cy, radius, Draw.BLACK)
+                Draw.disc(bb, cx, cy, radius, Draw.ink("red", Draw.BLACK, 0x58))
             else
                 Draw.circle(bb, cx, cy, radius, 1, Draw.GRAY)
             end
@@ -190,7 +197,7 @@ function ConnectFour:paintBody(bb, x, y, w, h)
     if win then
         local a, b = win[1], win[#win]
         Draw.line(bb, bx + (a[1] - 0.5) * cell, by + (Core.ROWS - a[2] + 0.5) * cell,
-            bx + (b[1] - 0.5) * cell, by + (Core.ROWS - b[2] + 0.5) * cell, math.floor(cell * 0.14), Draw.GRAY)
+            bx + (b[1] - 0.5) * cell, by + (Core.ROWS - b[2] + 0.5) * cell, math.floor(cell * 0.14), Draw.colour() and Draw.BLACK or Draw.GRAY)
     end
 end
 

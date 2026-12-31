@@ -329,14 +329,14 @@ function Sudoku:paintGrid(bb, x, y, L)
             local value = g and Game.valueAt(g, idx) or 0
             local clash = g and value ~= 0 and Game.isClashing(g, idx)
             if clash then
-                Draw.rect(bb, cx, cy, cell, cell, Draw.BLACK)
+                Draw.rect(bb, cx, cy, cell, cell, Draw.ink("red", Draw.BLACK, 0x50))
             elseif given then
                 Draw.rect(bb, cx, cy, cell, cell, Draw.LIGHT)
             end
             if value ~= 0 then
                 Draw.text(bb, tostring(value), cx + cell / 2, cy + cell / 2 + cell * 0.02, {
                     size = digit_size, bold = given or false, align = "center", valign = "middle",
-                    color = clash and Draw.WHITE or Draw.BLACK,
+                    color = clash and Draw.WHITE or given and Draw.BLACK or Draw.ink("blue", Draw.BLACK, 0x50),
                 })
                 if g.armed == value and not clash then
                     bracket(bb, cx + 5, cy + 5, cell - 10, math.floor(cell * 0.2), 4, Draw.BLACK)

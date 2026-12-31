@@ -20,6 +20,8 @@ local _ = require("gettext")
 local bit = require("bit")
 local MINE, REVEALED, FLAGGED = Core.MINE, Core.REVEALED, Core.FLAGGED
 local COVERED = Blitbuffer.COLOR_GRAY_B
+-- The numbers' usual colours, 1 to 8 (black on a gray screen).
+local DIGIT = { { "blue", 0x58 }, { "green", 0x60 }, { "red", 0x58 }, { "purple", 0x40 }, { "brown", 0x50 }, { "teal", 0x60 }, { "pink", 0x60 }, { "orange", 0x70 } }
 
 local SIZE_NAMES = { small = _("Small"), classic = _("Classic"), medium = _("Medium"), large = _("Large") }
 
@@ -47,6 +49,9 @@ Open every safe cell to win. Open a mine and the game is over: the mines are sho
 
 SIZES AND TIMES
 Classic is the CrossPlay board, 8 by 10 with 10 mines. Small, Medium and Large are other sizes. The clock starts at your first tap. A pause of more than 30 seconds between taps is not counted. Your best time for each size is kept.]]),
+    rules_colour = {
+        { _("the mine you hit is black"), _("the mine you hit is on red") },
+    },
 }
 
 -- State ---------------------------------------------------------------------
@@ -272,7 +277,7 @@ local function drawFlag(bb, cx, cy, s)
     local tw = math.floor(s * 0.3)
     for i = 0, th - 1 do
         local k = 1 - math.abs(i - (th - 1) / 2) / (th / 2)
-        Draw.rect(bb, pole_x + pole_w, top + i, math.max(1, math.floor(tw * k)), 1, Draw.BLACK)
+        Draw.rect(bb, pole_x + pole_w, top + i, math.max(1, math.floor(tw * k)), 1, Draw.ink("red", Draw.BLACK, 0x50))
     end
     Draw.rect(bb, math.floor(cx - s * 0.22), bottom - math.max(2, math.floor(s * 0.03)), math.floor(s * 0.38), math.max(4, math.floor(s * 0.07)), Draw.BLACK)
 end
@@ -313,13 +318,15 @@ function Minesweeper:paintBody(bb, x, y, w, h)
             if revealed then
                 if is_mine then
                     -- The mine that was struck: black with a white mine.
-                    Draw.rect(bb, cx0, cy0, cell, cell, Draw.BLACK)
-                    drawMine(bb, mid_x, mid_y, cell, Draw.WHITE, Draw.BLACK)
+                    local ground = Draw.ink("red", Draw.BLACK, 0x50)
+                    Draw.rect(bb, cx0, cy0, cell, cell, ground)
+                    drawMine(bb, mid_x, mid_y, cell, Draw.WHITE, ground)
                 else
                     Draw.rect(bb, cx0, cy0, cell, cell, Draw.WHITE)
                     local n = Core.neighbouringMines(g, c, r)
                     if n > 0 then
-                        Draw.text(bb, tostring(n), mid_x, mid_y, { size = digit_size, bold = true, align = "center", valign = "middle" })
+                        Draw.text(bb, tostring(n), mid_x, mid_y, { size = digit_size, bold = true, align = "center", valign = "middle",
+                            color = Draw.ink(DIGIT[n][1], Draw.BLACK, DIGIT[n][2]) })
                     end
                 end
             else

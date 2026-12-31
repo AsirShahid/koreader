@@ -565,8 +565,8 @@ function Jaipur:paintMarketCard(bb, r, card, selected, dim)
         return
     end
     local border = selected and math.max(6, math.floor(r.w / 22)) or math.max(2, math.floor(r.w / 60))
-    Draw.box(bb, r.x, r.y, r.w, r.h, { fill = selected and Draw.LIGHT or Draw.WHITE, border = border, r = math.floor(r.w * 0.08) })
     local name = W.markName(card)
+    Draw.box(bb, r.x, r.y, r.w, r.h, { fill = W.ground(name, selected and Draw.LIGHT or Draw.WHITE, selected), border = border, r = math.floor(r.w * 0.08) })
     W.mark(bb, name, r.x + r.w / 2, r.y + r.h * 0.42, math.min(r.w * 0.62, r.h * 0.52))
     local label = card == Core.CAMEL and _("Camel") or W.GOOD_TITLE[card]
     Draw.text(bb, label, r.x + r.w / 2, r.y + r.h * 0.9, { size = W.fs(r.h * 0.12), bold = true, align = "center", valign = "middle", maxw = r.w - 8 })
@@ -578,7 +578,7 @@ function Jaipur:paintPile(bb, r, good)
     local depth = #g.goodsOwner[good]
     local total = Core.PILE_DEPTH[good]
     local left = total - depth
-    Draw.box(bb, r.x, r.y, r.w, r.h, { fill = left == 0 and Draw.LIGHT or Draw.WHITE, border = 2, r = 8 })
+    Draw.box(bb, r.x, r.y, r.w, r.h, { fill = left == 0 and Draw.LIGHT or W.ground(W.GOOD_ART[good], Draw.WHITE), border = 2, r = 8 })
     local cx = r.x + r.w / 2
     local value = left > 0 and tostring(Core.nextTokenValue(good, depth)) or "-"
     Draw.text(bb, value, cx, r.y + r.h * 0.07, { size = W.fs(r.h * 0.25), bold = true, align = "center" })
@@ -614,6 +614,7 @@ end
 function Jaipur:paintHandCard(bb, r, good, held, picked)
     local border = picked > 0 and math.max(6, math.floor(r.w / 22)) or 2
     local fill = picked > 0 and Draw.LIGHT or Draw.WHITE
+    if held > 0 then fill = W.ground(W.GOOD_ART[good], fill, picked > 0) end
     Draw.box(bb, r.x, r.y, r.w, r.h, { fill = fill, border = border, r = 8 })
     local cx = r.x + r.w / 2
     local count = picked > 0 and string.format("%d/%d", picked, held) or tostring(held)

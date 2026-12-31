@@ -427,8 +427,14 @@ function Connections:boardLayout(w, h)
     return { margin = margin, gap = gap, tile_w = tile_w, row_h = row_h, top = top, block_h = block_h, pips_h = pips_h }
 end
 
+-- The puzzle's own colours, easiest group first, by the level each group carries (0 to 3; -1 when it is not known).
+local LEVEL_HUE = { [0] = { "yellow", 0xD0 }, { "green", 0xB0 }, { "blue", 0xB4 }, { "purple", 0xB0 } }
+
 function Connections:drawSolvedRow(bb, x, y, w, h, group)
-    Draw.rect(bb, x, y, w, h, Draw.BLACK)
+    local ground, ink = Draw.BLACK, Draw.WHITE
+    local hue = LEVEL_HUE[group.level or -1]
+    if hue and Draw.colour() then ground, ink = Draw.ink(hue[1], Draw.BLACK, hue[2]), Draw.BLACK end
+    Draw.rect(bb, x, y, w, h, ground)
     local words = table.concat(group.members, ", ")
     local pad = Draw.S(6)
     local inner = w - 2 * pad
@@ -447,8 +453,8 @@ function Connections:drawSolvedRow(bb, x, y, w, h, group)
     local hn = Draw.paraHeight(group.name, inner, { size = fit[1], bold = true })
     local hl = Draw.paraHeight(words, inner, { size = fit[2] })
     local top = y + math.floor((h - hn - hl - Draw.S(3)) / 2)
-    paraOn(bb, group.name, x + pad, top, inner, { size = fit[1], bold = true, align = "center", color = Draw.WHITE, bgcolor = Draw.BLACK })
-    paraOn(bb, words, x + pad, top + hn + Draw.S(3), inner, { size = fit[2], align = "center", color = Draw.WHITE, bgcolor = Draw.BLACK })
+    paraOn(bb, group.name, x + pad, top, inner, { size = fit[1], bold = true, align = "center", color = ink, bgcolor = ground })
+    paraOn(bb, words, x + pad, top + hn + Draw.S(3), inner, { size = fit[2], align = "center", color = ink, bgcolor = ground })
 end
 
 function Connections:paintBoard(bb, x, y, w, h)
@@ -559,9 +565,9 @@ function Connections:paintMenu(bb, x, y, w, h)
             local cy = top + math.floor(i / 4) * (cell + gap)
             local r = summary.recent[i + 1]
             if r == Core.DAY_PERFECT then
-                Draw.rect(bb, cx, cy, cell, cell, Draw.BLACK)
+                Draw.rect(bb, cx, cy, cell, cell, Draw.ink("green", Draw.BLACK, 0x60))
             elseif r == Core.DAY_WON then
-                Draw.rect(bb, cx, cy, cell, cell, Draw.DARK)
+                Draw.rect(bb, cx, cy, cell, cell, Draw.ink("yellow", Draw.DARK, 0xC4))
                 Draw.frame(bb, cx, cy, cell, cell, Draw.S(1), Draw.BLACK)
             elseif r == Core.DAY_LOST then
                 Draw.frame(bb, cx, cy, cell, cell, Draw.S(1) + 1, Draw.BLACK)
@@ -571,7 +577,8 @@ function Connections:paintMenu(bb, x, y, w, h)
                 Draw.frame(bb, cx, cy, cell, cell, 1, Draw.GRAY)
             end
         end
-        Draw.text(bb, _("Last 16 days: solid is perfect, gray has mistakes, crossed is lost"), x + w / 2,
+        Draw.text(bb, Draw.colour() and _("Last 16 days: green is perfect, yellow has mistakes, crossed is lost")
+            or _("Last 16 days: solid is perfect, gray has mistakes, crossed is lost"), x + w / 2,
             top + 4 * cell + 3 * gap + Draw.S(6), { size = Draw.px2size(Draw.S(17)), align = "center", maxw = w - 2 * m })
         self._menu_grid = { x = gx - x, y = top - y, w = gw, h = 4 * cell + 3 * gap }
     else
@@ -722,12 +729,12 @@ function Connections:paintArchive(bb, x, y, w, h)
             local rec = self:recordFor(date)
             local ink = Draw.BLACK
             if rec.played and not rec.lost and rec.mistakes == 0 then
-                Draw.rect(bb, bx, by, bs, bs, Draw.BLACK)
+                Draw.rect(bb, bx, by, bs, bs, Draw.ink("green", Draw.BLACK, 0x60))
                 ink = Draw.WHITE
             elseif rec.played and not rec.lost then
-                Draw.rect(bb, bx, by, bs, bs, Draw.DARK)
+                Draw.rect(bb, bx, by, bs, bs, Draw.ink("yellow", Draw.DARK, 0xC4))
                 Draw.frame(bb, bx, by, bs, bs, Draw.S(1), Draw.BLACK)
-                ink = Draw.WHITE
+                ink = Draw.colour() and Draw.BLACK or Draw.WHITE
             else
                 Draw.frame(bb, bx, by, bs, bs, Draw.S(1) + 1, Draw.BLACK)
                 if rec.lost then
@@ -749,7 +756,8 @@ function Connections:paintArchive(bb, x, y, w, h)
     local bw = math.floor(w * 0.26)
     Draw.box(bb, x + L.margin, fy, bw, L.foot_h, { fill = Draw.WHITE, border = Draw.S(1) + 1, r = Draw.S(3) })
     Draw.text(bb, _("Today"), x + L.margin + bw / 2, fy + L.foot_h / 2, { size = Draw.px2size(Draw.S(22)), bold = true, align = "center", valign = "middle" })
-    Draw.text(bb, _("Solid: perfect   Gray: mistakes   Crossed: lost   Dot: started"), x + L.margin + bw + Draw.S(10), fy + L.foot_h / 2,
+    Draw.text(bb, Draw.colour() and _("Green: perfect   Yellow: mistakes   Crossed: lost   Dot: started")
+        or _("Solid: perfect   Gray: mistakes   Crossed: lost   Dot: started"), x + L.margin + bw + Draw.S(10), fy + L.foot_h / 2,
         { size = Draw.px2size(Draw.S(16)), valign = "middle", maxw = w - bw - 2 * L.margin - Draw.S(10) })
 end
 

@@ -491,14 +491,14 @@ function Chess:drawBoard(bb, L, x0, y0, opts)
         if opts.marks then
             local t = math.max(2, math.floor(sq * 0.025))
             if s == last_from or s == last_to then
-                Draw.frame(bb, x + t * 2, y + t * 2, sq - t * 4, sq - t * 4, t * 2, Blitbuffer.COLOR_GRAY_5)
+                Draw.frame(bb, x + t * 2, y + t * 2, sq - t * 4, sq - t * 4, t * 2, Draw.ink("blue", Blitbuffer.COLOR_GRAY_5))
             end
             if s == king then
-                Draw.frame(bb, x + t, y + t, sq - 2 * t, sq - 2 * t, t * 2, BLACK)
+                Draw.frame(bb, x + t, y + t, sq - 2 * t, sq - 2 * t, t * 2, Draw.ink("red", BLACK, 0x58))
             end
             if self.hints and dest[s] then
                 if piece == 0 then
-                    Draw.disc(bb, cx, cy, math.max(6, math.floor(sq * 0.12)), BLACK)
+                    Draw.disc(bb, cx, cy, math.max(6, math.floor(sq * 0.12)), Draw.ink("green", BLACK, 0x58))
                 else
                     cornerMarks(bb, x + 2, y + 2, sq - 4, math.floor(sq * 0.28), math.max(4, math.floor(sq * 0.05)))
                 end

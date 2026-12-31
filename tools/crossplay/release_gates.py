@@ -68,6 +68,9 @@ def jobs():
     libra = {"KO_SCREEN_W": "1264", "KO_SCREEN_H": "1680"}
     out.append(("shelf wallpapers_colour_ui_test", [str(RUN), str(T / "shelf/tests/wallpapers_colour_ui_test.lua"), str(W / "wallpapers_colour_ui_test"), "240"], libra))
     out.append(("headless wallpaper_sleep_test", [str(RUN), str(T / "headless/wallpaper_sleep_test.lua"), str(W / "wallpaper_sleep_test"), "260"], libra))
+    # Colour in the games and apps: hues as bright as the grays, night mode, the colour refresh of what changed only,
+    # and a gray screen left as it was.
+    out.append(("shelf app_colour_ui_test", [str(RUN), str(T / "shelf/tests/app_colour_ui_test.lua"), str(W / "app_colour_ui_test"), "240"], libra))
     # Wikipedia: install over a local fake pack host (port 18118), the sizes between the essentials and everything
     # in portrait and turned, search, the held backspace, an article kept in place across a turn and a text size.
     # Uses the committed fixture packs.

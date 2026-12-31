@@ -51,6 +51,10 @@ Light gray: the letter is not in the word.
 A guess must be a word from the list, or it stays in its row and you are told. A new word comes every day. Older days are in the Archive.
 
 Only days finished on their own date count towards your record and streak. A day played from the archive is marked on the calendar and counts for nothing else.]]),
+    rules_colour = {
+        { _("Solid black: the letter"), _("Green: the letter") },
+        { _("Heavy border and a dot: the letter"), _("Yellow with a dot: the letter") },
+    },
 }
 
 -- Files ----------------------------------------------------------------------------------------------------
@@ -393,10 +397,10 @@ end
 local function drawCell(bb, x, y, w, h, letter, mark, size, is_key)
     local ink = Draw.BLACK
     if mark == Core.CORRECT then
-        Draw.rect(bb, x, y, w, h, Draw.BLACK)
+        Draw.rect(bb, x, y, w, h, Draw.ink("green", Draw.BLACK, 0x60))
         ink = Draw.WHITE
     elseif mark == Core.PRESENT then
-        Draw.rect(bb, x, y, w, h, Draw.WHITE)
+        Draw.rect(bb, x, y, w, h, Draw.ink("yellow", Draw.WHITE, 0xC4))
         Draw.frame(bb, x, y, w, h, math.max(4, math.floor(h * 0.06)), Draw.BLACK)
         local r = math.max(5, math.floor(h * 0.07))
         Draw.disc(bb, x + w - r - math.floor(h * 0.1), y + r + math.floor(h * 0.1), r, Draw.BLACK)
@@ -561,7 +565,7 @@ function Wordle:paintMenu(bb, x, y, w, h)
         local tx = x + m + label_w + Draw.S(6)
         Draw.frame(bb, tx, ry, bar_max, row_h, 2, Draw.BLACK)
         local n = stats.wins[i]
-        if n > 0 then Draw.rect(bb, tx, ry, math.max(Draw.S(6), math.floor(bar_max * n / most)), row_h, Draw.BLACK) end
+        if n > 0 then Draw.rect(bb, tx, ry, math.max(Draw.S(6), math.floor(bar_max * n / most)), row_h, Draw.ink("green", Draw.BLACK, 0x60)) end
         Draw.text(bb, tostring(n), tx + bar_max + Draw.S(6), ry + row_h / 2, { size = Draw.px2size(row_h * 0.8), valign = "middle" })
     end
     Draw.text(bb, _("Guesses per win"), x + w / 2, chart_top + 6 * (row_h + Draw.S(5)) + Draw.S(2),
@@ -693,7 +697,7 @@ function Wordle:paintArchive(bb, x, y, w, h)
             local v = Core.resultValue(self.results[day])
             local ink = Draw.BLACK
             if v >= 1 and v <= Core.ROWS then
-                Draw.rect(bb, bx, by, bs, bs, Draw.BLACK)
+                Draw.rect(bb, bx, by, bs, bs, Draw.ink("green", Draw.BLACK, 0x60))
                 ink = Draw.WHITE
             else
                 Draw.frame(bb, bx, by, bs, bs, Draw.S(1) + 1, Draw.BLACK)
@@ -713,7 +717,7 @@ function Wordle:paintArchive(bb, x, y, w, h)
     local bw = math.floor(w * 0.26)
     Draw.box(bb, x + L.margin, fy, bw, L.foot_h, { fill = Draw.WHITE, border = Draw.S(1) + 1, r = Draw.S(3) })
     Draw.text(bb, _("Latest"), x + L.margin + bw / 2, fy + L.foot_h / 2, { size = Draw.px2size(Draw.S(22)), bold = true, align = "center", valign = "middle" })
-    Draw.text(bb, _("Solid: solved   Crossed: not solved   Dot: started"), x + L.margin + bw + Draw.S(10), fy + L.foot_h / 2,
+    Draw.text(bb, Draw.colour() and _("Green: solved   Crossed: not solved   Dot: started") or _("Solid: solved   Crossed: not solved   Dot: started"), x + L.margin + bw + Draw.S(10), fy + L.foot_h / 2,
         { size = Draw.px2size(Draw.S(16)), valign = "middle", maxw = w - bw - 2 * L.margin - Draw.S(10) })
 end
 

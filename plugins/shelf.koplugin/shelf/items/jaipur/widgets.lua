@@ -12,6 +12,14 @@ local W = {}
 W.GOOD_ART = { "diamond", "gold", "silver", "cloth", "spice", "leather" }
 W.GOOD_TITLE = { "Diamond", "Gold", "Silver", "Cloth", "Spice", "Leather" }
 
+local GOOD_HUE = { diamond = "red", gold = "yellow", silver = "teal", cloth = "purple", spice = "green", leather = "brown", camel = "orange" }
+
+--- The ground of a card: `gray` on a gray screen, the good's own pale colour on a colour one (deeper when chosen).
+function W.ground(name, gray, chosen)
+    local hue = GOOD_HUE[name]
+    return hue and Draw.ink(hue, gray, chosen and 0xB0 or 0xD8) or gray
+end
+
 function W.fs(px) return Draw.px2size(px) end
 
 function W.hit(r, x, y) return r and x >= r.x and x < r.x + r.w and y >= r.y and y < r.y + r.h end
@@ -76,7 +84,7 @@ end
 function W.card(bb, r, name, opts)
     opts = opts or {}
     local border = opts.border or math.max(2, math.floor(r.w / 28))
-    Draw.box(bb, r.x, r.y, r.w, r.h, { fill = opts.fill or Draw.WHITE, border = border, r = math.floor(r.w * 0.08) })
+    Draw.box(bb, r.x, r.y, r.w, r.h, { fill = W.ground(name, opts.fill or Draw.WHITE), border = border, r = math.floor(r.w * 0.08) })
     local size = math.min(r.w, r.h) * 0.62
     W.mark(bb, name, r.x + r.w / 2, r.y + r.h / 2, size)
     if opts.dim then Draw.dim(bb, r.x + border, r.y + border, r.w - 2 * border, r.h - 2 * border, 0.6) end

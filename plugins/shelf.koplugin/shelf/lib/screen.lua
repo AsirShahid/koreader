@@ -57,7 +57,16 @@ local Canvas = Widget:extend{ screen = nil }
 function Canvas:paintTo(bb, x, y)
     self.dimen.x, self.dimen.y = x, y
     bb:paintRect(x, y, self.dimen.w, self.dimen.h, Blitbuffer.COLOR_WHITE)
+    local Draw = require("shelf/lib/draw")
+    Draw.track = Draw.colour() and {} or nil
     local ok, err = pcall(self.screen.paintBody, self.screen, bb, x, y, self.dimen.w, self.dimen.h)
+    local coloured = Draw.track
+    Draw.track = nil
+    if coloured then
+        self.screen:colourPainted(coloured)
+    elseif self.screen._coloured then
+        self.screen._coloured, self.screen.dithered = nil, nil -- colour was switched off under it
+    end
     if not ok then
         logger.err("shelf: paintBody failed in", self.screen.item_id, err)
         require("shelf/lib/draw").para(bb, "Drawing failed:\n" .. tostring(err), x + 20, y + 20, self.dimen.w - 40, { size = 16 })
@@ -166,12 +175,49 @@ end
 function GameScreen:bodySize() return self.body_dimen.w, self.body_dimen.h end
 
 function GameScreen:refresh(mode)
-    UIManager:setDirty(self, function() return mode or "ui", self.dimen end)
+    UIManager:setDirty(self, function() return self:refreshMode(mode or "ui"), self.dimen end)
+end
+
+--- Notes the refresh a paint gets (UIManager asks for it once the paint is done), for colourPainted.
+function GameScreen:refreshMode(mode)
+    self._refresh_mode = mode
+    return mode
+end
+
+--- Colour that came, went or moved is refreshed once more, in the panel's colour mode. A Kaleido panel (the Libra
+-- Colour) shows colour in full only with a "partial" or "full" refresh that says there is colour in it
+-- (framebuffer_mxcfb.lua: "that leaves ui & flashui alone"), and those blink. So a tap keeps its quick "ui" refresh,
+-- and right after it only the box round the coloured places that changed gets the colour one: a disc that dropped
+-- blinks, not the board. Sent to the screen itself, because UIManager makes a "partial" of a part of the screen a
+-- plain "ui" again when "Avoid mandatory black flashes in UI" is on, and counts it towards the next full flash.
+function GameScreen:colourPainted(now)
+    local before = self._coloured or {}
+    self._coloured = now
+    self.dithered = next(now) ~= nil or nil -- a "partial" or "full" refresh of this screen has colour in it
+    local box = require("shelf/lib/draw").changed(before, now)
+    if not box then return end
+    local waiting = self._colour_box
+    if waiting then
+        local x1, y1 = math.max(box.x + box.w, waiting.x + waiting.w), math.max(box.y + box.h, waiting.y + waiting.h)
+        box.x, box.y = math.min(box.x, waiting.x), math.min(box.y, waiting.y)
+        box.w, box.h = x1 - box.x, y1 - box.y
+    end
+    self._colour_box = box
+    if waiting then return end
+    UIManager:nextTick(function()
+        local b, mode = self._colour_box, self._refresh_mode
+        self._colour_box, self._refresh_mode = nil, nil
+        if not b or not UIManager:isWidgetShown(self) then return end
+        if mode == "full" or (mode == "partial" and not G_reader_settings:isTrue("avoid_flashing_ui")) then return end
+        local x0, y0 = math.max(0, b.x), math.max(0, b.y)
+        local w, h = math.min(Screen:getWidth(), b.x + b.w) - x0, math.min(Screen:getHeight(), b.y + b.h) - y0
+        if w > 0 and h > 0 then Screen:refreshPartial(x0, y0, w, h, true) end
+    end)
 end
 
 --- Repaint only the body (faster than refresh on e-ink).
 function GameScreen:refreshBody(mode)
-    UIManager:setDirty(self, function() return mode or "ui", self.body_dimen end)
+    UIManager:setDirty(self, function() return self:refreshMode(mode or "ui"), self.body_dimen end)
 end
 
 function GameScreen:setTitle(title)
@@ -277,7 +323,7 @@ function GameScreen:show()
     -- tapped row on the next tick) that never happens, and e-ink shows the new screen in that rectangle only, the
     -- home screen still around it (Asir, Dec 17: Reading Stats from the Reading streak card). Same mode as the
     -- one UIManager added until now.
-    UIManager:show(self, function() return "partial", self.dimen end)
+    UIManager:show(self, function() return self:refreshMode("partial"), self.dimen end)
     return self
 end
 
@@ -414,7 +460,19 @@ function GameScreen.helpLabel(item_id)
 end
 
 function GameScreen:showRules()
-    UIManager:show(TextViewer:new{ title = GameScreen.helpLabel(self.item_id) .. ": " .. self.title, text = self.rules })
+    UIManager:show(TextViewer:new{ title = GameScreen.helpLabel(self.item_id) .. ": " .. self.title, text = self:rulesText() })
+end
+
+--- The help. `rules_colour` = { { what the text says of a gray screen, what a colour screen shows }, ... }.
+function GameScreen:rulesText()
+    local text = self.rules
+    if self.rules_colour and require("shelf/lib/draw").colour() then
+        for _i, pair in ipairs(self.rules_colour) do
+            local a, b = text:find(pair[1], 1, true)
+            if a then text = text:sub(1, a - 1) .. pair[2] .. text:sub(b + 1) end
+        end
+    end
+    return text
 end
 
 function GameScreen:showMenu()
