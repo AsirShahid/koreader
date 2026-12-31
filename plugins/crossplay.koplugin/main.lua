@@ -307,6 +307,8 @@ function CrossPlay:init()
     -- The light's edge slides and the control centre over Reading Stats, the other apps and full-screen lists
     -- (crossplay_screenlight.lua).
     pcall(function() require("crossplay_screenlight").install(require("device")) end)
+    -- A picture opened full screen in an AMBOSS or Rads article gets a bright, white light (crossplay_picturelight.lua).
+    pcall(function() require("crossplay_picturelight").install(require("device")) end)
     -- Toasts (front light, warmth, brightness) clear by themselves: standby is held while one is up (crossplay_light.lua).
     pcall(Light.installToasts, require("device"))
     -- Regional flash: monochrome PocketBook "flashui" uses PartialUpdateHQ instead of PartialUpdate.
