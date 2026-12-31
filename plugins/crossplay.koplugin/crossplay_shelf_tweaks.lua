@@ -197,6 +197,52 @@ function ShelfTweaks.installCloseKeepsRotation(Device, ReaderUI)
     return true
 end
 
+--- With Bookshelf as the home screen, Home from a book is the shelf, whatever opened the book. Bookshelf comes back only
+-- over a book it opened itself (`_opened_book`); one opened by an AMBOSS list, Reading Stats' "Open book" or a download
+-- closed to KOReader's file list. The shelf was gone from the window stack after that, so every later book, opened from
+-- the file list, ended there too, and a reader without a Home button had no short way out (Asir, Dec 30: "The buttons I
+-- use to mark at finished and then go back to the shelf after I finish an article aren't working on the libra").
+-- A HOOPS or RSS post keeps its own way back, to its list (shelf.koplugin main.lua).
+-- `ReaderUI` is for tests.
+function ShelfTweaks.installHomeIsShelf(ReaderUI)
+    ReaderUI = ReaderUI or require("apps/reader/readerui")
+    if ReaderUI._crossplay_home_is_shelf then return false end
+    ReaderUI._crossplay_home_is_shelf = true
+    local orig = ReaderUI.onHome
+    ReaderUI.onHome = function(self, ...)
+        local live
+        local okw, want = pcall(function()
+            if G_reader_settings:readSetting("start_with") ~= "bookshelf" or not self.bookshelf then return false end
+            local news = package.loaded["shelf/lib/newsapp"]
+            local ret = news and news.pending_return
+            if ret and self.document and self.document.file == ret.path then return false end
+            for _i, entry in ipairs(require("ui/uimanager")._window_stack) do
+                if entry.widget.name == "bookshelf" then live = entry.widget end
+            end
+            if live and not live._opened_book then
+                logger.info("CrossPlay SHELF home: the book was not opened from the shelf; it closes to the shelf all the same")
+                live._opened_book = true -- Bookshelf's own way back (its onCloseDocument)
+            end
+            return true
+        end)
+        local ret = orig(self, ...)
+        if okw and want and not live then
+            -- No shelf under the book: put one over the file list now, before that is painted.
+            local ok, err = pcall(function()
+                local FileManager = require("apps/filemanager/filemanager")
+                local plugin = FileManager.instance and FileManager.instance.bookshelf
+                local Repo = require("lib/bookshelf_book_repository")
+                if not plugin or not (Repo.hasBookInfoManager and Repo.hasBookInfoManager()) then return end
+                logger.info("CrossPlay SHELF home: no shelf under the book; it is opened")
+                plugin:show()
+            end)
+            if not ok then logger.warn("CrossPlay SHELF home: the shelf could not be shown:", err) end
+        end
+        return ret
+    end
+    return true
+end
+
 --- Bookshelf's start menu: opens on its first page (the top of the list), not its last, and its pager arrows
 -- wrap around at both ends.
 -- StartMenu:init seeds `_page` past the end ("open on the LAST page ... so the final rows sit by the thumb"), so

@@ -63,6 +63,8 @@ def jobs():
               "wallpapers_ui_test", "readingstats_ui_test", "calculator_ui_test"]:
         out.append(("shelf " + s, [str(RUN), str(T / "shelf/tests" / (s + ".lua")), str(W / s), "240"], {}))
     out.append(("e2e kobotwin", [str(T / "kobotwin/run_e2e.sh"), str(W / "e2e-kobotwin")], {}))
+    # The page buttons at the end of an article on the Libra: finished, then the shelf, whatever opened it.
+    out.append(("e2e finish", [str(T / "kobotwin/run_finish.sh"), str(W / "e2e-finish")], {}))
     # A Kobo Libra Colour's screen: the supplied set changed over to colour (and left gray on a gray screen), colour
     # thumbnails; and the sleep screen over a page of a book, portrait and both landscapes, asleep and awake.
     libra = {"KO_SCREEN_W": "1264", "KO_SCREEN_H": "1680"}
