@@ -30,7 +30,7 @@ def jobs():
     out.append(("logic news feed parse", [str(T / "news/run_feed_parse.sh")], {}))
     out.append(("logic shelf core", ["sh", "-c", "for t in tools/crossplay/shelf/tests/*_core_test.lua; do "
                                      "tools/crossplay/shelf/run_core_test.sh \"$t\" || exit 1; done"], {}))
-    for n in ["appcontrols", "ambosslist", "autostart", "ambosslistnum", "ambossprogress", "studyreader", "radsseries", "shelfrepaint", "authorline", "bg", "bookmarks", "bookmenu", "books", "booksync", "controlcentre", "corner", "hybrid", "layout", "menus", "meter", "nativewifi",
+    for n in ["appcontrols", "ambosslist", "autostart", "ambosslistnum", "ambossprogress", "studyreader", "radsseries", "school", "shelfrepaint", "authorline", "bg", "bookmarks", "bookmenu", "books", "booksync", "controlcentre", "corner", "hybrid", "layout", "menus", "meter", "nativewifi",
               "kosyncplace", "listtap", "nav", "news", "quietsync", "reach", "rotation", "search", "shelfpark", "startmenupage", "statsmerge", "statsone", "statsopen", "swipes", "syncall", "touchtoggle", "wakeguard", "wifisaver",
               "x4stats"]:
         out.append(("e2e " + n, [str(T / n / "run_e2e.sh"), str(W / ("e2e-" + n))], {}))
@@ -60,7 +60,7 @@ def jobs():
         out.append(("headless " + s, [str(RUN), str(T / "headless" / (s + ".lua")), str(W / s), "150"], extra))
     # Shelf UI: the folders (pinning, hiding) and the items that talk to the sleep screen or the lock.
     for s in ["shelf_layout_ui_test", "sign_ui_test", "pomodoro_ui_test", "traintracks_ui_test", "wallpapers_fill_ui_test",
-              "wallpapers_ui_test", "readingstats_ui_test", "calculator_ui_test"]:
+              "wallpapers_ui_test", "readingstats_ui_test", "calculator_ui_test", "school_ui_test"]:
         out.append(("shelf " + s, [str(RUN), str(T / "shelf/tests" / (s + ".lua")), str(W / s), "240"], {}))
     out.append(("e2e kobotwin", [str(T / "kobotwin/run_e2e.sh"), str(W / "e2e-kobotwin")], {}))
     # The page buttons at the end of an article on the Libra: finished, then the shelf, whatever opened it.

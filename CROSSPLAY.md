@@ -112,6 +112,26 @@ play from CrossPlay is left out; pass-and-play on one device stays.
 - Every item at once: `tools/crossplay/headless/run.sh tools/crossplay/shelf/tests/all_items_smoke.lua SHOTS 900`
   opens each item, checks it draws without errors and closes cleanly (`SHELF_ONLY=id1,id2` to limit).
 
+### School
+
+`shelf/items/school/` is the study guides and practice questions of phd.asir.dev and bmd.asir.dev as an app, and
+`plugins/amboss.koplugin/school_shelf.lua` is the School shelf in Bookshelf that took the place of the AMBOSS and Rads
+shelves (Asir, Jan 1). An exam is a pack: `<data>/school/<id>.json` and its pictures in `<data>/school/files/`, made on
+the server by reader-inbox's `school_pack.py` from the live sites and brought by Sync & update (stage "school") from five
+weeks before the exam, or when it is tapped.
+
+- `data.lua` packs, answers, sets of questions, the merge with the server's; `sync.lua` the network part;
+  `compose.lua` the HTML of a page; `flow.lua` MuPDF pages and where their links are; `quiz.lua` and `guide.lua` the
+  pages; `screen.lua` the lists.
+- Choices, pictures, sections and table cells are links in the HTML (`c:B`, `img:`, `s:4`, `t:2:3`); marks are drawn over
+  the page, so a tap needs no new layout.
+- Answers are one set with the site's. The server (reader-inbox `school.py`) adds the reader's to the site's own
+  document: an answer that is there is never changed. All answers go up every time, so a lost one comes back.
+- The reader's JSON hands `null` over as a userdata: packs carry none.
+- Tests: `shelf/tests/school_ui_test.lua` (made-up exams, `tools/crossplay/school/fixture.lua`),
+  `tools/crossplay/school/run_e2e.sh` (the shelf). `shelf/tests/school_probe.lua` with `SCHOOL_PACKS=<folder>` paints real
+  packs for a look.
+
 ## Download meter and news
 
 `crossplay_meter.lua` hooks LuaSocket's `socket.http` where every request passes (`http.open` once per

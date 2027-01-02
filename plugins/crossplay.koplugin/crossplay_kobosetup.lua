@@ -26,7 +26,7 @@ KoboSetup.SHELVES = {
         sort_priority = { { key = "author_surname" }, { key = "series_name" }, { key = "series_index" } } } },
     recent = { amboss = true, set = { view_mode = "covers", list_rows = 2, series_boxes = true, group_display = "stack",
         sort_priority = { { key = "last_opened", reverse = true } } } },
-    series = { amboss = true, set = { group_display = "collage",
+    series = { amboss = false, set = { group_display = "collage",
         sort_priority = { { key = "last_opened", reverse = true }, { key = "series_index", reverse = false } } } },
     genres = { amboss = false, set = { group_display = "ribbon", sort_priority = { { key = "book_count", reverse = true } } } },
 }

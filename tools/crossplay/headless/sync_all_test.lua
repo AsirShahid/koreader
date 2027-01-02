@@ -97,6 +97,7 @@ Net.getJSON = function(target, _headers, tag)
         if plan_fails then return nil, "no answer in 10 s", { timeout = true, connected = false } end
         return { lectures = {}, generated_at = PLAN_AT }
     end
+    if target:find("/inbox/school/manifest", 1, true) then return { schema = 1, packs = {} } end
     if target:find("/api/v1/stats/activity/books", 1, true) then
         return { books = { { document = MD5_A, requested = { MD5_A }, days = {} } } }
     end

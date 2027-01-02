@@ -41,7 +41,7 @@ local ORDER = {
               "seasalt", "murdle", "checkers", "connectfour", "yahtzee", "knucklebones", "minesweeper", "sudoku",
               "picross", "toybattle", "forehead", "trivia", "wavelength", "go", "hex", "underhand", "wordle",
               "traintracks" },
-    apps = { "amboss", "study", "hackernews", "xkcd", "instapaper", "wallpapers", "wikipedia", "calculator", "notes",
+    apps = { "school", "amboss", "study", "hackernews", "xkcd", "instapaper", "wallpapers", "wikipedia", "calculator", "notes",
              "hoops", "rss", "weather", "readingstats", "pomodoro", "sign" },
 }
 
@@ -163,6 +163,13 @@ function Shelf:openReadingStats(opts)
         return live
     end
     return StatsScreen:new{ item_id = "readingstats", title = _("Reading Stats"), shelf = self, start = opts }:show()
+end
+
+--- School at an exam, a section, its guide or its questions: start = { exam, sec, open = "guide" | "questions" }.
+-- From Bookshelf's School shelf (amboss.koplugin, school_shelf.lua).
+function Shelf:openSchool(start)
+    local School = require("shelf/items/school/screen")
+    return School:new{ item_id = "school", title = _("School"), shelf = self, start = start }:show()
 end
 
 function Shelf:onShelfShowReadingStats()

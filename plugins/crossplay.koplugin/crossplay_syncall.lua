@@ -66,13 +66,14 @@ local SyncAll = {
     last = nil,                -- { lines = { {id, label, state, text} }, wifi_by_us, seconds }
 }
 
-SyncAll.DEFAULTS = { progress = true, books = true, amboss = true, stats = true, news = false, dictionary = true,
+SyncAll.DEFAULTS = { progress = true, books = true, amboss = true, school = true, stats = true, news = false, dictionary = true,
     log = true, update = true }
 
 SyncAll.STAGES = {
     { id = "progress", label = _("Reading progress") },
     { id = "books", label = _("Books") },
     { id = "amboss", label = _("AMBOSS") },
+    { id = "school", label = _("School") },
     { id = "stats", label = _("Reading time") },
     { id = "news", label = _("News") },
     { id = "dictionary", label = _("Dictionary") },
@@ -279,6 +280,35 @@ end
 --- The day a plan was made, as the summary names it: "Dec 21".
 function SyncAll.planDay(at)
     return os.date("%b ", at) .. tostring(tonumber(os.date("%d", at)))
+end
+
+-- 3b. School ------------------------------------------------------------------------------------------------
+
+--- Answers to the practice sites' questions both ways, then the exams that changed or whose day is near.
+function SyncAll.stageSchool(cp)
+    local disabled = G_reader_settings:readSetting("plugins_disabled") or {}
+    if disabled.shelf then return "off", _("The Games and Apps plugin is turned off.") end
+    local ok, Sync = pcall(require, "shelf/items/school/sync")
+    if not ok or type(Sync) ~= "table" then return "off", _("School is not installed.") end
+    local creds, why = Sync.creds(cp.ui)
+    if not creds then return "skipped", tostring(why) end
+    local request = Sync.request()
+    local completed, _c, res = require("crossplay_meterui").run(function() return Sync.run(creds, request) end, {
+        title = _("School"), detail = _("Answers, exams and their pictures"),
+    })
+    -- Stopped or not: packs that came are on the disk.
+    require("shelf/items/school/data").forget()
+    if not completed then return "skipped", _("Stopped.") end
+    if not res then return "failed", _("no answer") end
+    local sum = Sync.apply(res)
+    pcall(function() require("amboss_bookshelf").notifyChanged(cp.ui) end)
+    local t = {}
+    if sum.sent > 0 then t[#t + 1] = T(_("%1 answer(s) sent"), sum.sent) end
+    if sum.came > 0 then t[#t + 1] = T(_("%1 came from the site"), sum.came) end
+    if sum.packs > 0 then t[#t + 1] = T(_("%1 exam(s) updated"), sum.packs) end
+    local text = #t > 0 and (table.concat(t, ", ") .. ".") or _("Up to date.")
+    if res.err then return "failed", (#t > 0 and (text .. " ") or "") .. T(_("Not everything came: %1"), res.err) end
+    return "ok", text
 end
 
 -- 4. Reading time ------------------------------------------------------------------------------------------
@@ -581,6 +611,7 @@ end
 
 SyncAll.RUN = {
     progress = SyncAll.stageProgress, books = SyncAll.stageBooks, amboss = SyncAll.stageAmboss,
+    school = SyncAll.stageSchool,
     stats = SyncAll.stageStats, news = SyncAll.stageNews, dictionary = SyncAll.stageDictionary, log = SyncAll.stageLog,
     update = SyncAll.stageUpdate,
 }

@@ -14,7 +14,8 @@ TP="$CACHE/thirdparty"
 H=$(mktemp -d "$CACHE/shelfrepaint.XXXXXX")
 cleanup() { rm -rf "$H"; }
 mkdir -p "$H/books/xkcd/img" "$H/books/AMBOSS/BMD/Unit 1"
-printf 'return { home_dir = "%s/books" }\n' "$H" > "$H/settings.reader.lua"
+# (crossplay_school_tab_1: as on a reader whose owner put the AMBOSS and Rads shelves back after the School shelf came.)
+printf 'return { home_dir = "%s/books", crossplay_school_tab_1 = true }\n' "$H" > "$H/settings.reader.lua"
 cp "$ROOT/resources/koreader.png" "$H/books/xkcd/img/3334.png"
 sed -n "/^python3 - \"\$H\/books\" <<'EOF'/,/^EOF/p" "$ROOT/tools/crossplay/hybrid/run_e2e.sh" | sed '1d;$d' > "$H/fixtures.py"
 python3 "$H/fixtures.py" "$H/books" || { cleanup; exit 1; }

@@ -17,7 +17,8 @@ TP="$CACHE/thirdparty"
 "$ROOT/tools/crossplay/thirdparty.sh" "$TP" "$TP/.dl" > "$SHOTS/thirdparty.log" 2>&1 || { cat "$SHOTS/thirdparty.log"; exit 1; }
 H=$(mktemp -d "$CACHE/ambossprogress.XXXXXX")
 mkdir -p "$H/books/xkcd/img" "$H/books/AMBOSS/BMD/Unit 1"
-printf 'return { home_dir = "%s/books" }\n' "$H" > "$H/settings.reader.lua" # Kinda 2.6+ asks for a home folder otherwise
+# (crossplay_school_tab_1: as on a reader whose owner put the AMBOSS and Rads shelves back after the School shelf came.)
+printf 'return { home_dir = "%s/books", crossplay_school_tab_1 = true }\n' "$H" > "$H/settings.reader.lua" # Kinda 2.6+ asks for a home folder otherwise
 cp "$ROOT/resources/koreader.png" "$H/books/xkcd/img/3334.png" # phase a of the hybrid test looks at an image last
 # The hybrid test's fixture books (its python block, verbatim).
 sed -n "/^python3 - \"\$H\/books\" <<'EOF'/,/^EOF/p" "$ROOT/tools/crossplay/hybrid/run_e2e.sh" | sed '1d;$d' > "$H/fixtures.py"

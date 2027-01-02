@@ -1963,6 +1963,7 @@ function CrossPlay:syncAllProfileMenu()
         progress = _("Reading progress (positions up, newer one down)"),
         books = _("Books"),
         amboss = _("AMBOSS (highlights, answers, plan)"),
+        school = _("School (answers both ways, exams)"),
         stats = _("Reading time (X4 in, this reader up)"),
         news = _("News (feeds due; the slow one)"),
         dictionary = _("English dictionary (once, when there is none)"),

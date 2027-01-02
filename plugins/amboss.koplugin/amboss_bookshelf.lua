@@ -858,6 +858,7 @@ function BS.notifyChanged(ui)
     if u and u.bookshelf and u.bookshelf.sourceChanged then
         pcall(u.bookshelf.sourceChanged, u.bookshelf, BS.SOURCE_ID)
         pcall(u.bookshelf.sourceChanged, u.bookshelf, "rads")
+        pcall(u.bookshelf.sourceChanged, u.bookshelf, "school")
     end
 end
 
@@ -1381,6 +1382,9 @@ function BS.register(ui)
     if not added then logger.warn("Radiology tab setup:", err) end
     local rows_ok, rows_err = pcall(BS.applyRadsRowsDefault)
     if not rows_ok then logger.warn("Radiology tab view:", rows_err) end
+    -- After those: one School shelf takes the place of both (school_shelf.lua).
+    local school_ok, school_err = pcall(function() require("school_shelf").install(BS, bs) end)
+    if not school_ok then logger.warn("AMBOSS: School shelf:", school_err) end
     return true
 end
 
