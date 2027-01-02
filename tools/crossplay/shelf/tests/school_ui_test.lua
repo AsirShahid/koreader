@@ -107,6 +107,9 @@ H.run({
         H.check("two crossed out", state().crossed["phd1-1"] == "AD", state().crossed["phd1-1"])
         H.holdBody(choice("A"))
         H.check("and one back", state().crossed["phd1-1"] == "D")
+        H.holdBody(choice("A"))
+        H.tapBody(choice("A"))
+        H.check("picking a crossed-out choice brings it back", v().pick == "A" and state().crossed["phd1-1"] == "D", state().crossed["phd1-1"])
         -- every height between the first and the last choice belongs to one
         local _x, y1 = choice("A"); local _x2, y2 = choice("D")
         local gaps = 0

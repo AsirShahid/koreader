@@ -268,6 +268,8 @@ function Quiz:tap(lx, ly, w, h)
         local letter = not self.q.rows and self:choiceAt(px, py)
         if letter then
             self.pick = self.pick ~= letter and letter or nil
+            -- Picking a crossed-out choice brings it back, as on the site.
+            if self.pick and (self:state().crossed[self.q.id] or ""):find(letter, 1, true) then self:cross(letter) end
         elseif not self:tapGrid(px, py) then
             return
         end
@@ -280,6 +282,12 @@ function Quiz:tap(lx, ly, w, h)
     return self:turn(lx < w * 0.3 and -1 or 1)
 end
 
+--- Crosses a choice out, or brings it back.
+function Quiz:cross(letter)
+    if self.own then self.own.crossed[self.q.id] = Data.toggled(self.q, self.own.crossed[self.q.id], letter)
+    else Data.cross(self.id, self.q, letter) end
+end
+
 function Quiz:hold(lx, ly)
     if not self.w then return end
     local px, py = lx - self:pad(), ly - S(4)
@@ -287,8 +295,7 @@ function Quiz:hold(lx, ly)
     if self.page <= self.qf.pages then
         local letter = not self:done() and self:choiceAt(px, py)
         if letter then
-            if self.own then self.own.crossed[self.q.id] = Data.toggled(self.q, self.own.crossed[self.q.id], letter)
-            else Data.cross(self.id, self.q, letter) end
+            self:cross(letter)
             if self.pick == letter then
                 self.pick = nil
                 return self.app:relayout()
