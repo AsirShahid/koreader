@@ -12,6 +12,8 @@ local S = Draw.S
 
 local CSS = ".clue { margin-bottom: 0.45em; } .tc { margin-bottom: 0.15em; }"
 
+local ROWS_HEAD, ROW = 32, 44 -- the questions at the end of a section: their heading, and a row for a finger
+
 -- Reading ---------------------------------------------------------------------------------------------------
 
 local Read = {}
@@ -25,47 +27,80 @@ function Read:title() return "\u{00A7}" .. self.n .. " " .. self.s.title end
 function Read:sub() return self.star and _("Starred cards only") or self.s.who or self.pack.title end
 
 function Read:free()
-    if self.f then self.f:free() end
+    if self.f then
+        self.at = (self.page - 1) / self:pages() -- back from the questions, or in another text size: the same place
+        self.f:free()
+    end
     self.f, self.w = nil, nil
 end
 
 function Read:layout(w, h)
     if self.w == w and self.h == h and self.size == self.app.size then return end
-    local at = self.f and (self.page - 1) / self.f.pages or not self.star and (Data.state(self.pack.id).place.guide or {})[self.n] or 0
     self:free()
+    local at = self.at or not self.star and (Data.state(self.pack.id).place.guide or {})[self.n] or 0
     self.w, self.h, self.size = w, h, self.app.size
     self.f = Flow.new(C.guide(self.s, self.star), w - 2 * S(14), h - S(26), { size = S(self.app.size), files = self.pack.files, dir = Data.filesDir(), css = CSS })
-    self.page = math.max(1, math.min(self.f.pages, math.floor(at * self.f.pages + 0.5) + 1))
+    -- After the text: the section's questions, a row for each source, together on one page (Asir, Jan 1: "the question
+    -- bank links should also show up at the end of the section").
+    local list = Data.bySource(self.pack, Data.state(self.pack.id), self.n)
+    self.rows = {}
+    if #list > 1 then self.rows[1] = { text = _("All questions") } end
+    for _i, k in ipairs(list) do self.rows[#self.rows + 1] = { text = k.name, bank = k.id } end
+    local top = self.f:bottom(self.f.pages) + S(20)
+    self.extra = #self.rows > 0 and top + S(ROWS_HEAD + ROW * #self.rows) > self.f.h and 1 or 0
+    self.rows_y = self.extra == 1 and S(4) or top
+    self.page = math.max(1, math.min(self:pages(), math.floor(at * self:pages() + 0.5) + 1))
+end
+
+function Read:pages() return self.f.pages + self.extra end
+
+function Read:paintRows(bb, x, y, w)
+    local st = Data.state(self.pack.id)
+    Draw.text(bb, _("Practice questions"), x, y + self.rows_y, { size = self.app.size + 1, bold = true })
+    for i, r in ipairs(self.rows) do
+        local c = Data.count(self.pack, st, Data.ids(self.pack, st, { sec = self.n, bank = r.bank }))
+        local ry = y + self.rows_y + S(ROWS_HEAD + ROW * (i - 1))
+        local my = ry + S(ROW - 6) / 2
+        Draw.frame(bb, x, ry, w, S(ROW - 6), S(1.5), Draw.DARK, S(7))
+        Draw.text(bb, r.text, x + S(12), my, { size = 16, bold = true, valign = "middle", maxw = w - S(100) })
+        Draw.text(bb, c.done .. " / " .. c.n, x + w - S(12), my, { size = 15, align = "right", valign = "middle" })
+    end
 end
 
 function Read:paint(bb, x, y, w, h)
     self:layout(w, h)
-    self.f:paint(bb, x + S(14), y + S(4), self.page)
-    self.app:paintStrip(bb, x, y + h - S(20), w, self.page, self.f.pages)
+    if self.page <= self.f.pages then self.f:paint(bb, x + S(14), y + S(4), self.page) end
+    if self.page == self:pages() and #self.rows > 0 then self:paintRows(bb, x + S(14), y + S(4), w - 2 * S(14)) end
+    self.app:paintStrip(bb, x, y + h - S(20), w, self.page, self:pages())
 end
 
 function Read:turn(by)
     if not self.f then return end
     local to = self.page + by
-    if to < 1 or to > self.f.pages then return end
+    if to < 1 or to > self:pages() then return end
     self.page = to
     if not self.star then
         local place = Data.state(self.pack.id).place
         place.guide = place.guide or {}
-        place.guide[self.n] = to > 1 and to < self.f.pages and (to - 1) / self.f.pages or nil
+        place.guide[self.n] = to > 1 and to < self:pages() and (to - 1) / self:pages() or nil
     end
     return true
 end
 
 function Read:tap(lx, ly, w)
     if not self.f then return end
-    local l = self.f:linkAt(self.page, lx - S(14), ly - S(4))
+    if self.page == self:pages() then
+        local i = math.floor((ly - S(4) - self.rows_y - S(ROWS_HEAD)) / S(ROW)) + 1
+        local r = self.rows[i]
+        if r then return self.app:openSet(self.pack, { sec = self.n, bank = r.bank }) end
+    end
+    local l = self.page <= self.f.pages and self.f:linkAt(self.page, lx - S(14), ly - S(4))
     if l and l.uri:sub(1, 4) == "img:" then return self.app:showPicture(l.uri:sub(5)) end
     return self:turn(lx < w * 0.3 and -1 or 1)
 end
 
 function Read:hold(lx, ly)
-    return self.f and self.app:lookUp(self.f:wordAt(self.page, lx - S(14), ly - S(4)))
+    return self.f and self.page <= self.f.pages and self.app:lookUp(self.f:wordAt(self.page, lx - S(14), ly - S(4)))
 end
 
 function Read:buttons()
@@ -74,7 +109,7 @@ function Read:buttons()
         row[1] = { text = _("Test me"), callback = function() self.app:openCards(self.pack, self.n, self.star) end }
         row[2] = { text = self.star and _("All cards") or "\u{2605} " .. _("Only"), enabled = C.starred(self.s) > 0, callback = function()
             self:free()
-            self.star = not self.star
+            self.star, self.at = not self.star, nil
             self.app:relayout()
         end }
     end

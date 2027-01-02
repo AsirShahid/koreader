@@ -425,14 +425,17 @@ function School:openSection(pack, n)
         rows[#rows + 1] = { text = _("All questions"), sub = c.done > 0 and T(_("%1 right, %2 wrong"), c.right, c.wrong) or nil, off = c.n == 0,
             right = c.done .. " / " .. c.n, share = c.done / math.max(1, c.n), go = c.n > 0 and function() self:openSet(pack, { sec = n }) end or nil }
         if c.wrong > 0 then rows[#rows + 1] = { text = _("Missed"), right = tostring(c.wrong), go = function() self:openMissed(pack, n) end } end
-        for _i, b in ipairs(pack.banks) do
-            local k = Data.count(pack, st, Data.ids(pack, st, { sec = n, bank = b.id }))
-            if k.n > 0 and k.n < c.n then
-                rows[#rows + 1] = { text = b.name, right = k.done .. " / " .. k.n, share = k.done / k.n, go = function() self:openSet(pack, { sec = n, bank = b.id }) end }
-            end
-        end
+        self:sourceRows(rows, pack, n)
         return rows
     end }))
+end
+
+--- A row for each source a section has questions from, when there is more than one.
+function School:sourceRows(rows, pack, n)
+    local list = Data.bySource(pack, Data.state(pack.id), n)
+    for _i, k in ipairs(#list > 1 and list or {}) do
+        rows[#rows + 1] = { text = k.name, right = k.done .. " / " .. k.n, share = k.done / k.n, go = function() self:openSet(pack, { sec = n, bank = k.id }) end }
+    end
 end
 
 function School:openGuide(pack, n, star) self:push(Guide.Read.new(self, pack, n, star)) end
@@ -508,12 +511,18 @@ end
 
 function School:cardsDone(cards)
     local pack, n = cards.pack, cards.n
-    swap(self, List.new(self, { name = _("Cards finished"), line = "\u{00A7}" .. n .. " " .. cards.s.title, rows = {
-        { text = T(_("%1 cards seen"), #cards.list), go = nil },
-        { text = _("Once more"), go = function() self:openCards(pack, n, cards.star) end },
-        { text = _("Questions"), right = T(_("%1 left"), self:left(pack, n)), go = function() self:openSet(pack, { sec = n }) end },
-        { text = _("Read the guide"), go = function() self:openGuide(pack, n) end },
-    } }))
+    swap(self, List.new(self, { name = _("Cards finished"), line = "\u{00A7}" .. n .. " " .. cards.s.title, make = function()
+        local rows = { { text = T(_("%1 cards seen"), #cards.list) },
+            { text = _("Once more"), go = function() self:openCards(pack, n, cards.star) end },
+            { text = _("Read the guide"), go = function() self:openGuide(pack, n) end } }
+        local c = Data.count(pack, Data.state(pack.id), pack.inSec[n])
+        if c.n > 0 then
+            rows[#rows + 1] = { text = _("Questions"), head = true }
+            rows[#rows + 1] = { text = _("All questions"), right = c.done .. " / " .. c.n, share = c.done / c.n, go = function() self:openSet(pack, { sec = n }) end }
+            self:sourceRows(rows, pack, n)
+        end
+        return rows
+    end }))
 end
 
 -- Sync from here --------------------------------------------------------------------------------------------

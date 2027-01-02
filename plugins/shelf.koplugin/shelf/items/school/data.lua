@@ -339,6 +339,19 @@ function Data.ids(p, s, set)
     return out
 end
 
+--- A section's questions by where they come from: { { id, name, n, done, right, ... }, ... }, only banks that have some.
+function Data.bySource(p, s, sec)
+    local out = {}
+    for _i, b in ipairs(p.banks) do
+        local c = Data.count(p, s, Data.ids(p, s, { sec = sec, bank = b.id }))
+        if c.n > 0 then
+            c.id, c.name = b.id, b.name
+            out[#out + 1] = c
+        end
+    end
+    return out
+end
+
 --- Where a set starts: its first unanswered question, else its first.
 function Data.firstOpen(p, s, ids)
     for i, id in ipairs(ids) do

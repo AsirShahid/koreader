@@ -5,6 +5,7 @@ local UIManager = require("ui/uimanager")
 local lfs = require("libs/libkoreader-lfs")
 local rapidjson = require("rapidjson")
 local Data, Sync, packs
+local Draw = require("shelf/lib/draw")
 local root = require("datastorage"):getDataDir() .. "/school-test"
 local function v() return H.screen():top() end
 local function paint() UIManager:forceRePaint() end
@@ -200,6 +201,17 @@ H.run({
         H.shot("guide")
         paint()
         H.check("the guide has pages", v().f.pages >= 1)
+        v().page = v():pages()
+        H.screen():refreshBody()
+        H.shot("guide-end")
+        local rows = v().rows
+        H.check("a guide ends with its questions: all, then each source", #rows == 3 and rows[1].bank == nil and rows[2].bank == "quiz" and rows[3].bank == "extra", #rows)
+        H.check("... together, inside the page", v().rows_y + Draw.S(32 + 44 * 3) <= v().f.h, v().rows_y)
+        H.tapBody(60, Draw.S(4) + v().rows_y + Draw.S(32 + 44 * 2 + 19))
+        H.check("a tap opens that source's questions of the section", H.screen().title == "Question 1 of 1" and v().q.id == "phd1-3", H.screen().title)
+        H.screen():close()
+        paint()
+        H.check("and closing it is the guide's end again", v().rows ~= nil and v().page == v():pages(), v().page)
         H.press("Test me")
         H.shot("card")
         local hidden = v().f:bottom(1)
@@ -215,7 +227,8 @@ H.run({
         H.tapBody(14 * 2 + l.x0 + 5, (l.y0 + l.y1) / 2 + 8)
         H.check("a tap uncovers one cell", v().open and v().open["t:1:2"] == true and not v().shown)
         v():jump(5)
-        H.check("after the last card: the questions", H.screen().title == "Cards finished", H.screen().title)
+        H.shot("cards-finished")
+        H.check("after the last card: the questions", H.screen().title == "Cards finished" and v().pages[1][6].r.text == "Course quizzes", H.screen().title)
         -- text sizes
         H.screen():openSet(p, { sec = 1 })
         for _i = 1, 9 do H.screen():setSize(1) end
