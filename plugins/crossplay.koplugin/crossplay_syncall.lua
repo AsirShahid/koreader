@@ -335,6 +335,8 @@ function SyncAll.stageStats(cp, ctx)
     -- The open book's pages since the last page turn written first, as on a sleep, so they go up too.
     local stats = cp.ui and cp.ui.statistics
     if stats and stats.insertDB then pcall(stats.insertDB, stats) end
+    local school = package.loaded["shelf/items/school/stats"]
+    if school then school.flush() end
     local stats_settings = G_reader_settings:readSetting("statistics") or {}
     -- Once: the reading since Dec 20 goes up again. What the Verta sent from Dec 22 to 26 went to the server that stood
     -- in for the main one and did not come back with it, so the Libra's calendar has those five days empty (Asir,

@@ -312,6 +312,111 @@ H.run({
         H.check("an exam three months off is not fetched by itself", not Data.have("bmd1") and sum.packs == 0)
         sum = sync("bmd1")
         H.check("... but when it is asked for", Data.have("bmd1") and sum.packs == 1)
+        -- Reading time, in KOReader's statistics.
+        local Time, p = require("shelf/items/school/stats"), Data.pack("phd1")
+        local db = require("datastorage"):getSettingsDir() .. "/statistics.sqlite3"
+        local function ask(sql)
+            local conn = require("lua-ljsqlite3/init").open(db)
+            local r = conn:exec(sql)
+            conn:close()
+            local out = {}
+            for i = 1, r and #r[1] or 0 do
+                out[i] = {}
+                for c = 1, #r do out[i][c] = type(r[c][i]) == "cdata" and tonumber(r[c][i]) or r[c][i] end
+            end
+            return out
+        end
+        local function rows() return ask("SELECT p.page, p.start_time, p.duration, p.total_pages, b.title, b.authors FROM page_stat_data p JOIN book b ON b.id = p.id_book WHERE b.authors = 'School' ORDER BY p.start_time;") end
+        local t0 = os.time() - 9000 -- the day below ends before now: the way up takes nothing from the future
+        local now = t0
+        Time.leave()
+        local before = #rows()
+        H.check("KOReader's statistics are on here", lfs.attributes(db, "mode") == "file" and before == 0, before)
+        Time.now = function() return now end
+        for _i = 1, 9 do H.screen():setSize(1) end -- the section takes more than a page
+        H.screen():openGuide(p, 2)
+        v().page = 1
+        H.screen():refreshBody() paint()
+        local pages = v().f.pages
+        now = now + 30
+        H.screen():onKeyNext() paint()
+        now = now + 2 -- leafed past
+        H.screen():onKeyPrev() paint()
+        now = now + 900 -- put down
+        H.screen():onSuspend()
+        now = now + 5000
+        H.screen():onResume()
+        now = now + 20
+        H.screen():openSet(p, { sec = 2 })
+        now = now + 60
+        paint()
+        local got = rows()
+        H.check("a guide's pages count: 30 s, none for 2 s, two minutes at most, no sleep, no questions",
+            pages > 1 and #got == 3 and got[1][3] == 30 and got[2][3] == 120 and got[3][3] == 20, rapidjson.encode(got))
+        H.check("... as one article by School, with its pages", got[1] and got[1][5] == p.title .. " \u{00A7}2 Grass" and got[1][6] == "School" and got[1][4] == pages and got[1][2] == t0, got[1] and got[1][5])
+        H.check("... and its totals", rapidjson.encode(ask("SELECT total_read_time, total_read_pages FROM book WHERE authors = 'School';")) == "[[170,1]]", rapidjson.encode(ask("SELECT total_read_time, total_read_pages FROM book WHERE authors = 'School';")))
+        H.screen():close() paint()
+        now = now + 15
+        Time.flush()
+        H.check("what is on the screen goes in when somebody asks", #rows() == 4 and rows()[4][3] == 15, #rows())
+        now = now + 11
+        G_reader_settings:saveSetting("statistics", { is_enabled = false })
+        H.screen():close()
+        H.check("nothing when the statistics are off", #rows() == 4, #rows())
+        G_reader_settings:delSetting("statistics")
+        H.screen():openGuide(p, 1) paint()
+        v().star = false
+        v():free()
+        v().star = true
+        H.screen():relayout() paint()
+        v().page = v().f.pages
+        H.screen():refreshBody() paint()
+        now = now + 40
+        H.screen():close()
+        got = ask("SELECT p.page, p.total_pages, p.duration FROM page_stat_data p JOIN book b ON b.id = p.id_book WHERE b.title LIKE '%Stones';")
+        H.check("starred cards count, and do not finish the section", #got == 1 and got[1][1] < got[1][2] and got[1][3] == 40, rapidjson.encode(got))
+        Time.now = os.time
+        local md5 = Time.md5("phd1", 2)
+        H.check("the same title on every reader", md5 == "c203474592a258ab3ef1111a85c64983" and Time.find(md5).sec == 2 and Time.find(("0"):rep(32)) == nil, md5)
+        -- Up from this reader and down on another: the same article, once, however often it comes.
+        local X4, Hist, SQ3 = require("crossplay_x4stats"), require("crossplay_history"), require("lua-ljsqlite3/init")
+        local conn = SQ3.open(db)
+        local sent = {}
+        for _i, x in ipairs((X4.pushRows(conn, 0, nil, os.time()))) do if x.authors == "School" then sent[#sent + 1] = x end end
+        conn:close()
+        H.check("the way up takes both sections", #sent == 2 and #sent[1].pages + #sent[2].pages == 5, #sent)
+        local other = os.getenv("KO_SHOTS") .. "/other.sqlite3"
+        os.remove(other)
+        local src = io.open(db, "rb")
+        local dst = io.open(other, "wb")
+        dst:write(src:read("*a")) dst:close() src:close()
+        conn = SQ3.open(other)
+        conn:exec("DELETE FROM page_stat_data; DELETE FROM book;")
+        local down = {}
+        for _i, x in ipairs(sent) do
+            local pg = {}
+            for _j, r in ipairs(x.pages) do pg[#pg + 1] = { r.page, r.total_pages, r.start_time, r.duration } end
+            down[#down + 1] = { md5 = x.md5, keys = { x.md5 }, title = x.title, author = x.authors, last = t0, pages = pg }
+        end
+        local r1, r2 = Hist.merge(conn, down, {}), Hist.merge(conn, down, {})
+        H.check("the other reader gets them, and nothing twice", r1.new_books == 2 and r1.rows == 5 and r2.rows == 0, r1.rows .. " " .. r2.rows)
+        H.check("... under the same name and author", tonumber((conn:rowexec("SELECT count(*) FROM book WHERE authors = 'School' AND md5 = '" .. md5 .. "' AND title LIKE '%Grass';"))) == 1)
+        conn:close()
+        os.remove(other)
+        H.screen():leave()
+        H.open("readingstats")
+        paint()
+        local b
+        for _i, x in ipairs(H.screen().data.books) do if x.md5 == md5 then b = x end end
+        H.check("Reading Stats has it as an article", b and b.article and b.secs == 185, b and b.secs)
+        local School = require("shelf/items/school/screen")
+        local show, shown = School.show
+        School.show = function(o) shown = o return show(o) end
+        H.screen():openInReader(b)
+        School.show = show
+        H.current = shown
+        paint()
+        H.check("Open article opens the guide there", shown ~= nil and v().n == 2 and v().clock ~= nil and v().pack.id == "phd1", shown and H.screen().title)
         Data.dropStates()
         H.check("the answers are on the disk", Data.state("phd1").answers["phd1-3"].a == "A")
         H.screen():leave()

@@ -168,6 +168,8 @@ function Stats:reload()
     local ui = self:hostUI()
     local st = ui and ui.statistics
     if st and type(st.insertDB) == "function" then pcall(st.insertDB, st) end
+    local school = package.loaded["shelf/items/school/stats"]
+    if school then school.flush() end
     local data, kind, msg = DB.loadAll()
     if data then
         -- A book marked Finished is finished, whatever page the statistics saw last (DB.applyStatus).
@@ -432,6 +434,15 @@ function Stats:openInReader(b)
     if b.open then
         logger.info("Reading Stats: back to the open book")
         leave()
+        return false
+    end
+    -- A section of a study guide has no file: School opens it.
+    local guide = b.authors == "School" and require("shelf/items/school/stats").find(b.md5)
+    if guide and self.shelf and self.shelf.openSchool and require("shelf/items/school/data").have(guide.exam) then
+        logger.info("Reading Stats: open " .. tostring(b.title) .. " in School")
+        local shelf = self.shelf
+        leave()
+        shelf:openSchool(guide)
         return false
     end
     local path, where = Files.find(b.md5)

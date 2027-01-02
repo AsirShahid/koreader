@@ -127,6 +127,11 @@ weeks before the exam, or when it is tapped.
   the page, so a tap needs no new layout.
 - Answers are one set with the site's. The server (reader-inbox `school.py`) adds the reader's to the site's own
   document: an answer that is there is never changed. All answers go up every time, so a lost one comes back.
+- Time in a guide is reading time (`stats.lua`; Asir, Jan 1: "Does it count for reading stats?"): each section is an
+  article by "School" in KOReader's `statistics.sqlite3`, with an md5 made from the exam and the section, so every reader
+  has the same one and the ways up and down need to know nothing of School. KOReader's own min and max per page hold.
+  Questions and "Test me" do not count. Reading Stats' "Open article" opens the section in School (`Stats.find`). Over an
+  open book that book's page goes on counting too, up to KOReader's maximum, as under every app.
 - The reader's JSON hands `null` over as a userdata: packs carry none.
 - Tests: `shelf/tests/school_ui_test.lua` (made-up exams, `tools/crossplay/school/fixture.lua`),
   `tools/crossplay/school/run_e2e.sh` (the shelf). `shelf/tests/school_probe.lua` with `SCHOOL_PACKS=<folder>` paints real

@@ -555,6 +555,7 @@ do
     -- Books and articles.
     T.ok(Core.isArticle("AMBOSS") and Core.isArticle(" amboss ") and Core.isArticle("N/A") and Core.isArticle("") and Core.isArticle(nil),
         "an article: AMBOSS wrote it, or nobody is named")
+    T.ok(Core.isArticle("School"), "a study guide read in School is an article")
     T.ok(Core.isArticle("Radiology Objectives") and Core.isArticle(" radiology objectives "), "a Rads lesson (Radiology Objectives) is an article")
     local kk = Core.kinds({ { secs = 3900, article = false }, { secs = 2400, article = true }, { secs = 30, article = true } })
     T.eq({ kk.book_secs, kk.article_secs, kk.books, kk.articles }, { 3900, 2430, 1, 2 }, "kinds adds up books and articles apart")

@@ -16,6 +16,7 @@ local Draw = require("shelf/lib/draw")
 local GameScreen = require("shelf/lib/screen")
 local Guide = require("shelf/items/school/guide")
 local Quiz = require("shelf/items/school/quiz")
+local Stats = require("shelf/items/school/stats")
 local Store = require("shelf/lib/store")
 local Sync = require("shelf/items/school/sync")
 local UIManager = require("ui/uimanager")
@@ -251,6 +252,16 @@ function School:onCloseWidget()
     GameScreen.onCloseWidget(self)
     for _i, v in ipairs(self.stack or {}) do v:free() end
     if self.exam and Data.unsent(self.exam) then Sync.quiet(self:ui(), self.exam) end
+end
+
+function School:onSuspend()
+    GameScreen.onSuspend(self)
+    Stats.leave()
+end
+
+function School:onResume()
+    local v = self:top()
+    if v and v.clock then v:clock() end
 end
 
 function School:save()

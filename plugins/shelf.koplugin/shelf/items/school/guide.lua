@@ -6,6 +6,7 @@ local C = require("shelf/items/school/compose")
 local Data = require("shelf/items/school/data")
 local Draw = require("shelf/lib/draw")
 local Flow = require("shelf/items/school/flow")
+local Stats = require("shelf/items/school/stats")
 local _ = require("gettext")
 local T = require("ffi/util").template
 local S = Draw.S
@@ -30,8 +31,15 @@ function Read:free()
     if self.f then
         self.at = (self.page - 1) / self:pages() -- back from the questions, or in another text size: the same place
         self.f:free()
+        Stats.leave()
     end
     self.f, self.w = nil, nil
+end
+
+--- The page on the screen counts as read from now on; the page with nothing but the question banks does not.
+function Read:clock()
+    if not self.f then return end
+    if self.page <= self.f.pages then Stats.at(self.pack, self.n, self.page, self.f.pages, self.star) else Stats.leave() end
 end
 
 function Read:layout(w, h)
@@ -69,6 +77,7 @@ end
 
 function Read:paint(bb, x, y, w, h)
     self:layout(w, h)
+    self:clock()
     if self.page <= self.f.pages then self.f:paint(bb, x + S(14), y + S(4), self.page) end
     if self.page == self:pages() and #self.rows > 0 then self:paintRows(bb, x + S(14), y + S(4), w - 2 * S(14)) end
     self.app:paintStrip(bb, x, y + h - S(20), w, self.page, self:pages())

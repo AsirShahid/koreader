@@ -322,8 +322,8 @@ end
 --- book (Asir, Dec 17, of "6 books finished": "I'd say they were mostly articles"). An article that does name
 --- its writer is taken for a book: the statistics hold nothing else to tell them apart by (page counts change
 --- with the font). A Rads lesson names Radiology Objectives (Asir, Dec 28: "The stats page has rads articles as
---- books?").
-local ARTICLE_AUTHORS = { [""] = true, ["n/a"] = true, ["amboss"] = true, ["radiology objectives"] = true }
+--- books?"). A section of a study guide read in School names School (school/stats.lua).
+local ARTICLE_AUTHORS = { [""] = true, ["n/a"] = true, ["amboss"] = true, ["radiology objectives"] = true, ["school"] = true }
 function Core.isArticle(authors)
     local a = type(authors) == "string" and cleaned(authors):lower() or ""
     return ARTICLE_AUTHORS[a] == true
