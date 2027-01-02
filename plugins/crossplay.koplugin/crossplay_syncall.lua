@@ -21,6 +21,7 @@ Dispatcher action crossplay_sync_all), with ONE Wi-Fi question (NativeWifi.runMa
                open book's newer position, if any, comes down (KOSync's own pull, with its own prompt setting);
   2. books     /inbox/manifest, new and changed books (BookSync, sha256), KOReader's caches dropped for them;
   3. amboss    AMBOSS action_queue.json and return_queue.json up, plan_cache.json refreshed (Store.syncWithServer);
+  3b. school   the answers to the practice sites' questions both ways, then exams that changed (School's sync.lua);
   4. stats     reading time both ways: the X4's sessions into statistics.sqlite3, this reader's own rows up to
                crosspoint-sync (X4Stats.sync);
   5. news      feeds that are due, only when turned on in the profile (off by default: it is the slow one);

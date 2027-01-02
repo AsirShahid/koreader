@@ -525,8 +525,8 @@ UIManager:scheduleIn(2, function()
                     and after_calls == 1, tostring(after_calls))
                 local carry = cp.settings.sync_all_carry
                 local last_line = carry and carry.lines and carry.lines[#carry.lines]
-                check("[run] the summary is kept for the start after the restart: eight lines, the version, Wi-Fi turned on for it",
-                    type(carry) == "table" and #carry.lines == 8 and carry.version == "9.0.0" and carry.wifi_by_us == true
+                check("[run] the summary is kept for the start after the restart: nine lines, the version, Wi-Fi turned on for it",
+                    type(carry) == "table" and #carry.lines == 9 and carry.version == "9.0.0" and carry.wifi_by_us == true
                     and last_line.id == "update" and carry.lines[2].text:find("Synced 4 of 4 books", 1, true) ~= nil
                     and math.abs(os.time() - carry.at) <= 2, carry and (#carry.lines .. " lines, " .. tostring(carry.version)))
                 closeMessages()

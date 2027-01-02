@@ -434,18 +434,18 @@ UIManager:scheduleIn(2, function()
         local lines = SyncAll.last and SyncAll.last.lines or {}
         local by = {}
         for _i, l in ipairs(lines) do by[l.id] = l end
-        check("summary has all eight stages", #lines == 8, tostring(#lines))
+        check("summary has all nine stages", #lines == 9, tostring(#lines))
         check("... GitHub asked once (the last stage goes by the answer from the start)", countOf(c, "GET UPDATE") == 1,
             tostring(countOf(c, "GET UPDATE")))
         check("summary: update check ran and says this version is newest",
             by.update and by.update.state == "ok" and by.update.text:find("newest release", 1, true) ~= nil,
             by.update and (by.update.state .. ": " .. by.update.text))
         check("summary: dictionary added, between news and the log", by.dictionary and by.dictionary.state == "ok"
-            and by.dictionary.text:find("added", 1, true) ~= nil and lines[6] and lines[6].id == "dictionary" and lines[7].id == "log",
+            and by.dictionary.text:find("added", 1, true) ~= nil and lines[7] and lines[7].id == "dictionary" and lines[8].id == "log",
             by.dictionary and by.dictionary.text)
         check("summary: news says it is off", by.news and by.news.state == "off", by.news and by.news.text)
         check("summary: the others are done", by.progress and by.progress.state == "ok" and by.books and by.books.state == "ok"
-            and by.amboss and by.amboss.state == "ok" and by.stats and by.stats.state == "ok" and by.log and by.log.state == "ok",
+            and by.amboss and by.amboss.state == "ok" and by.school and by.school.state == "ok" and by.stats and by.stats.state == "ok" and by.log and by.log.state == "ok",
             (by.books and by.books.text or "") .. " | " .. (by.stats and by.stats.text or ""))
         -- The closing box offers to turn Wi-Fi off, since this run turned it on.
         local box

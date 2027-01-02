@@ -97,6 +97,7 @@ local function stepOne()
     local order = {}
     local says = {
         progress = "2 positions sent.", books = "Synced 4 of 4 books (1 new, 3 updated). Up to date: 273.",
+        school = "3 answer(s) sent.",
         amboss = "Nothing to send. Plan updated.", stats = "No new X4 sessions. This reader's time sent for 2 book(s).",
         dictionary = "Already on this reader.", log = "Sent 14 KB in 1 part(s).", news = "",
     }
@@ -125,12 +126,12 @@ local function stepOne()
         -- (the run's last word, after the restart was asked for and before KOReader goes down)
         check("[1] the install question came up before any stage had run", stages_at_question == 0, tostring(stages_at_question))
         check("[1] ... on top of everything, within a few seconds of the start", on_top == true and asked)
-        check("[1] then every stage ran, with nothing more to answer", table.concat(order, ",") == "progress,books,amboss,stats,dictionary,log",
+        check("[1] then every stage ran, with nothing more to answer", table.concat(order, ",") == "progress,books,amboss,school,stats,dictionary,log",
             table.concat(order, ","))
         check("[1] the release went in after them, and KOReader was told to restart once", liveVersion() == "2.0.0" and restart_asked == 1,
             tostring(liveVersion()) .. ", restarts " .. restart_asked)
         local carry = cp.settings.sync_all_carry
-        check("[1] the run's summary is kept for the start that follows", type(carry) == "table" and #carry.lines == 8
+        check("[1] the run's summary is kept for the start that follows", type(carry) == "table" and #carry.lines == 9
             and carry.version == REAL and carry.wifi_by_us == true, carry and (#carry.lines .. " lines for " .. tostring(carry.version)))
         check("[1] no summary is drawn over the restart", summary() == nil)
         io.stderr:write(string.format("SYNCUPD run took %d s; stages: %s\n", os.time() - t0, table.concat(order, ",")))

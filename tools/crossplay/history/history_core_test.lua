@@ -123,7 +123,7 @@ local lines = ShelfLog.lines(tabs, AD)
 local want = {
     'CrossPlay SHELF 1/5 "Home": source library; covers; sort author_surname, series_name, series_index; filters leaves out ' .. AD .. '; AMBOSS left out',
     'CrossPlay SHELF 2/5 "Recent": source recent; covers, rows 2, series boxes, tiles stack; sort last_opened desc; filters none; AMBOSS shown',
-    'CrossPlay SHELF 3/5 "Series": source series; covers, tiles collage; sort last_opened desc, series_index; filters none; AMBOSS shown',
+    'CrossPlay SHELF 3/5 "Series": source series; covers, tiles collage; sort last_opened desc, series_index; filters leaves out /mnt/onboard/Books/AMBOSS; AMBOSS left out', -- since Jan 1, his word
     'CrossPlay SHELF 4/5 "Genres": source genres; covers, tiles ribbon; sort book_count desc; filters leaves out ' .. AD .. '; AMBOSS left out',
 }
 for i, w in ipairs(want) do check("shelf " .. i .. " reads as on the Verta", lines[i] == w, lines[i]) end
